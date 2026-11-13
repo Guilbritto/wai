@@ -1446,6 +1446,7 @@ impl Workspace {
                     }
                     return;
                 }
+                ChatEvent::Clear => return this.clear_session(session, window, cx),
                 ChatEvent::StateChanged => {
                     let s = session.read(cx);
                     this.ext_host.read(cx).broadcast(HostEvent::SessionState {
@@ -3503,6 +3504,43 @@ impl Workspace {
             "Ending it stops its turn. End it anyway?",
             "End session",
             move |this, window, cx| this.end_session(&session, window, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// `/clear`: a draft of the same agent and folder takes the session's pane and the session
+    /// ends (its agent keeps it in the History), after asking when its turn is still going.
+    pub(crate) fn clear_session(
+        &mut self,
+        session: &Entity<ChatSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let session = session.clone();
+        let busy = session.read(cx).busy();
+        let clear =
+            move |this: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+                let (agent, cwd) = {
+                    let s = session.read(cx);
+                    (s.agent.clone(), s.cwd.clone())
+                };
+                let pane = this
+                    .panes
+                    .iter()
+                    .position(|p| p.session() == Some(&session));
+                let ix = pane.unwrap_or_else(|| this.session_pane());
+                this.open_draft_in(agent, cwd, None, ix, window, cx);
+                this.end_session(&session, window, cx);
+            };
+        if !busy {
+            return clear(self, window, cx);
+        }
+        self.confirm(
+            "This session is still working".into(),
+            "Clearing stops its turn. Clear anyway?",
+            "Clear",
+            clear,
             window,
             cx,
         );

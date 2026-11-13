@@ -533,6 +533,14 @@ impl ChatModel {
             }
             SessionEvent::Commands(c) => {
                 self.commands = c.clone();
+                if !self.commands.iter().any(|c| c.name == "clear") {
+                    self.commands.push(CommandInfo {
+                        name: "clear".into(),
+                        description: "New session in this folder; this one goes to the History"
+                            .into(),
+                        hint: None,
+                    });
+                }
                 None
             }
             SessionEvent::Plan(entries) => {

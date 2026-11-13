@@ -42,6 +42,7 @@ While the agent prepares the session, its pane shows `Preparing <agent>…`. **�
   - Any other agent (Codex, Copilot) gets it after the turn: it waits above the prompt box as a `Queued` balloon, with a **×** that puts it back in the prompt box. When the turn ends, the queued messages go out together as one prompt. If you stop the turn, or it ends any other way, they go back into the prompt box, before anything typed since, and their attachments back to chips, unsent.
 - **Commands and skills:** a `/` first in the prompt box lists the agent's slash commands just above it (for Claude Code: the built-ins it supports, your custom commands and your skills), each with its description and, when it takes input, a hint of what to type.
   - What follows the `/` filters the list: names that start with it first, then names or descriptions that contain it. When nothing matches, the list hides.
+  - `/clear` is wai's own, for any agent: it opens a new session draft of the same agent and folder in the session's pane and ends the session, which stays in the History. While the session is working it asks first, since ending it stops the turn.
   - **↑**/**↓** move, **Enter**, **Tab** or a click puts `/name ` in the box, and **Esc** closes the list and keeps the text.
   - The list closes once a space follows the name; **Enter** then sends, and the agent runs the command. During a turn, it goes into the turn or the queue like any message.
   - Until the agent sends its commands, the list reads `No commands from <agent> yet`.

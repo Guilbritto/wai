@@ -99,6 +99,8 @@ pub enum ChatEvent {
         id: u64,
         answer: &'static str,
     },
+    /// `/clear`, which claude-agent-acp does not run: a new session in this one's pane.
+    Clear,
 }
 
 /// Brings `map[key]` up to date with `text`: creates it, pushes the new tail, or starts over
@@ -1380,6 +1382,32 @@ mod tests {
         assert!(!typing(cx));
         session.update_in(cx, |s, window, cx| s.prefill("again", window, cx));
         assert!(typing(cx));
+    }
+
+    /// `/clear`, from the `/` menu, goes nowhere near the agent: a draft of the same agent and
+    /// folder takes the session's pane and the session leaves the open list.
+    #[gpui_kit::test]
+    fn clear_puts_a_new_draft_in_the_pane(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = commands_session(&workspace, cx);
+        let (sent, cwd) = (
+            user_texts(&session, cx),
+            session.read_with(cx, |s, _| s.cwd.clone()),
+        );
+
+        cx.simulate_input("/cle");
+        assert_eq!(menu(&session, cx).unwrap(), ["/clear", "/compact"]);
+        cx.simulate_keystrokes("enter enter");
+
+        assert_eq!(user_texts(&session, cx), sent, "/clear went to the agent");
+        workspace.read_with(cx, |w, cx| {
+            assert!(!w.sessions.contains(&session), "the session is still open");
+            let Pane::Draft(draft) = &w.panes[0] else {
+                panic!("no draft in the session's pane");
+            };
+            assert_eq!(draft.read(cx).folder, cwd);
+        });
     }
 
     /// With an agent that steers, a message sent during a turn joins it: it shows as the user's
@@ -3515,7 +3543,7 @@ mod tests {
         assert!(!shows("commands", cx));
 
         cx.simulate_input("/");
-        let all = ["/init", "/review", "/compact", "/pr-review"];
+        let all = ["/init", "/review", "/compact", "/pr-review", "/clear"];
         assert_eq!(menu(&session, cx).unwrap(), all);
         assert!(shows("commands", cx) && shows(("command", 3usize), cx));
         let (list, input) = cx.update(|window, _| {

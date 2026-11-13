@@ -404,6 +404,9 @@ impl ChatSession {
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         super::composer::set_typing(cx.entity_id(), self.prompt_typed(cx), cx);
+        if message.text() == "/clear" && message.tokens().is_empty() {
+            return cx.emit(ChatEvent::Clear);
+        }
         match self.model.in_turn {
             false => self.send_message(message, cx),
             true if self.caps(cx).is_some_and(|c| c.steering) => self.steer(message, cx),

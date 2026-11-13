@@ -63,7 +63,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let folder = self.project.clone();
+        let ix = self.session_pane();
+        self.open_draft_in(agent, self.project.clone(), prompt, ix, window, cx)
+    }
+
+    /// `open_draft` in `folder`, in pane `ix`.
+    pub(crate) fn open_draft_in(
+        &mut self,
+        agent: String,
+        folder: PathBuf,
+        prompt: Option<String>,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let data = self.draft_data(cx);
         let draft = cx.new(|cx| DraftView::new(agent, folder, data, prompt, window, cx));
         cx.subscribe_in(
@@ -76,7 +89,6 @@ impl Workspace {
         )
         .detach();
         self.drafts.push(draft.clone());
-        let ix = self.session_pane();
         self.panes[ix] = Pane::Draft(draft);
         self.focus_pane(ix, window, cx);
         cx.notify();
