@@ -596,8 +596,8 @@ func TestDockTree(t *testing.T) {
 		t.Fatalf("no pet: %v", kids)
 	}
 	egg := stage(sprite("ovo", "egg", 0, false, 0), h.s.walk.x, false)
-	if !reflect.DeepEqual(kids[1]["rows"], paintRows(egg)) {
-		t.Error("the stage shows the egg")
+	if !reflect.DeepEqual(kids[1]["rows"], egg) || kids[1]["palette"] != nil {
+		t.Error("the stage shows the egg in the theme's ink")
 	}
 	h.action("hatch")
 	kids = h.s.dockTree(h.now)["children"].([]node)

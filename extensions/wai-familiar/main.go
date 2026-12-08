@@ -358,7 +358,7 @@ func (s *server) dockTree(now time.Time) node {
 	}
 	kids := []node{
 		{"type": "row", "children": []node{{"type": "text", "text": title}, {"type": "spacer"}, s.menu()}},
-		{"type": "pixels", "id": "pet", "scale": 2, "palette": paintPalette(form.ID), "rows": paintRows(stage(g, s.walk.x, s.walk.dir < 0 && mood == "idle"))},
+		{"type": "pixels", "id": "pet", "scale": 2, "rows": stage(g, s.walk.x, s.walk.dir < 0 && mood == "idle")},
 	}
 	if c := s.talk.cur; c != nil {
 		bubble := node{"type": "bubble", "id": c.ID, "text": c.Text, "sticky": c.Sticky}

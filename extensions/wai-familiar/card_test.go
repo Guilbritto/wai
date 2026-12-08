@@ -299,7 +299,7 @@ func TestCardCreature(t *testing.T) {
 			t.Errorf("%s %v", id, s)
 		}
 	}
-	// The collection is a grid of thumbnails: seen forms in colour, the rest silhouettes.
+	// The collection is a grid of thumbnails: seen forms in the theme's ink, the rest silhouettes.
 	var grid []any
 	for _, k := range byID(t, tree, "s-dex")["children"].([]any) {
 		if k := k.(map[string]any); k["type"] == "row" {
@@ -308,8 +308,8 @@ func TestCardCreature(t *testing.T) {
 	}
 	coloured, shadows := 0, 0
 	for _, g := range grid {
-		switch pal := g.(map[string]any)["palette"].([]any); {
-		case len(pal) == 2 && pal[0] == "plate-ink" && strings.HasPrefix(pal[1].(string), "plate-"):
+		switch pal, ok := g.(map[string]any)["palette"].([]any); {
+		case !ok:
 			coloured++
 		case len(pal) == 1 && pal[0] == "dim":
 			shadows++
@@ -318,7 +318,7 @@ func TestCardCreature(t *testing.T) {
 	if seen := len(h.s.st.Seen); len(grid) != 40 || coloured != seen || shadows != 40-seen {
 		t.Errorf("grid %d: %d coloured, %d silhouettes, %d seen", len(grid), coloured, shadows, seen)
 	}
-	if evo := byID(t, tree, "evo"); !strings.Contains(fmt.Sprint(evo), "plate-ink") {
+	if evo := byID(t, tree, "evo"); !strings.Contains(fmt.Sprint(evo), "pixels") || strings.Contains(fmt.Sprint(evo), "plate-") {
 		t.Errorf("the evolution row has art: %v", evo)
 	}
 	if b, _ := json.Marshal(byID(t, tree, "s-past")); !strings.Contains(string(b), `{"title":"Familiar"}`) {

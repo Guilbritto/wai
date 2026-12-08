@@ -69,7 +69,7 @@ func (s *server) headTree() node {
 	p := s.st.Pet
 	if p == nil {
 		return node{"type": "column", "id": "head", "children": []node{{"type": "row", "children": []node{
-			pixels(sprite("ovo", "idle", 0, false, 0), "ovo", 2, ""), text("Hatching…", true)}}}}
+			pixels(sprite("ovo", "idle", 0, false, 0), 2, ""), text("Hatching…", true)}}}}
 	}
 	form := formOf(p)
 	r := rarities[lineByID(p.Species).Rarity]
@@ -84,7 +84,7 @@ func (s *server) headTree() node {
 		sub += " · final form"
 	}
 	return node{"type": "column", "id": "head", "children": []node{{"type": "row", "children": []node{
-		pixels(sprite(form.ID, "idle", 0, p.Shiny, 0), form.ID, 2, ""),
+		pixels(sprite(form.ID, "idle", 0, p.Shiny, 0), 2, ""),
 		{"type": "column", "children": []node{
 			{"type": "row", "children": name},
 			text(sub, true),
@@ -359,7 +359,7 @@ func (s *server) cardTree(now time.Time) node {
 
 var thumbCache sync.Map // "form/shiny/seen/scale" → its pixels node, drawn once
 
-// thumb is a form's art at scale: in its colours when seen, else a silhouette.
+// thumb is a form's art at scale: in the theme's ink when seen, else a silhouette.
 func thumb(form string, shiny, seen bool, scale int) node {
 	k := fmt.Sprint(form, shiny, seen, scale)
 	if n, ok := thumbCache.Load(k); ok {
@@ -368,7 +368,7 @@ func thumb(form string, shiny, seen bool, scale int) node {
 	g := sprite(form, "idle", 0, shiny && seen, 0)
 	n := silhouette(g, scale)
 	if seen {
-		n = pixels(g, form, scale, "")
+		n = pixels(g, scale, "")
 	}
 	thumbCache.Store(k, n)
 	return n
