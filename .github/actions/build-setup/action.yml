@@ -1,0 +1,54 @@
+name: build-setup
+description: The Rust toolchain and its cache, the mise tools, and the embedded Chromium (CEF) a wai build needs.
+inputs:
+  tools:
+    description: mise tools to install (mise-action install_args)
+    default: cmake ninja node
+runs:
+  using: composite
+  steps:
+    # The toolchain, its components and targets come from rust-toolchain.toml.
+    - run: rustup toolchain install
+      shell: bash
+    # Only development saves. A PR's cache scope is its own and starts cold, and saving ~1 GB per PR
+    # per OS pushed the repo past GitHub's 10 GB quota, which evicts the caches PRs need. PRs restore
+    # development's. The job id is part of the key, so clippy and test keep separate caches.
+    - uses: Swatinem/rust-cache@v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/development' }}
+    # Pinned tools and the tasks CI shares with the pre-commit hook come from mise.toml. The Go tasks
+    # pin `shell = "bash -c"` because mise runs inline tasks with cmd on Windows.
+    - uses: jdx/mise-action@v5
+      with:
+        install_args: ${{ inputs.tools }}
+    # The embedded Chromium (wai's default `browser` feature) builds against CEF_PATH. Windows needs
+    # it as a Windows path, and Ninja, the generator cef-dll-sys builds CEF's C++ wrapper with.
+    - name: Set CEF_PATH
+      shell: bash
+      run: |
+        p="$HOME/.local/share/cef"
+        if [ "$RUNNER_OS" = Windows ]; then
+          p=$(cygpath -m "$p")
+          ninja --version || choco install ninja -y
+        fi
+        echo "CEF_PATH=$p" >> "$GITHUB_ENV"
+    # The key follows cef-dev.sh's VERSION, so a CEF bump changes one number (release.yml keeps the
+    # same `cef-<version>` literal). It is per OS (actions/cache does not share entries across
+    # operating systems). Restored everywhere, saved only by development, like the Rust cache above.
+    - id: ver
+      shell: bash
+      run: echo "cef=$(sed -n 's/^VERSION=//p' crates/wai-browser/scripts/cef-dev.sh)" >> "$GITHUB_OUTPUT"
+    - id: cef
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.local/share/cef
+        key: cef-${{ steps.ver.outputs.cef }}
+    - name: Fetch CEF
+      if: steps.cef.outputs.cache-hit != 'true'
+      shell: bash
+      run: crates/wai-browser/scripts/cef-dev.sh fetch
+    - uses: actions/cache/save@v6
+      if: github.ref == 'refs/heads/development' && steps.cef.outputs.cache-hit != 'true'
+      with:
+        path: ~/.local/share/cef
+        key: cef-${{ steps.ver.outputs.cef }}

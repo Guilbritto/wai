@@ -5,13 +5,20 @@ on:
   pull_request:
   workflow_call:
 
+# A new push to a PR cancels that PR's superseded run. development and release runs never cancel:
+# development's runs fill the caches, and a release must not be cut short.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   # mise-action's install_args picks the tools each job needs; `mise run` must not install the rest.
   MISE_TASK_RUN_AUTO_INSTALL: false
 
 jobs:
-  check:
+  # fmt and clippy, the slowest step, run beside the tests instead of before them.
+  clippy:
     strategy:
       fail-fast: false
       matrix:
@@ -19,35 +26,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      # The toolchain, its components and targets come from rust-toolchain.toml.
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      # Pinned tools (Go, Node, cmake, ninja) and the tasks CI shares with the pre-commit hook come
-      # from mise.toml. The Go tasks pin `shell = "bash -c"` because mise runs inline tasks with cmd on
-      # Windows; CEF_PATH set by Fetch CEF wins over mise.toml's default.
-      - uses: jdx/mise-action@v5
-        with:
-          install_args: go node cmake ninja
-      # The embedded Chromium (wai's default `browser` feature) builds against this. The cache key
-      # is per OS: actions/cache does not share entries across operating systems.
-      - uses: actions/cache@v6
-        with:
-          path: ~/.local/share/cef
-          key: cef-158.1.0
-      # Windows: CEF_PATH as a Windows path, and Ninja, the generator cef-dll-sys builds CEF's C++
-      # wrapper with.
-      - name: Fetch CEF
-        shell: bash
-        run: |
-          p="$HOME/.local/share/cef"
-          if [ "$RUNNER_OS" = Windows ]; then
-            p=$(cygpath -m "$p")
-            ninja --version || choco install ninja -y
-          fi
-          echo "CEF_PATH=$p" >> "$GITHUB_ENV"
-          CEF_PATH="$p" crates/wai-browser/scripts/cef-dev.sh fetch
+      - uses: ./.github/actions/build-setup
       - run: mise run check
         shell: bash
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/build-setup
       # The UI and agent tests start it.
       - run: cargo build -p wai-agent --bin wai-fake-agent
       - run: cargo test --workspace
@@ -57,6 +48,19 @@ jobs:
       - run: mise run test:windows
         if: runner.os == 'Windows'
         shell: bash
+
+  # The Go extensions need no Rust build, so they do not wait for one.
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: go
       - run: mise run go:vet
         shell: bash
       # Unix: every extension's tests (several use /bin/sh, unix sockets and file modes). Windows:
