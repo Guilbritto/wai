@@ -68,7 +68,7 @@ jobs:
             echo "version=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          npm install -g semantic-release@24 conventional-changelog-conventionalcommits@8
+          npm install -g semantic-release@26 conventional-changelog-conventionalcommits@10
           set +e
           OUT=$(npx semantic-release --dry-run 2>&1); echo "$OUT"
           V=$(printf '%s\n' "$OUT" | grep -oiE 'next release version is [0-9]+\.[0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
@@ -267,7 +267,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npm install -g semantic-release@24 conventional-changelog-conventionalcommits@8
+          npm install -g semantic-release@26 conventional-changelog-conventionalcommits@10
           npx semantic-release
       # Appended here, not through a notes plugin: semantic-release's notes come from commit
       # subjects and say what changed, never how to run the result, and the binaries are unsigned.
