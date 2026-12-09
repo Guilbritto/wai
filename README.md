@@ -43,7 +43,10 @@ The Windows installer (`wai_<version>_x64-setup.exe`) is built by the release wo
 
 ### From source
 
-You need [rustup](https://rustup.rs) (the toolchain in `rust-toolchain.toml` installs itself) and, on macOS, the Xcode Command Line Tools.
+You need, on macOS, the Xcode Command Line Tools, and either [mise](https://mise.jdx.dev) or [rustup](https://rustup.rs):
+
+- with mise, `mise install` sets up Rust (from `rust-toolchain.toml`), Go, Node, cmake, ninja and the pre-commit hook, and `mise run ci` runs what CI runs;
+- with rustup, the toolchain in `rust-toolchain.toml` installs itself.
 
 ```sh
 cargo build --release -p wai

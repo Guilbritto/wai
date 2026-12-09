@@ -3,7 +3,24 @@
 Every macOS command below was run on macOS (Apple silicon). Windows commands are marked
 **CI only**: they are not run on a developer machine, only on GitHub's `windows-latest`.
 
+## Setup with mise
+
+[mise](https://mise.jdx.dev) installs everything below and the git hook in one step:
+
+```sh
+mise install        # Rust (from rust-toolchain.toml), Go, Node, cmake, ninja, lefthook, actionlint, cargo-deny
+mise run cef        # macOS: the CEF distribution, at ~/.local/share/cef
+mise run ci         # what CI runs on unix: fmt, clippy, tests, Go, cargo-deny, workflow lint
+mise run package    # macOS: target/release/wai.app (installs cargo-packager on first use)
+```
+
+`mise install` also runs `lefthook install`, so every commit gets the fast checks (`cargo fmt`,
+`gofmt`, `actionlint`); run `mise run hooks` to install it again. `mise tasks` lists every task.
+Versions are pinned in `mise.toml` and `mise.lock`; the Rust version only in `rust-toolchain.toml`.
+
 ## Requirements
+
+Without mise:
 
 - Rust: the toolchain pinned in `rust-toolchain.toml` (rustup installs it, with the Windows target,
   on first use).
@@ -57,6 +74,8 @@ On Windows the build and test commands are the same (**CI only**, `.github/workf
 Packaging uses [cargo-packager](https://github.com/crabnebula-dev/cargo-packager). Its config is
 `[package.metadata.packager]` in `crates/wai/Cargo.toml`, which is also the one place that sets the
 bundle id (`app.wai.ide`, a placeholder). Only the `wai` binary is packaged.
+
+`mise run package` installs it for you. Without mise:
 
 ```sh
 cargo install cargo-packager --version 0.11.8 --locked
