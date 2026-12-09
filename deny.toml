@@ -25,3 +25,8 @@ allow = ["CDLA-Permissive-2.0"]
 ignore = [
   { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no fix; transitive via gpui" },
 ]
+
+# No git or alternative-registry dependencies today; keep it that way.
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -10,4 +10,4 @@ pre-commit:
       run: mise run lint:ci
     go-fmt:
       glob: "*.go"
-      run: test -z "$(gofmt -l {staged_files})"
+      run: mise run fmt:go

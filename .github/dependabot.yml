@@ -29,13 +29,16 @@ updates:
     groups:
       cargo-root:
         patterns: ["*"]
-    # cef and the gpui family move together by hand (stage 4 and gpui's own releases).
+    # cef is pinned with cef-dev.sh and the CI cache keys, and the gpui family is pinned exactly;
+    # they move together by hand.
     ignore:
       - dependency-name: cef
       - dependency-name: cef-dll-sys
       - dependency-name: "gpui*"
   - package-ecosystem: gomod
-    directory: /extensions/wai-1password
+    directories:
+      - /extensions/*
+      - /docs/storybook
     target-branch: development
     schedule:
       interval: weekly
@@ -45,70 +48,5 @@ updates:
     pull-request-branch-name:
       separator: /
     groups:
-      gomod-extensions-wai-1password:
-        patterns: ["*"]
-  - package-ecosystem: gomod
-    directory: /extensions/wai-escritorio
-    target-branch: development
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-      include: scope
-    pull-request-branch-name:
-      separator: /
-    groups:
-      gomod-extensions-wai-escritorio:
-        patterns: ["*"]
-  - package-ecosystem: gomod
-    directory: /extensions/wai-familiar
-    target-branch: development
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-      include: scope
-    pull-request-branch-name:
-      separator: /
-    groups:
-      gomod-extensions-wai-familiar:
-        patterns: ["*"]
-  - package-ecosystem: gomod
-    directory: /extensions/wai-remoto
-    target-branch: development
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-      include: scope
-    pull-request-branch-name:
-      separator: /
-    groups:
-      gomod-extensions-wai-remoto:
-        patterns: ["*"]
-  - package-ecosystem: gomod
-    directory: /extensions/wai-rotinas
-    target-branch: development
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-      include: scope
-    pull-request-branch-name:
-      separator: /
-    groups:
-      gomod-extensions-wai-rotinas:
-        patterns: ["*"]
-  - package-ecosystem: gomod
-    directory: /docs/storybook
-    target-branch: development
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: chore
-      include: scope
-    pull-request-branch-name:
-      separator: /
-    groups:
-      gomod-docs-storybook:
+      gomod:
         patterns: ["*"]
