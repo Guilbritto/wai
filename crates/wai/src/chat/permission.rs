@@ -223,6 +223,7 @@ impl DiffView {
             .border_color(aurora::borda(cx))
             .text_size(fonts::chat_code(cx, 12.))
             .font_family(fonts::chat_code_family(cx))
+            .font_features(fonts::mono_features(cx))
             .child(
                 link("diff-path")
                     .min_w_0()
@@ -248,6 +249,7 @@ impl DiffView {
                 v_flex()
                     .pb_1()
                     .font_family(fonts::chat_code_family(cx))
+                    .font_features(fonts::mono_features(cx))
                     .text_size(fonts::chat_code(cx, 12.))
                     .children(rows),
             )

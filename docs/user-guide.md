@@ -536,6 +536,8 @@ Values are `#rgb`, `#rrggbb` or `#rrggbbaa`. An unknown key or a bad value is sk
 
 A family may be a comma list (`'Fira Code', Menlo, monospace`): the first installed one wins, and `monospace`, `sans-serif` and `system-ui` name the defaults. If none is installed wai uses the default and says `None of the fonts "<list>" is installed; using <family>.` A size is clamped to 6 to 100. Only your user file sets fonts; a project's are ignored with a notice.
 
+**Ligatures.** `[editor] ligatures = false` (Settings > Appearance > Ligatures) turns the ligatures off in the Editor, Terminal and Code in Chat fonts; they are on by default. Interface and Chat text are not affected.
+
 **Notices.** Problems above (skipped theme files, ignored overrides, missing themes or fonts, ignored `wai` colors) show once as a notice each time they appear and are not repeated until they change.
 
 ### What a project's `.wai/` may set
