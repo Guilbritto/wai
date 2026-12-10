@@ -4,11 +4,18 @@ on:
     branches: [development]
   pull_request:
   workflow_call:
+    inputs:
+      # A JSON list of runners for the macOS/Windows jobs, so a release can gate each platform's
+      # build on its own checks. Empty (and on push or pull_request): both.
+      os:
+        type: string
+        required: false
 
 # A new push to a PR cancels that PR's superseded run. development and release runs never cancel:
-# development's runs fill the caches, and a release must not be cut short.
+# development's runs fill the caches, and a release must not be cut short. The os is in the group,
+# so a release's two calls run side by side.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.os }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -23,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -37,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -58,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.os || '["macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

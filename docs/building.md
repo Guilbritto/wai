@@ -129,6 +129,11 @@ with that version stamped into `Cargo.toml`, and publishes a release `v<version>
 - `wai_<version>_x64-setup.exe`;
 - `SHA256SUMS.txt`, in `sha256sum` format, covering every asset.
 
+Each platform waits only for its own CI. The release goes out with the macOS assets as soon as the
+macOS build is ready; the Windows build takes about three times as long, and the `windows-release`
+job then adds the installer and its line in `SHA256SUMS.txt`. A failed Windows test or build holds
+back only the installer: rerun the failed jobs and it lands in the same release.
+
 The repository's `Cargo.toml` keeps a placeholder version; the real one exists only in the build and
 the tag. To release, merge into `development`, fast-forward `main` and push both. The install notes in
 `.github/release-notes.md` are appended to every release. Each signing step runs only when its secrets

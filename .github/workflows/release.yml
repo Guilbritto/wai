@@ -27,12 +27,19 @@ concurrency:
 # No rust-cache: a release run restores nothing useful, evicts CI's caches, and would restore a
 # cached cargo-packager into the step that holds the secrets.
 jobs:
-  # The same checks as development, so a push to main that skipped them cannot be released. It runs
-  # beside the version and the builds, not before them: the `release` job needs it, so nothing is
-  # published unless it passes, and a failure wastes only the build minutes (the artifacts are
-  # never published).
-  ci:
+  # The same checks as development, so a push to main that skipped them cannot be released. They
+  # run beside the version and the builds, not before them: each platform's publish job needs its
+  # platform's checks, so nothing is published unless they pass, and a failure wastes only the
+  # build minutes (the artifacts are never published). One call per platform, so a Windows failure
+  # holds back only the Windows installer.
+  ci-macos:
     uses: ./.github/workflows/ci.yml
+    with:
+      os: '["macos-latest"]'
+  ci-windows:
+    uses: ./.github/workflows/ci.yml
+    with:
+      os: '["windows-latest"]'
 
   # The version is computed before building so the binaries can carry it, and from one commit:
   # every later job checks out this sha, so version, binaries and tag describe the same commit.
@@ -225,28 +232,34 @@ jobs:
           path: target/release/*-setup.exe
           if-no-files-found: error
 
+  # Publishes as soon as the macOS build is ready: the Windows build, a cold one on the slowest
+  # runner, takes about three times as long, and `windows-release` adds its installer afterwards.
   release:
-    needs: [ci, version, macos, windows]
+    needs: [ci-macos, version, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
+    outputs:
+      fresh: ${{ steps.fresh.outputs.fresh }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.sha }}
           fetch-depth: 0
           fetch-tags: true
-      # Into dist/, where .releaserc.json's `dist/*` asset glob looks.
+      # Into dist/, where .releaserc.json's `dist/*` asset glob looks. Only macOS's: the Windows
+      # installer goes in with `windows-release`.
       - uses: actions/download-artifact@v8
         with:
+          name: macos
           path: dist
-          merge-multiple: true
       # The updater verifies downloads against this file. It is written before the glob runs, so
       # the list names the assets explicitly instead of `*`, which would include the file itself.
+      # `windows-release` adds the installer's line.
       - name: Checksums
         working-directory: dist
-        run: sha256sum -- *.dmg *.zip *.exe > SHA256SUMS.txt
+        run: sha256sum -- *.dmg *.zip > SHA256SUMS.txt
       - uses: jdx/mise-action@v5
         with:
           install_args: node
@@ -285,3 +298,32 @@ jobs:
           gh release view "$TAG" --json body -q .body > /tmp/notes.md
           cat .github/release-notes.md >> /tmp/notes.md
           gh release edit "$TAG" --notes-file /tmp/notes.md
+
+  # The Windows installer, into the release `release` made. Until it lands, a Windows wai sees the
+  # update with "no _x64-setup.exe build" and checks again later. The updater reads
+  # SHA256SUMS.txt fresh on every check, so the installer's line goes in before the installer.
+  # A rerun replaces both, without listing the installer twice.
+  windows-release:
+    needs: [ci-windows, version, windows, release]
+    if: needs.release.outputs.fresh == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: dist
+      - name: Publish the installer
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS.txt -O published.txt
+          grep -v -- '-setup\.exe$' published.txt > SHA256SUMS.txt
+          sha256sum -- *.exe >> SHA256SUMS.txt
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber SHA256SUMS.txt
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber -- *.exe
