@@ -99,6 +99,9 @@ pub struct TerminalSettings {
 pub struct FontArea {
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
+    /// `[editor]` only: ligatures of the mono fonts (editor, terminal, code in chat); on when
+    /// absent.
+    pub ligatures: Option<bool>,
 }
 
 /// The repository wai's releases are published from.

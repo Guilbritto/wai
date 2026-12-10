@@ -353,6 +353,7 @@ mod tests {
         FontArea {
             font_family: Some(family.into()),
             font_size: Some(size),
+            ligatures: None,
         }
     }
 

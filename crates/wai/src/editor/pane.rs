@@ -525,6 +525,7 @@ impl Render for FileEditor {
                 Editor::new(&self.editor)
                     .readonly(self.read_only)
                     .bordered(false)
+                    .font_features(crate::appearance::fonts::mono_features(cx))
                     .size_full(),
             )
     }

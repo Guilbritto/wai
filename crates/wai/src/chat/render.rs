@@ -220,6 +220,7 @@ pub(super) fn output_box(cx: &App) -> Div {
         .py(px(8.))
         .rounded(px(10.))
         .font_family(fonts::chat_code_family(cx))
+        .font_features(fonts::mono_features(cx))
         .text_size(fonts::chat(cx, 12.))
         .bg(crate::terminal_view::ground(cx))
         .text_color(aurora::tinta_2(cx))
