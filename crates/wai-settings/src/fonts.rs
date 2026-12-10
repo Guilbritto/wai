@@ -29,6 +29,8 @@ pub struct ResolvedFonts {
     pub terminal: Face,
     pub chat: Face,
     pub chat_code: Face,
+    /// Whether the mono fonts draw their ligatures.
+    pub ligatures: bool,
 }
 
 /// The first installed family of a comma list (`'Fira Code', Menlo, monospace`); the generic
@@ -114,6 +116,7 @@ pub fn resolve(
             terminal,
             chat,
             chat_code,
+            ligatures: ed.ligatures.unwrap_or(true),
         },
         notices,
     )
@@ -178,6 +181,14 @@ mod tests {
             ["None of the fonts \"Nope, Missing\" is installed; using Inter."]
         );
         assert_eq!(r.editor.family, "Menlo");
+    }
+
+    #[test]
+    fn ligatures_are_on_unless_turned_off() {
+        let mut s = Settings::default();
+        assert!(resolve(&s, &defaults(), &all).0.ligatures);
+        s.editor.ligatures = Some(false);
+        assert!(!resolve(&s, &defaults(), &all).0.ligatures);
     }
 
     #[test]

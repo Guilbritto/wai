@@ -293,7 +293,10 @@ impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (family, font_size) = fonts::terminal(cx);
-        let font = font(family.clone());
+        let font = Font {
+            features: fonts::mono_features(cx),
+            ..font(family.clone())
+        };
         let line_height = (font_size * 1.4).round();
         let text_system = window.text_system();
         let cell_width = text_system

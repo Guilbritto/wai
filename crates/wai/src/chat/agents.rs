@@ -216,6 +216,7 @@ impl ChatSession {
             .pb(px(8.))
             .mt(px(-4.))
             .font_family(fonts::chat_code_family(cx))
+            .font_features(fonts::mono_features(cx))
             .text_size(fonts::chat(cx, 12.))
             .child(list)
             .children(hint);
@@ -455,6 +456,7 @@ impl ChatSession {
             .overflow_y_scroll()
             .track_scroll(&self.drawer_scroll)
             .font_family(fonts::chat_code_family(cx))
+            .font_features(fonts::mono_features(cx))
             .text_size(fonts::chat(cx, 12.))
             .text_color(fg2)
             .children(body_rows)

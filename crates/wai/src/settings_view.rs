@@ -216,7 +216,7 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
 
 /// Every row with its section, the card it sits in (titled unless empty), its label and what it
 /// does: the search matches all three.
-const ROWS: [(Section, &str, &str, &str); 18] = [
+const ROWS: [(Section, &str, &str, &str); 19] = [
     (
         Section::Appearance,
         "Theme",
@@ -248,6 +248,12 @@ const ROWS: [(Section, &str, &str, &str); 18] = [
     (Section::Appearance, "Fonts", "Terminal", FONT_HINT),
     (Section::Appearance, "Fonts", "Chat", FONT_HINT),
     (Section::Appearance, "Fonts", "Code in Chat", FONT_HINT),
+    (
+        Section::Appearance,
+        "Fonts",
+        "Ligatures",
+        "Draw the ligatures of the Editor, Terminal and Code in Chat fonts (=> != ->).",
+    ),
     (
         Section::Conversation,
         "",
@@ -1712,6 +1718,17 @@ impl SettingsView {
                     .disabled(off)
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         this.change(Change::UpdatesCheck(*on), cx)
+                    })),
+                cx,
+            ),
+            "Ligatures" => self.row(
+                "Ligatures",
+                "settings-ligatures",
+                Switch::new("settings-ligatures-switch")
+                    .checked(self.data.settings.editor.ligatures.unwrap_or(true))
+                    .disabled(off)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.change(Change::Ligatures(*on), cx)
                     })),
                 cx,
             ),

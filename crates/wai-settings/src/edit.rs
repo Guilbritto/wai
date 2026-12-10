@@ -15,6 +15,8 @@ pub enum Change {
     },
     /// The extension id (or `"none"`) of the icon theme; `None` removes the key.
     IconTheme(Option<String>),
+    /// The mono fonts' ligatures, written to `[editor] ligatures`.
+    Ligatures(bool),
     FontFamily(FontKey, Option<String>),
     FontSize(FontKey, Option<f32>),
     Shell(Option<String>),
@@ -154,6 +156,7 @@ pub fn write_change(user_dir: &Path, change: &Change) -> Result<(), SettingsErro
             set(theme_table(root), key, name.as_deref().map(value));
         }
         Change::IconTheme(id) => set(theme_table(root), "icons", id.as_deref().map(value)),
+        Change::Ligatures(on) => set(table(root, "editor"), "ligatures", Some(value(*on))),
         Change::FontFamily(font, family) => {
             let (area, key, _) = font.keys();
             set(table(root, area), key, family.as_deref().map(value));
@@ -438,6 +441,14 @@ mod tests {
         std::fs::write(&p, "theme = \"light\" # keep\n").unwrap();
         write_change(d.path(), &Change::ThemeMode(ThemeChoice::System)).unwrap();
         assert_eq!(read(), "theme = \"system\" # keep\n");
+    }
+
+    #[test]
+    fn ligatures_are_written_to_the_editor_table() {
+        let d = tempfile::tempdir().unwrap();
+        write_change(d.path(), &Change::Ligatures(false)).unwrap();
+        let (s, _) = Settings::load(d.path(), None).unwrap();
+        assert_eq!(s.editor.ligatures, Some(false));
     }
 
     #[test]

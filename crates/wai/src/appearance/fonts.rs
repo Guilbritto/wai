@@ -2,7 +2,9 @@
 //! written for the default size of their area; these scale them with the user's.
 
 use gpui_kit::component::text::TextViewStyle;
-use gpui_kit::{App, Pixels, SharedString, StyleRefinement, Styled as _, px};
+use std::sync::Arc;
+
+use gpui_kit::{App, FontFeatures, Pixels, SharedString, StyleRefinement, Styled as _, px};
 use wai_settings::fonts::{CHAT_SIZE, EDITOR_SIZE, Face, UI_SIZE};
 
 use super::Fonts;
@@ -42,6 +44,15 @@ pub(crate) fn terminal(cx: &App) -> (SharedString, Pixels) {
     (face.family.into(), px(face.size))
 }
 
+/// The OpenType features of the mono fonts: the font's own, or with its ligatures off.
+pub(crate) fn mono_features(cx: &App) -> FontFeatures {
+    if cx.global::<Fonts>().0.ligatures {
+        return FontFeatures::default();
+    }
+    let off = ["liga", "clig", "calt"].map(|tag| (tag.to_string(), 0));
+    FontFeatures(Arc::new(off.into()))
+}
+
 pub(crate) fn editor_family(cx: &App) -> SharedString {
     face(cx, |f| &f.0.editor).family.into()
 }
@@ -59,6 +70,7 @@ pub(crate) fn chat_markdown(cx: &App) -> TextViewStyle {
     TextViewStyle::default().code_block(
         StyleRefinement::default()
             .font_family(chat_code_family(cx))
+            .font_features(mono_features(cx))
             .text_size(chat_code(cx, 13.)),
     )
 }
