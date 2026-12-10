@@ -5,89 +5,94 @@ on:
   pull_request:
   workflow_call:
 
+# A new push to a PR cancels that PR's superseded run. development and release runs never cancel:
+# development's runs fill the caches, and a release must not be cut short.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  # mise-action's install_args picks the tools each job needs; `mise run` must not install the rest.
+  MISE_TASK_RUN_AUTO_INSTALL: false
 
 jobs:
-  check:
+  # fmt and clippy, the slowest step, run beside the tests instead of before them.
+  clippy:
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      # The toolchain, its components and targets come from rust-toolchain.toml.
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      # The embedded Chromium (wai's default `browser` feature) builds against this. The cache key
-      # is per OS: actions/cache does not share entries across operating systems.
-      - uses: actions/cache@v4
-        with:
-          path: ~/.local/share/cef
-          key: cef-158.0.0
-      # Windows: CEF_PATH as a Windows path, and Ninja, the generator cef-dll-sys builds CEF's C++
-      # wrapper with.
-      - name: Fetch CEF
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/build-setup
+      - run: mise run check
         shell: bash
-        run: |
-          p="$HOME/.local/share/cef"
-          if [ "$RUNNER_OS" = Windows ]; then
-            p=$(cygpath -m "$p")
-            ninja --version || choco install ninja -y
-          fi
-          echo "CEF_PATH=$p" >> "$GITHUB_ENV"
-          CEF_PATH="$p" crates/wai-browser/scripts/cef-dev.sh fetch
-      # The Go extensions' own tests.
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: extensions/wai-rotinas/go.mod
-          cache: false
-      # Windows: Node (npx) for the ignored real-Claude smoke test, which CI does not run. macOS
-      # runners ship Node; the wai-navegador test looks npx up on PATH there (it never runs it).
-      - uses: actions/setup-node@v4
-        if: runner.os == 'Windows'
-        with:
-          node-version: 22
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    # A test that hangs (a git read, on a loaded runner) once held a job for 103 minutes.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/build-setup
       # The UI and agent tests start it.
       - run: cargo build -p wai-agent --bin wai-fake-agent
       - run: cargo test --workspace
         if: runner.os != 'Windows'
       # Windows runs everything except the failures it already had when CI first ran there, listed in
       # windows-known-failures.txt; --no-fail-fast so one failing crate does not hide the others.
-      - name: cargo test --workspace (known Windows failures skipped)
+      - run: mise run test:windows
         if: runner.os == 'Windows'
         shell: bash
-        run: cargo test --workspace --no-fail-fast -- $(grep -v -e '^#' -e '^$' .github/windows-known-failures.txt | sed 's/^/--skip /')
-      - run: go vet ./...
-        working-directory: extensions/wai-rotinas
-      # Its tests run /bin/sh scripts, and it refuses every script on Windows: unix only.
-      - run: go test ./...
-        if: runner.os != 'Windows'
-        working-directory: extensions/wai-rotinas
-      - run: go vet ./...
-        working-directory: extensions/wai-escritorio
-      # Its tests chmod 0600 and build a server subprocess: unix only.
-      - run: go test ./...
-        if: runner.os != 'Windows'
-        working-directory: extensions/wai-escritorio
-      - run: go vet ./...
-        working-directory: extensions/wai-1password
-      # Its relay tests use unix sockets and file modes: unix only.
-      - run: go test ./...
-        if: runner.os != 'Windows'
-        working-directory: extensions/wai-1password
-      - run: go vet ./... && go test ./...
-        working-directory: extensions/wai-remoto
-      - run: go vet ./... && go test ./...
-        working-directory: docs/storybook
 
-  licenses:
+  # The Go extensions need no Rust build, so they do not wait for one.
+  go:
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: go
+      - run: mise run go:vet
+        shell: bash
+      # Unix: every extension's tests (several use /bin/sh, unix sockets and file modes). Windows:
+      # only the modules that run there.
+      - run: mise run go:test
+        if: runner.os != 'Windows'
+      - run: mise run go:test-portable
+        if: runner.os == 'Windows'
+        shell: bash
+
+  deny:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
         with:
-          command: check licenses
+          install_args: aqua:EmbarkStudios/cargo-deny
+      # cargo-deny reads the workspace through cargo, which needs rust-toolchain.toml's toolchain.
+      - run: rustup toolchain install
+      - run: mise run deny
+
+  lint:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: actionlint
+      - run: mise run lint:ci

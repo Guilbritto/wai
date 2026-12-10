@@ -1,0 +1,52 @@
+# Conventional commits: every PR title and commit is `chore(deps): ...`, so a Dependabot merge never
+# triggers a wai release. Branch names are `dependabot/<ecosystem>/...`; Dependabot cannot change that
+# prefix, only the separator.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: development
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      github-actions-root:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    target-branch: development
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      cargo-root:
+        patterns: ["*"]
+    # cef is pinned with cef-dev.sh and the CI cache keys, and the gpui family is pinned exactly;
+    # they move together by hand.
+    ignore:
+      - dependency-name: cef
+      - dependency-name: cef-dll-sys
+      - dependency-name: "gpui*"
+  - package-ecosystem: gomod
+    directories:
+      - /extensions/*
+      - /docs/storybook
+    target-branch: development
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    pull-request-branch-name:
+      separator: /
+    groups:
+      gomod:
+        patterns: ["*"]

@@ -1,17 +1,77 @@
-# Rust is pinned by rust-toolchain.toml (rustup); mise does not manage it.
+# Rust is pinned once, in rust-toolchain.toml (channel, components, targets); mise reads it and
+# installs it through rustup, so `mise install` sets up Rust too.
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+experimental = true   # [hooks] below is experimental in mise
+
 [tools]
 cmake = "4.5.1"
-ninja = "1.13.2"                  # CEF's cmake build (cef-dll-sys) needs it
-go = "1.25"                       # the newest go.mod under extensions/ (wai-remoto)
-node = "22"   # crates/wai-browser/scripts/*.mjs, same as CI
+ninja = "1.13.2"    # CEF's cmake build (cef-dll-sys) needs it
+go = "1.27"         # the newest stable; every go.mod is raised to it
+node = "26"         # crates/wai-browser/scripts/*.mjs, same as CI
+lefthook = "2.3.2"  # the pre-commit hook (lefthook.yml); it only calls `mise run`
+actionlint = "1.7.12"
+"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
+
+# `mise install` also installs the git hook. A failure only warns, and CI (which installs a subset
+# of the tools) skips it when lefthook is absent.
+[hooks]
+postinstall = { run = "if command -v lefthook >/dev/null 2>&1; then lefthook install; fi", shell = "bash -c" }
 
 [env]
 # The embedded Chromium every build of wai links against.
-CEF_PATH = "{{ env.HOME }}/.local/share/cef"
+CEF_PATH = "{{ get_env(name='CEF_PATH', default=env.HOME ~ '/.local/share/cef') }}"
+
+[tasks."fmt:check"]
+description = "cargo fmt --check, the pre-commit check"
+run = "cargo fmt --all --check"
 
 [tasks.check]
 description = "fmt + clippy, as CI"
-run = ["cargo fmt --all --check", "cargo clippy --workspace --all-targets -- -D warnings"]
+run = ["mise run fmt:check", "cargo clippy --workspace --all-targets -- -D warnings"]
+
+[tasks."go:vet"]
+shell = "bash -c"
+description = "go vet in every Go module (every go.mod in the repo)"
+run = "for d in $(git ls-files '*/go.mod' | xargs -n1 dirname); do (cd \"$d\" && go vet ./...) || exit 1; done"
+
+[tasks."go:test"]
+shell = "bash -c"
+description = "go test in every Go module but wai-familiar (unix: several extensions use unix sockets and file modes)"
+# wai-familiar was never in CI: its tests need a logged-in `claude` and TestVersionMatchesTheManifest
+# fails on main (manifest has no version 0.14.0). Add it back once that is fixed.
+run = "for d in $(git ls-files '*/go.mod' | xargs -n1 dirname | grep -v '^extensions/wai-familiar$'); do (cd \"$d\" && go test ./...) || exit 1; done"
+
+[tasks."go:test-portable"]
+shell = "bash -c"
+description = "go test in the modules that also run on Windows"
+run = "for d in extensions/wai-remoto docs/storybook; do (cd \"$d\" && go test ./...) || exit 1; done"
+
+[tasks."test:windows"]
+description = "workspace tests on Windows, skipping the failures listed in .github/windows-known-failures.txt"
+shell = "bash -c"
+run = "cargo test --workspace --no-fail-fast -- $(grep -v -e '^#' -e '^$' .github/windows-known-failures.txt | sed 's/^/--skip /')"
+
+[tasks.deny]
+description = "cargo-deny: licenses, advisories, bans, sources"
+run = "cargo deny check licenses advisories bans sources"
+
+[tasks."lint:ci"]
+description = "lint the GitHub Actions workflows"
+run = "actionlint"
+
+[tasks."fmt:go"]
+description = "gofmt check on every tracked Go file, the pre-commit check"
+shell = "bash -c"
+run = "test -z \"$(git ls-files '*.go' | xargs gofmt -l)\""
+
+[tasks.hooks]
+description = "install the git hooks (lefthook)"
+run = "lefthook install"
+
+[tasks.ci]
+description = "everything CI runs on unix: fmt, clippy, tests, Go, cargo-deny, workflow lint"
+depends = ["check", "test", "go:vet", "go:test", "deny", "lint:ci"]
 
 [tasks.test]
 description = "workspace tests, as CI"
@@ -23,5 +83,7 @@ description = "fetch the CEF build into CEF_PATH"
 run = "crates/wai-browser/scripts/cef-dev.sh fetch"
 
 [tasks.package]
-description = "build target/release/wai.app (several minutes); needs: cargo install cargo-packager --version 0.11.8 --locked"
+description = "build target/release/wai.app (several minutes); installs cargo-packager on first use"
+# cargo-packager publishes no binaries, so mise builds it from source the first time (a few minutes).
+tools = { "cargo:cargo-packager" = "0.11.8" }
 run = ["crates/wai-browser/scripts/cef-dev.sh release", "CI=true cargo packager --release"]

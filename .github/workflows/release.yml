@@ -27,14 +27,16 @@ concurrency:
 # No rust-cache: a release run restores nothing useful, evicts CI's caches, and would restore a
 # cached cargo-packager into the step that holds the secrets.
 jobs:
-  # The same checks as development, so a push to main that skipped them cannot be released.
+  # The same checks as development, so a push to main that skipped them cannot be released. It runs
+  # beside the version and the builds, not before them: the `release` job needs it, so nothing is
+  # published unless it passes, and a failure wastes only the build minutes (the artifacts are
+  # never published).
   ci:
     uses: ./.github/workflows/ci.yml
 
   # The version is computed before building so the binaries can carry it, and from one commit:
   # every later job checks out this sha, so version, binaries and tag describe the same commit.
   version:
-    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # semantic-release checks push rights (`git push --dry-run`) even in --dry-run, so a read-only
@@ -45,16 +47,16 @@ jobs:
       version: ${{ steps.compute.outputs.version }}
       sha: ${{ steps.compute.outputs.sha }}
     steps:
-      # The event SHA, the commit the `ci` job just tested. Every later job checks out the sha
+      # The event SHA, the commit the `ci` job is testing. Every later job checks out the sha
       # this job outputs, so what CI tested, what is built and what is tagged is one commit.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
-      - uses: actions/setup-node@v4
+      - uses: jdx/mise-action@v5
         with:
-          node-version: '20'
+          install_args: node
       - id: compute
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -68,7 +70,7 @@ jobs:
             echo "version=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          npm install -g semantic-release@24 conventional-changelog-conventionalcommits@8
+          npm install -g semantic-release@26 conventional-changelog-conventionalcommits@10
           set +e
           OUT=$(npx semantic-release --dry-run 2>&1); echo "$OUT"
           V=$(printf '%s\n' "$OUT" | grep -oiE 'next release version is [0-9]+\.[0-9]+\.[0-9]+' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
@@ -77,7 +79,7 @@ jobs:
             # is routine: a docs: or ci: commit asks for no release, and the jobs below skip on an
             # empty version. Only the second may fail the run, because that is the case where a
             # build could go out without a version.
-            if printf '%s\n' "$OUT" | grep -qiE 'there are no relevant changes|no new version is released'; then
+            if grep -qiE 'there are no relevant changes|no new version is released' <<<"$OUT"; then
               echo "No releasable change; the build and release jobs will skip."
               echo "version=" >> "$GITHUB_OUTPUT"
               exit 0
@@ -99,7 +101,7 @@ jobs:
       SIGN: ${{ secrets.APPLE_CERTIFICATE != '' && secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
       V: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.sha }}
       # The repository keeps a placeholder version; the release version exists only in the build.
@@ -111,10 +113,10 @@ jobs:
       - run: rustup toolchain install
       - run: cargo install cargo-packager --version 0.11.8 --locked
       # The embedded Chromium: the CEF distribution, once per version (data, not a build cache).
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.local/share/cef
-          key: cef-158.0.0
+          key: cef-158.1.0
       - name: Fetch CEF
         run: |
           echo "CEF_PATH=$HOME/.local/share/cef" >> "$GITHUB_ENV"
@@ -151,7 +153,7 @@ jobs:
       # symlinks and a signature that zip does not preserve.
       - name: Zip the app for the updater
         run: ditto -c -k --sequesterRsrc --keepParent target/release/wai.app "target/release/wai_${V}_aarch64.app.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: |
@@ -169,7 +171,7 @@ jobs:
       SIGN: ${{ secrets.WINDOWS_CERTIFICATE != '' && secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
       V: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.sha }}
       - name: Stamp version
@@ -179,10 +181,10 @@ jobs:
       - run: cargo install cargo-packager --version 0.11.8 --locked
       # The embedded Chromium, as on macOS. CEF_PATH as a Windows path; Ninja builds CEF's C++
       # wrapper.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.local/share/cef
-          key: cef-158.0.0
+          key: cef-158.1.0
       - name: Fetch CEF
         shell: bash
         run: |
@@ -217,26 +219,26 @@ jobs:
       - name: Remove signing certificate
         if: always()
         run: Remove-Item -Force -ErrorAction Ignore (Join-Path $env:RUNNER_TEMP 'certificate.pfx')
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: target/release/*-setup.exe
           if-no-files-found: error
 
   release:
-    needs: [version, macos, windows]
+    needs: [ci, version, macos, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.version.outputs.sha }}
           fetch-depth: 0
           fetch-tags: true
       # Into dist/, where .releaserc.json's `dist/*` asset glob looks.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -244,10 +246,10 @@ jobs:
       # the list names the assets explicitly instead of `*`, which would include the file itself.
       - name: Checksums
         working-directory: dist
-        run: sha256sum *.dmg *.zip *.exe > SHA256SUMS.txt
-      - uses: actions/setup-node@v4
+        run: sha256sum -- *.dmg *.zip *.exe > SHA256SUMS.txt
+      - uses: jdx/mise-action@v5
         with:
-          node-version: '20'
+          install_args: node
       # A push that landed while the builds ran supersedes this commit: its own run, queued behind
       # this one, releases everything up to it, so this run stops without failing.
       - name: Check this commit is still the tip
@@ -267,7 +269,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npm install -g semantic-release@24 conventional-changelog-conventionalcommits@8
+          npm install -g semantic-release@26 conventional-changelog-conventionalcommits@10
           npx semantic-release
       # Appended here, not through a notes plugin: semantic-release's notes come from commit
       # subjects and say what changed, never how to run the result, and the binaries are unsigned.
