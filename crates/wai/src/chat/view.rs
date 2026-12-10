@@ -2733,6 +2733,35 @@ mod tests {
         assert_eq!(code.unwrap().trim_end(), "cargo test");
     }
 
+    /// A message you sent selects by dragging, like the agent's, so ⌘C copies it.
+    #[gpui_kit::test]
+    fn your_message_is_selectable(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        turn(&session, cx);
+        let ix = session.read_with(cx, |s, _| {
+            (s.model.items.iter())
+                .position(|i| matches!(i, ChatItem::User { .. }))
+                .unwrap()
+        });
+        let bubble = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(("user-message", ix)).bounds()
+        });
+        let y = bubble.center().y;
+        let none = Modifiers::none();
+        cx.simulate_mouse_down(point(bubble.left() + px(16.), y), MouseButton::Left, none);
+        let end = point(bubble.right() - px(2.), y);
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), none);
+        cx.simulate_mouse_up(end, MouseButton::Left, none);
+        let selected = cx.update(|window, cx| {
+            window.render_frame(cx);
+            gpui_kit::base::TextSelection::selected_text(window, cx)
+        });
+        assert_eq!(selected, "go");
+    }
+
     /// Sends `edit` and allows the fake agent's `n` edits, one permission card at a time (it
     /// writes each file only then), until the turn ends with its Edits block: its row and files.
     fn run_edits(

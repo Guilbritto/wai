@@ -409,7 +409,12 @@ impl ChatSession {
             ChatItem::User { text } | ChatItem::Steered { text } => h_flex()
                 .w_full()
                 .justify_end()
-                .child(user_bubble(cx).child(text.clone()))
+                .child(
+                    user_bubble(cx)
+                        .id(("user-message", ix))
+                        .child(base::SelectableText::new(("user-text", ix), text.clone()))
+                        .test_support(),
+                )
                 .into_any_element(),
             // `.say`, inside its turn's card.
             ChatItem::Agent { .. } => {
