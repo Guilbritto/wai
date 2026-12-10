@@ -503,7 +503,8 @@ impl ChatSession {
     /// `false` when the session is not idle.
     pub fn send_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let text = text.trim();
-        if self.model.state != TurnState::Idle || text.is_empty() {
+        // In the terminal the chat is closed: the prompt would go nowhere.
+        if self.model.state != TurnState::Idle || text.is_empty() || self.terminal.is_some() {
             return false;
         }
         self.submit(vec![PromptBlock::Text(text.into())], text, cx);

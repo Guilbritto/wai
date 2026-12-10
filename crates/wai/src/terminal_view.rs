@@ -14,6 +14,9 @@ use crate::aurora;
 /// Emitted when the shell's title changes.
 pub struct TerminalChanged;
 
+/// Emitted when the shell exits.
+pub struct TerminalExited;
+
 const EXITED: &str = "[process exited] Click to restart.";
 
 /// The bottom panel: a shell in the project folder, painted from the model's grid snapshots.
@@ -62,10 +65,15 @@ impl TerminalView {
 
     /// Starts the shell unless it runs (first show, or after it exited) and focuses the panel.
     pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_started(cx);
+        window.focus(&self.focus, cx);
+    }
+
+    /// Starts the shell unless it runs.
+    pub fn ensure_started(&mut self, cx: &mut Context<Self>) {
         if self.model.is_none() {
             self.start(cx);
         }
-        window.focus(&self.focus, cx);
     }
 
     /// Kills the shell (dropping the model does).
@@ -138,6 +146,7 @@ impl TerminalView {
             self.model = None;
             self.notice = Some(EXITED.into());
             self.set_title(None, cx);
+            cx.emit(TerminalExited);
         } else if let Some(title) = title {
             // An empty title (a reset) is none.
             self.set_title(Some(title).filter(|t| !t.is_empty()), cx);
@@ -288,6 +297,7 @@ pub(crate) fn ground(cx: &App) -> Hsla {
 }
 
 impl EventEmitter<TerminalChanged> for TerminalView {}
+impl EventEmitter<TerminalExited> for TerminalView {}
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

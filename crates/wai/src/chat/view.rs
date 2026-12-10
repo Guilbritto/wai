@@ -25,6 +25,7 @@ use super::permission::DiffView;
 use super::question::QuestionForm;
 use crate::agents::AgentRegistry;
 use crate::git::Head;
+use crate::terminal_view::{TerminalExited, TerminalView};
 
 /// How often a streaming message takes its new text. Each push costs a parse and a window
 /// redraw (~4 ms); pushing every token cost 12–18% of a core at 40 tokens/s.
@@ -70,6 +71,8 @@ pub enum ChatEvent {
     Hide,
     /// The prompt bar's terminal button: end this session and resume it in Claude Code there.
     ContinueInTerminal,
+    /// The terminal's "Continue in chat", or its shell exited: back to the chat.
+    ContinueInChat,
     /// A prompt that starts with a mention: the extension takes `text`.
     Mention {
         ext: wai_ext::ExtId,
@@ -264,6 +267,8 @@ pub struct ChatSession {
     pub(super) drawer_scroll: ScrollHandle,
     /// Pending while streamed text waits for `STREAM_FLUSH`.
     flush: Option<Task<()>>,
+    /// Claude Code on this conversation, drawn in the chat's place; the chat is closed meanwhile.
+    pub(super) terminal: Option<(Entity<TerminalView>, Subscription)>,
     pub(super) _subscriptions: Vec<Subscription>,
 }
 
@@ -373,6 +378,7 @@ impl ChatSession {
             agent_scroll: ScrollHandle::new(),
             drawer_scroll: ScrollHandle::new(),
             flush: None,
+            terminal: None,
             _subscriptions: subscriptions,
         };
         this.set_modes(started.modes, started.current_mode, window, cx);
@@ -676,18 +682,63 @@ impl ChatSession {
         cx.notify();
     }
 
+    /// In the terminal: idle, as the pty can't tell.
     pub fn status(&self) -> &TurnState {
-        &self.model.state
+        match self.terminal {
+            Some(_) => &TurnState::Idle,
+            None => &self.model.state,
+        }
     }
 
-    /// Puts the caret in the prompt box.
+    /// Puts the caret in the prompt box, or in the terminal.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.input.update(cx, |input, cx| input.focus(window, cx));
+        match &self.terminal {
+            Some((terminal, _)) => terminal.update(cx, |t, cx| t.activate(window, cx)),
+            None => self.input.update(cx, |input, cx| input.focus(window, cx)),
+        }
     }
 
     /// Whether a turn is running or waits on the user.
     pub fn busy(&self) -> bool {
-        !self.loading && matches!(self.model.state, TurnState::Working | TurnState::NeedsYou)
+        self.terminal.is_none()
+            && !self.loading
+            && matches!(self.model.state, TurnState::Working | TurnState::NeedsYou)
+    }
+
+    /// Shows Claude Code on this conversation in the chat's place. The shell starts now, so it
+    /// runs even while no pane shows the session.
+    pub(crate) fn open_terminal(&mut self, shell: Option<String>, cx: &mut Context<Self>) {
+        let terminal = cx.new(|cx| TerminalView::new(shell, self.cwd.clone(), cx));
+        let command = crate::workspace::resume_command(&self.cwd, &self.id) + "\r";
+        terminal.update(cx, |t, cx| {
+            t.ensure_started(cx);
+            t.type_text(&command, cx);
+        });
+        let exited = cx.subscribe(&terminal, |_, _, _: &TerminalExited, cx| {
+            cx.emit(ChatEvent::ContinueInChat)
+        });
+        self.terminal = Some((terminal, exited));
+        cx.notify();
+    }
+
+    /// Ends the terminal's shell (and Claude in it) without asking for the chat. Whether there
+    /// was one.
+    pub(crate) fn take_terminal(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((terminal, exited)) = self.terminal.take() else {
+            return false;
+        };
+        drop(exited);
+        terminal.update(cx, |t, _| t.stop());
+        cx.notify();
+        true
+    }
+
+    pub fn in_terminal(&self) -> bool {
+        self.terminal.is_some()
+    }
+
+    pub(crate) fn terminal_view(&self) -> Option<&Entity<TerminalView>> {
+        self.terminal.as_ref().map(|(terminal, _)| terminal)
     }
 
     /// Cancels a running turn: a closed session must not keep working out of sight.
@@ -1295,7 +1346,7 @@ mod tests {
     use super::{tick_period, until_next_tick};
     use crate::chat::PromptTyping;
     use gpui_kit::component::WindowExt as _;
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{
         ElementId, Entity, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
         TestAppContext, VisualTestContext, point, px, size,
@@ -5013,5 +5064,103 @@ mod tests {
         assert_eq!(typed(&session, cx), "@Bolota oi");
         cx.simulate_keystrokes("up");
         assert_eq!(typed(&session, cx), "first");
+    }
+
+    /// The rows of a session's terminal that contain `text`.
+    #[cfg(unix)]
+    fn terminal_rows(
+        session: &Entity<ChatSession>,
+        text: &str,
+        cx: &mut VisualTestContext,
+    ) -> usize {
+        let terminal = session.read_with(cx, |s, _| s.terminal_view().cloned().unwrap());
+        terminal.read_with(cx, |t, _| {
+            (t.snapshot.rows.iter())
+                .filter(|row| {
+                    let row: String = row.iter().map(|run| run.text.as_str()).collect();
+                    row.contains(text)
+                })
+                .count()
+        })
+    }
+
+    /// In the terminal the pane draws the terminal and its "Continue in chat", not the chat.
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn the_terminal_takes_the_chats_place(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        turn(&session, cx);
+        assert!(shows("send", cx));
+
+        session.update(cx, |s, cx| s.open_terminal(Some("/bin/cat".into()), cx));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find_by_label("Continue in chat").is_some());
+        });
+        assert!(!shows("send", cx), "no prompt box");
+        // `cat` writes the line back only once Enter sent it.
+        wait_until(cx, "the command, run", |cx| {
+            terminal_rows(&session, "claude --resume 'fake-1'", cx) == 2
+        });
+        assert!(session.update(cx, |s, cx| s.in_terminal() && !s.send_text("hi", cx)));
+        // A turn the closed chat never finished does not count.
+        session.update(cx, |s, _| s.model.state = TurnState::Working);
+        session.read_with(cx, |s, _| {
+            assert!(!s.busy() && *s.status() == TurnState::Idle)
+        });
+    }
+
+    /// Esc goes to the terminal, not to the chat's CancelTurn.
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn escape_reaches_the_terminal(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        session.update(cx, |s, cx| s.open_terminal(Some("/bin/cat".into()), cx));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            session.update(cx, |s, cx| s.focus(window, cx));
+            window.render_frame(cx);
+        });
+
+        cx.simulate_keystrokes("escape a enter");
+        // The tty echoes Esc as `^[`.
+        wait_until(cx, "the keys, in the terminal", |cx| {
+            terminal_rows(&session, "^[a", cx) > 0
+        });
+    }
+
+    /// The shell exiting asks to go back to the chat; taking the terminal does not.
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn an_exited_shell_asks_for_the_chat(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        let asked = Rc::new(std::cell::Cell::new(0));
+        let seen = asked.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&session, move |_, event: &ChatEvent, _| {
+                if matches!(event, ChatEvent::ContinueInChat) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+            .detach()
+        });
+
+        session.update(cx, |s, cx| s.open_terminal(Some("/bin/cat".into()), cx));
+        let terminal = session.read_with(cx, |s, _| s.terminal_view().cloned().unwrap());
+        terminal.update(cx, |t, cx| t.type_text("\u{4}", cx)); // EOF ends `cat`
+        wait_until(cx, "the ask", |_| asked.get() == 1);
+
+        session.update(cx, |s, cx| s.open_terminal(Some("/bin/cat".into()), cx));
+        assert!(session.update(cx, |s, cx| s.take_terminal(cx)));
+        std::thread::sleep(Duration::from_millis(300));
+        cx.run_until_parked();
+        assert_eq!(asked.get(), 1);
+        assert!(!session.read_with(cx, |s, _| s.in_terminal()));
     }
 }

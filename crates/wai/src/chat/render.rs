@@ -19,6 +19,7 @@ use super::view::{ChatEvent, ChatSession, Mode};
 use super::{permission, question};
 use crate::appearance::fonts;
 use crate::aurora;
+use crate::terminal_view::{self, TerminalView};
 use crate::workspace::{Dragged, DraggedSession};
 
 /// The balloon of a message you sent (`.me`): `vidro`, no border.
@@ -865,8 +866,53 @@ impl ChatSession {
     }
 }
 
+impl ChatSession {
+    /// The terminal in the chat's place: the chat's keys stay out, so Esc reaches Claude, and
+    /// ⌘W hides the pane instead of closing a bottom-panel tab.
+    fn render_terminal(&self, terminal: Entity<TerminalView>, cx: &mut Context<Self>) -> Div {
+        let fg = aurora::tinta_2(cx);
+        let to_chat = h_flex()
+            .id("terminal-to-chat")
+            .role(Role::Button)
+            .aria_label("Continue in chat")
+            .flex_none()
+            .h(px(24.))
+            .px_2()
+            .gap_1()
+            .rounded_full()
+            .cursor_pointer()
+            .text_size(fonts::ui(cx, 12.))
+            .text_color(fg.alpha(0.8))
+            .hover(|el| el.text_color(fg).bg(fg.alpha(0.1)))
+            .child(Icon::new(gpui_kit::assets::IconName::MessagesSquare).with_size(px(12.)))
+            .child("Continue in chat")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ContinueInChat)))
+            .test_support();
+        v_flex()
+            .size_full()
+            .on_action(
+                cx.listener(|_, _: &crate::app::CloseTerminal, _, cx| cx.emit(ChatEvent::Hide)),
+            )
+            .children(self.in_split.then(|| self.render_header(cx)))
+            .child(
+                h_flex()
+                    .h(px(32.))
+                    .flex_none()
+                    .px_2()
+                    .justify_end()
+                    .items_center()
+                    .bg(terminal_view::ground(cx))
+                    .child(to_chat),
+            )
+            .child(div().flex_1().min_h_0().child(terminal))
+    }
+}
+
 impl Render for ChatSession {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(terminal) = self.terminal_view().cloned() {
+            return self.render_terminal(terminal, cx);
+        }
         if self.unloaded {
             cx.defer_in(window, |this, window, cx| this.load_restored(window, cx));
         }
