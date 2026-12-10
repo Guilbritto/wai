@@ -78,33 +78,33 @@ sha256 = "726ec24ba8b689c9751240bb13fb2ac3bf6a0bed2e4a5ae35094ccc1662224e0"
 [[extensions]]
 id = "wai-familiar"
 name = "Familiar"
-version = "0.15.0"
+version = "0.16.0"
 description = "A small pet that walks in a dock at the foot of the sidebar, grows with your agents' finished turns, evolves, talks in a personality Claude writes from its stats, and answers @<name> in a background session, acting in wai through tools of its own"
 repository = "https://github.com/Guilbritto/wai"
 
 [extensions.packages.darwin-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.15.0/wai-familiar-0.15.0-darwin-arm64.tar.gz"
-sha256 = "4b51c38d2461a3760b79044913cc24dfe6038e430ac8859cbde201cc8b91c4cc"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.16.0/wai-familiar-0.16.0-darwin-arm64.tar.gz"
+sha256 = "a3c80cb062f716bf5236855f2d7f51b45349647a4cfc994159b044c894c724b6"
 
 [extensions.packages.darwin-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.15.0/wai-familiar-0.15.0-darwin-x64.tar.gz"
-sha256 = "304127f0998e0f13449085b8e65eed643755e61287e3875dcbeabad4fa9feef6"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.16.0/wai-familiar-0.16.0-darwin-x64.tar.gz"
+sha256 = "3b9b41df497032ee8d4465b604484b11491f97b98d9966cb1ec7a7d2b26ea81e"
 
 [extensions.packages.linux-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.15.0/wai-familiar-0.15.0-linux-arm64.tar.gz"
-sha256 = "8eb75b844881edd8d41bd3450e6e49ae5fea9cbf39fae2e39e90e77916d40998"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.16.0/wai-familiar-0.16.0-linux-arm64.tar.gz"
+sha256 = "b0614f50348a61795ac03a27a691951d44d5052b6da1f3c9947fe6534de2f0de"
 
 [extensions.packages.linux-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.15.0/wai-familiar-0.15.0-linux-x64.tar.gz"
-sha256 = "47cc8e808982ae4ab61c4dfe837902efaa72e96f35c6560c715555b592075925"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.16.0/wai-familiar-0.16.0-linux-x64.tar.gz"
+sha256 = "8ae685cd73c99ee917049c3073dfd865e6c316a86315853fabc8610759287661"
 
 [extensions.packages.windows-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.15.0/wai-familiar-0.15.0-windows-arm64.tar.gz"
-sha256 = "4c3b0ddf77807ad52e12da216600836cc7a261eea4ef115da10a85312b3c462e"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.16.0/wai-familiar-0.16.0-windows-arm64.tar.gz"
+sha256 = "67ad452d7f8bd6f5c5183fbc9d535bbd1443f0a6565295437d25b16a919bd062"
 
 [extensions.packages.windows-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.15.0/wai-familiar-0.15.0-windows-x64.tar.gz"
-sha256 = "7e364909eb5914ac0f79622f0fc1f020ed417cb133ef429ca05b804f6b28db1c"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.16.0/wai-familiar-0.16.0-windows-x64.tar.gz"
+sha256 = "da6b0a1475bbb00f66464534f23e0981ee87f2638c460dd5210551f0cfa8ece6"
 
 [[extensions]]
 id = "wai-navegador"
