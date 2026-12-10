@@ -3217,6 +3217,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Already there: a second terminal would kill the running Claude.
+        if session.read(cx).in_terminal() {
+            return;
+        }
         session.read(cx).stop();
         let (agent, id) = {
             let s = session.read(cx);
@@ -3265,8 +3269,9 @@ impl Workspace {
                     .await;
             }
             this.update_in(cx, |w, window, cx| {
-                // Closed while it waited: nothing to load.
-                if let Some(session) = session.upgrade().filter(|s| w.sessions.contains(s)) {
+                // Closed, or back in the terminal, while it waited: nothing to load.
+                let session = session.upgrade().filter(|s| w.sessions.contains(s));
+                if let Some(session) = session.filter(|s| !s.read(cx).in_terminal()) {
                     session.update(cx, |s, cx| s.load(false, window, cx));
                     w.save_state(cx);
                 }
@@ -8456,6 +8461,47 @@ pub(crate) mod tests {
         assert!(!asked(cx));
         assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
         assert!(!terminal.read_with(cx, |t, _| t.has_shell()));
+    }
+
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn continuing_in_the_terminal_again_keeps_the_running_one(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let (workspace, cx) = fake_claude(cx, "");
+        let session = start_now(&workspace, cx);
+        menu_item(("open", 0usize), "Continue in terminal", cx);
+        let terminal = session.read_with(cx, |s, _| s.terminal_view().cloned().unwrap());
+
+        workspace.update_in(cx, |w, window, cx| {
+            w.continue_in_terminal(&session, window, cx)
+        });
+
+        let now = session.read_with(cx, |s, _| s.terminal_view().cloned());
+        assert_eq!(now, Some(terminal.clone()));
+        assert!(terminal.read_with(cx, |t, _| t.has_shell()));
+    }
+
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn back_to_the_terminal_while_the_chat_waits_skips_its_load(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let (workspace, cx) = fake_claude(cx, "");
+        let session = start_now(&workspace, cx);
+        menu_item(("open", 0usize), "Continue in terminal", cx);
+
+        workspace.update_in(cx, |w, window, cx| {
+            w.continue_in_chat(&session, window, cx);
+            w.continue_in_terminal(&session, window, cx);
+        });
+        let until = Instant::now() + Duration::from_secs(1);
+        wait_until(cx, "the chat's wait", |_| Instant::now() > until);
+
+        session.read_with(cx, |s, _| {
+            assert!(s.in_terminal());
+            let loaded = (s.model.items.iter())
+                .any(|i| matches!(i, ChatItem::User { text } if text == "previous prompt"));
+            assert!(!loaded, "the chat loaded under the terminal");
+        });
     }
 
     #[cfg(unix)] // `cat` is the shell
