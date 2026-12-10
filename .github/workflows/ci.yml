@@ -19,6 +19,7 @@ env:
 jobs:
   # fmt and clippy, the slowest step, run beside the tests instead of before them.
   clippy:
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -31,6 +32,8 @@ jobs:
         shell: bash
 
   test:
+    # A test that hangs (a git read, on a loaded runner) once held a job for 103 minutes.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -51,6 +54,7 @@ jobs:
 
   # The Go extensions need no Rust build, so they do not wait for one.
   go:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +76,7 @@ jobs:
         shell: bash
 
   deny:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -83,6 +88,7 @@ jobs:
       - run: mise run deny
 
   lint:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
