@@ -4340,6 +4340,8 @@ mod tests {
                 pane: 0,
                 name: None,
                 hidden_by: None,
+                terminal: false,
+                title: None,
             }],
             ..AppState::default()
         };
@@ -4536,6 +4538,8 @@ mod tests {
                 pane: 0,
                 name: None,
                 hidden_by: None,
+                terminal: false,
+                title: None,
             }],
             ..AppState::default()
         };

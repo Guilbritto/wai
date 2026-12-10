@@ -1061,10 +1061,19 @@ impl Workspace {
                 self.opened.insert(session.entity_id(), opener.clone());
                 self.hidden.insert(session.entity_id(), opener);
             }
-            // Loaded when it shows or an extension prompts it.
-            session.update(cx, |s, _| {
+            let shell = self.shell.clone();
+            session.update(cx, |s, cx| {
                 s.model.name = saved.name;
-                s.unloaded = true;
+                if saved.terminal {
+                    // Never loaded, so nothing to close in the agent: `claude --resume` takes it
+                    // over. ponytail: starts now, not when shown; make it lazy like a chat if
+                    // many sessions in the terminal ever slow the launch.
+                    s.model.title = saved.title;
+                    s.open_terminal(shell, cx)
+                } else {
+                    // Loaded when it shows or an extension prompts it.
+                    s.unloaded = true;
+                }
             });
         }
         let panes: Vec<_> = panes.into_iter().flatten().map(Pane::Session).collect();
@@ -1213,6 +1222,10 @@ impl Workspace {
                     .hidden
                     .get(&session.entity_id())
                     .map(|e| e.as_str().to_string()),
+                terminal: s.in_terminal(),
+                title: (s.in_terminal())
+                    .then(|| s.model.shown_title().map(str::to_string))
+                    .flatten(),
             }
         });
         let unrestored = self.unrestored.iter().cloned();
@@ -3180,7 +3193,7 @@ impl Workspace {
         let busy = session.read(cx).busy();
         let session = session.clone();
         let run = move |w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
-            w.to_terminal(&session, window, cx)
+            w.switch_to_terminal(&session, window, cx)
         };
         if busy {
             self.confirm(
@@ -3198,7 +3211,7 @@ impl Workspace {
 
     /// Closes `session`'s chat in the agent, as `end_session` does, and shows Claude Code on it
     /// in the same pane: the session stays open.
-    fn to_terminal(
+    fn switch_to_terminal(
         &mut self,
         session: &Entity<ChatSession>,
         window: &mut Window,
@@ -6957,6 +6970,8 @@ pub(crate) mod tests {
             pane,
             name: None,
             hidden_by: None,
+            terminal: false,
+            title: None,
         }
     }
 
@@ -6995,6 +7010,8 @@ pub(crate) mod tests {
                 pane: 0,
                 name: None,
                 hidden_by: None,
+                terminal: false,
+                title: None,
             }]
         );
         assert_eq!(state.project, Some(canonical(&std::env::temp_dir())));
@@ -8290,11 +8307,21 @@ pub(crate) mod tests {
         cx: &'a mut TestAppContext,
         flag: &str,
     ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+        fake_claude_at(cx, flag, None)
+    }
+
+    /// `fake_claude`, saving its state at `state`.
+    #[cfg(unix)]
+    fn fake_claude_at<'a>(
+        cx: &'a mut TestAppContext,
+        flag: &str,
+        state: Option<PathBuf>,
+    ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
         let mut settings = fake_settings(flag);
         let fake = settings.agents.remove("fake").unwrap();
         settings.agents = [("claude".into(), fake)].into();
         settings.default_agent = Some("claude".into());
-        let (workspace, cx) = open(cx, settings);
+        let (workspace, cx) = open_at(cx, settings, state);
         workspace.update(cx, |w, _| w.shell = Some("/bin/cat".into()));
         (workspace, cx)
     }
@@ -8429,6 +8456,60 @@ pub(crate) mod tests {
         assert!(!asked(cx));
         assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
         assert!(!terminal.read_with(cx, |t, _| t.has_shell()));
+    }
+
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn a_session_in_the_terminal_is_saved_with_its_title(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let (workspace, cx) = fake_claude_at(cx, "", Some(path.clone()));
+        let session = start_now(&workspace, cx);
+        session.update(cx, |s, cx| s.send_text("hello there", cx));
+        wait_until(cx, "the reply", |cx| {
+            session.read_with(cx, |s, _| {
+                s.model.state == TurnState::Idle && s.model.items.len() > 1
+            })
+        });
+        let title = session.read_with(cx, |s, _| s.model.shown_title().map(str::to_string));
+        assert!(title.is_some());
+        menu_item(("open", 0usize), "Continue in terminal", cx);
+
+        let saved = &AppState::load(&path).open_sessions[0];
+        assert!(saved.terminal);
+        assert_eq!(saved.title, title);
+    }
+
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn a_session_in_the_terminal_comes_back_in_the_terminal(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let state = AppState {
+            open_sessions: vec![OpenSession {
+                terminal: true,
+                title: Some("Fix the build".into()),
+                ..saved("claude", "fake-1", 0)
+            }],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = fake_claude_at(cx, "", Some(path));
+
+        launch(&workspace, cx);
+
+        let session = pane_session(&workspace, 0, cx);
+        assert_eq!(workspace.read_with(cx, |w, _| w.sessions.len()), 1);
+        assert!(session.read_with(cx, |s, _| s.in_terminal()));
+        let terminal = session.read_with(cx, |s, _| s.terminal_view().cloned().unwrap());
+        assert!(terminal.read_with(cx, |t, _| t.has_shell()));
+        wait_until(cx, "the resume", |cx| {
+            terminal_lines(&session, "claude --resume 'fake-1'", cx) > 0
+        });
+        let row = crate::sidebar::tests::label(("open", 0usize), cx);
+        assert_eq!(row.as_deref(), Some("Fix the build"));
     }
 
     #[gpui_kit::test]

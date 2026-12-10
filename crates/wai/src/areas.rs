@@ -633,6 +633,8 @@ mod tests {
             pane,
             name: None,
             hidden_by: None,
+            terminal: false,
+            title: None,
         };
         let panes: Vec<String> = ["a", "gone", "b"].map(String::from).into();
         let state = AppState {

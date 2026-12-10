@@ -680,6 +680,12 @@ pub struct OpenSession {
     /// The extension that opened it in the background; the session stays hidden while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_by: Option<String>,
+    /// Continued in the terminal: restore runs `claude --resume` in its pane, not the chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal: bool,
+    /// The title it showed, kept only while in the terminal: a chat gets it back from its load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl Default for AppState {
@@ -1201,6 +1207,20 @@ mod tests {
     }
 
     #[test]
+    fn open_session_without_terminal_fields_loads() {
+        let old =
+            r#"{"open_sessions": [{"agent": "a", "session_id": "s", "cwd": "/x", "pane": 0}]}"#;
+        let state: AppState = serde_json::from_str(old).unwrap();
+        assert!(!state.open_sessions[0].terminal);
+        assert_eq!(state.open_sessions[0].title, None);
+        let json = serde_json::to_string(&state.open_sessions[0]).unwrap();
+        assert!(
+            !json.contains("terminal") && !json.contains("title"),
+            "{json}"
+        );
+    }
+
+    #[test]
     fn state_roundtrip_and_corrupt_falls_back() {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("wai").join("state.json");
@@ -1213,6 +1233,8 @@ mod tests {
                 pane: 1,
                 name: Some("Mine".into()),
                 hidden_by: None,
+                terminal: false,
+                title: None,
             }],
             terminal_visible: true,
             sidebar_width: 300.0,
