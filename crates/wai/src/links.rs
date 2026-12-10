@@ -1,4 +1,5 @@
-//! Links open in a session's page instead of the system browser (Settings › Browser).
+//! Links agents and terminals open go to a session's page instead of the system browser
+//! (Settings › Browser). Links the user clicks always go to the system browser (`cx.open_url`).
 //!
 //! Programs that agents and terminals run find wai through `BROWSER`, read by Python, gh and
 //! xdg-open: it names wai's own binary, which hands the URL to the running wai over `WAI_LINKS`
@@ -25,7 +26,7 @@ pub(crate) fn is_web(url: &str) -> bool {
 pub(crate) struct Links {
     /// `WAI_LINKS`' value.
     pub addr: String,
-    /// Settings › Browser › Open links in wai.
+    /// Settings › Browser › Open agent links in wai.
     pub on: bool,
     pub workspace: WeakEntity<Workspace>,
     pub window: AnyWindowHandle,
@@ -118,18 +119,17 @@ pub(crate) fn env(cx: &App) -> Vec<(String, String)> {
     ]
 }
 
-/// Opens `url` in `session`'s page (else the focused session's) while links open in wai; the
-/// system browser otherwise, or when no page can take it.
-pub(crate) fn open(url: impl Into<String>, session: Option<EntityId>, cx: &mut App) {
-    let url = url.into();
+/// A link an agent or terminal opened (`BROWSER`): in the focused session's page while links
+/// open in wai; the system browser otherwise, or when no page can take it.
+pub(crate) fn open(url: String, cx: &mut App) {
     let Some(links) = cx.try_global::<Links>().filter(|l| l.on && is_web(&url)) else {
         return cx.open_url(&url);
     };
     let (workspace, window) = (links.workspace.clone(), links.window);
-    // Deferred: a click may come from inside a workspace update.
+    // Deferred: the link server calls this from inside a workspace update.
     cx.defer(move |cx| {
         let opened = window.update(cx, |_, window, cx| {
-            workspace.update(cx, |w, cx| w.open_link(&url, session, window, cx))
+            workspace.update(cx, |w, cx| w.open_link(&url, window, cx))
         });
         if !matches!(opened, Ok(Ok(true))) {
             cx.open_url(&url);

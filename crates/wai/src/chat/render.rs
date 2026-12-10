@@ -22,12 +22,11 @@ use crate::aurora;
 use crate::workspace::{Dragged, DraggedSession};
 
 /// The balloon of a message you sent (`.me`): `vidro`, no border.
-/// Chat markdown: its links open through `links::open`, in this session's page.
+/// Chat markdown: a link you click opens in the system browser.
 pub(super) fn markdown(state: &Entity<TextViewState>, cx: &Context<ChatSession>) -> TextView {
-    let session = cx.entity_id();
     TextView::new(state)
         .style(fonts::chat_markdown(cx))
-        .on_link_click(move |url, _, _, cx| crate::links::open(url.to_string(), Some(session), cx))
+        .on_link_click(|url, _, _, cx| cx.open_url(url))
 }
 
 fn user_bubble(cx: &App) -> Div {

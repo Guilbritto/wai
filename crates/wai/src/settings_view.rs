@@ -257,8 +257,8 @@ const ROWS: [(Section, &str, &str, &str); 17] = [
     (
         Section::Browser,
         "",
-        "Open links in wai",
-        "Links open in the session's page instead of the system browser. Agents and terminals started after a change follow it.",
+        "Open agent links in wai",
+        "Links agents and terminals open go to the session's page instead of the system browser. Links you click always open in the system browser. Agents and terminals started after a change follow it.",
     ),
     (
         Section::Updates,
@@ -1644,8 +1644,8 @@ impl SettingsView {
                     })),
                 cx,
             ),
-            "Open links in wai" => self.row(
-                "Open links in wai",
+            "Open agent links in wai" => self.row(
+                "Open agent links in wai",
                 "settings-open-links",
                 Switch::new("settings-open-links-switch")
                     .checked(self.data.settings.browser.open_links)

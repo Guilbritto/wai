@@ -2831,7 +2831,7 @@ impl Workspace {
         });
         cx.spawn(async move |this, cx| {
             while let Ok(url) = links.recv().await {
-                if (this.update(cx, |_, cx| crate::links::open(url, None, cx))).is_err() {
+                if (this.update(cx, |_, cx| crate::links::open(url, cx))).is_err() {
                     break;
                 }
             }
@@ -2839,22 +2839,18 @@ impl Workspace {
         .detach();
     }
 
-    /// A link opened in wai: in `session`'s page, else the focused session's, shown beside it.
-    /// False when no page can take it.
+    /// A link opened in wai: in the focused session's page, shown beside it. False when no page
+    /// can take it.
     pub(crate) fn open_link(
         &mut self,
         url: &str,
-        session: Option<EntityId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let focused = match &self.panes[self.focused_pane] {
+        let session = match &self.panes[self.focused_pane] {
             Pane::Browser(browser) => browser.read(cx).session.upgrade(),
             pane => pane.session().cloned(),
         };
-        let session = session
-            .and_then(|id| self.sessions.iter().find(|s| s.entity_id() == id).cloned())
-            .or(focused);
         let Some(session) = session else {
             return false;
         };
@@ -4432,9 +4428,7 @@ impl Workspace {
                     Button::new(("empty-install", ix))
                         .label("How to Install")
                         .on_click(cx.listener(move |this, _, window, cx| match install {
-                            Some(url) if url.starts_with("https://") => {
-                                crate::links::open(url, None, cx)
-                            }
+                            Some(url) if url.starts_with("https://") => cx.open_url(url),
                             _ => this.open_settings(Section::Ai, None, window, cx),
                         })),
                     cx,
@@ -9309,9 +9303,7 @@ pub(crate) mod tests {
             };
             assert_eq!(names(cx), ["BROWSER", "WAI_LINKS"]);
             let opened = cx.update(|window, cx| {
-                workspace.update(cx, |w, cx| {
-                    w.open_link("https://example.com", None, window, cx)
-                })
+                workspace.update(cx, |w, cx| w.open_link("https://example.com", window, cx))
             });
             assert!(!opened, "no CEF in tests: no page takes it");
             let mut off = workspace.read_with(cx, |w, _| w.settings.clone());

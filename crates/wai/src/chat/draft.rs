@@ -1021,7 +1021,7 @@ impl Render for DraftView {
                         .label("How to Install")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if text.starts_with("https://") {
-                                crate::links::open(text, None, cx);
+                                cx.open_url(text);
                             } else {
                                 this.show_install = true;
                                 cx.notify();
