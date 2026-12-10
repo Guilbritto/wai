@@ -27,14 +27,16 @@ concurrency:
 # No rust-cache: a release run restores nothing useful, evicts CI's caches, and would restore a
 # cached cargo-packager into the step that holds the secrets.
 jobs:
-  # The same checks as development, so a push to main that skipped them cannot be released.
+  # The same checks as development, so a push to main that skipped them cannot be released. It runs
+  # beside the version and the builds, not before them: the `release` job needs it, so nothing is
+  # published unless it passes, and a failure wastes only the build minutes (the artifacts are
+  # never published).
   ci:
     uses: ./.github/workflows/ci.yml
 
   # The version is computed before building so the binaries can carry it, and from one commit:
   # every later job checks out this sha, so version, binaries and tag describe the same commit.
   version:
-    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # semantic-release checks push rights (`git push --dry-run`) even in --dry-run, so a read-only
@@ -45,7 +47,7 @@ jobs:
       version: ${{ steps.compute.outputs.version }}
       sha: ${{ steps.compute.outputs.sha }}
     steps:
-      # The event SHA, the commit the `ci` job just tested. Every later job checks out the sha
+      # The event SHA, the commit the `ci` job is testing. Every later job checks out the sha
       # this job outputs, so what CI tested, what is built and what is tagged is one commit.
       - uses: actions/checkout@v7
         with:
@@ -224,7 +226,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [version, macos, windows]
+    needs: [ci, version, macos, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
