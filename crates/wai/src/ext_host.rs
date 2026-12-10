@@ -478,12 +478,28 @@ impl ExtHost {
         files.collect()
     }
 
-    /// The first enabled extension's icon theme as (extension folder, file): one is active.
-    pub fn icon_theme_file(&self) -> Option<(PathBuf, PathBuf)> {
-        self.enabled.iter().find_map(|i| {
+    /// The icon theme in force as (extension folder, file): `pick` names an extension, `"none"`
+    /// is wai's own icons, and no pick is the first enabled extension that has one.
+    pub fn icon_theme_file(&self, pick: Option<&str>) -> Option<(PathBuf, PathBuf)> {
+        let theme = |i: &Installed| {
             let file = i.manifest.contributes.icon_themes.first()?;
             Some((i.dir.clone(), i.dir.join(file)))
-        })
+        };
+        match pick {
+            Some("none") => None,
+            Some(id) => (self.enabled.iter())
+                .find(|i| i.manifest.id.as_str() == id)
+                .and_then(theme),
+            None => self.enabled.iter().find_map(theme),
+        }
+    }
+
+    /// The enabled extensions that bring an icon theme, as (id, name): the Settings choices.
+    pub fn icon_theme_choices(&self) -> Vec<(String, String)> {
+        let has = |i: &&Installed| !i.manifest.contributes.icon_themes.is_empty();
+        (self.enabled.iter().filter(has))
+            .map(|i| (i.manifest.id.as_str().to_string(), i.manifest.name.clone()))
+            .collect()
     }
 
     pub fn templates(&self) -> impl Iterator<Item = &Template> {
@@ -3351,10 +3367,14 @@ pub(crate) mod tests {
         let host =
             cx.update(|cx| gpui_kit::AppContext::new(cx, |_| super::ExtHost::new("/p".into())));
         host.update(cx, |h, cx| h.sync(&[themed(dir, false)], cx));
-        assert!(host.read_with(cx, |h, _| h.icon_theme_file().is_none()));
+        assert!(host.read_with(cx, |h, _| h.icon_theme_file(None).is_none()));
         host.update(cx, |h, cx| h.sync(&[themed(dir, true)], cx));
-        let file = host.read_with(cx, |h, _| h.icon_theme_file());
+        let file = host.read_with(cx, |h, _| h.icon_theme_file(None));
         assert_eq!(file, Some((dir.into(), dir.join("icons/a.json"))));
+        let pick = |p| host.read_with(cx, |h, _| h.icon_theme_file(p));
+        assert_eq!(pick(Some("looks")), file);
+        assert_eq!(pick(Some("none")), None);
+        assert_eq!(pick(Some("other")), None);
     }
 
     #[gpui_kit::test]

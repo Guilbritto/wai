@@ -757,6 +757,7 @@ impl Workspace {
         let values = self.settings.extensions.settings.clone();
         self.ext_host
             .update(cx, |h, cx| h.set_ext_settings(values, cx));
+        self.sync_icons(cx);
         self.enforce(cx);
         for notice in &notices {
             if !self.load_notices.contains(notice) {
@@ -2091,6 +2092,12 @@ impl Workspace {
     }
 
     /// The enabled extensions' agents and MCP servers, to the registry.
+    /// The file icons follow the extensions and the `theme.icons` setting.
+    fn sync_icons(&self, cx: &mut Context<Self>) {
+        let pick = self.settings.theme.icons.as_deref();
+        ActiveIcons::set(self.ext_host.read(cx).icon_theme_file(pick), cx);
+    }
+
     fn sync_contributions(&self, cx: &mut Context<Self>) {
         let host = self.ext_host.read(cx);
         let (agents, mcp) = (host.agents(), host.mcp_servers());
@@ -3901,6 +3908,7 @@ impl Workspace {
             update: self.update.clone(),
             update_blocker: self.update_blocker.clone(),
             themes_dir: self.user_dir.join("themes"),
+            icon_themes: self.ext_host.read(cx).icon_theme_choices(),
             ext_pages: (self.ext_host.read(cx)).setting_pages(crate::ext_host::secrets(cx)),
             agents: self.agent_rows(cx),
             project_default: wai_settings::project_default_agent(&self.project)
@@ -4283,7 +4291,7 @@ impl Workspace {
             host.sync(&list, cx);
         });
         self.sync_contributions(cx);
-        ActiveIcons::set(self.ext_host.read(cx).icon_theme_file(), cx);
+        self.sync_icons(cx);
         let files = self.ext_host.read(cx).theme_files();
         if files != self.theme_files {
             self.theme_files = files;

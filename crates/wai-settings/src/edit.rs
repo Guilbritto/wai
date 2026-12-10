@@ -13,6 +13,8 @@ pub enum Change {
         dark: bool,
         name: Option<String>,
     },
+    /// The extension id (or `"none"`) of the icon theme; `None` removes the key.
+    IconTheme(Option<String>),
     FontFamily(FontKey, Option<String>),
     FontSize(FontKey, Option<f32>),
     Shell(Option<String>),
@@ -151,6 +153,7 @@ pub fn write_change(user_dir: &Path, change: &Change) -> Result<(), SettingsErro
             let key = if *dark { "dark" } else { "light" };
             set(theme_table(root), key, name.as_deref().map(value));
         }
+        Change::IconTheme(id) => set(theme_table(root), "icons", id.as_deref().map(value)),
         Change::FontFamily(font, family) => {
             let (area, key, _) = font.keys();
             set(table(root, area), key, family.as_deref().map(value));
@@ -425,6 +428,12 @@ mod tests {
             (s.theme.dark, s.theme.light.as_deref()),
             (None, Some("Day"))
         );
+        write_change(d.path(), &Change::IconTheme(Some("mat".into()))).unwrap();
+        let (s, _) = Settings::load(d.path(), None).unwrap();
+        assert_eq!(s.theme.icons.as_deref(), Some("mat"));
+        write_change(d.path(), &Change::IconTheme(None)).unwrap();
+        let (s, _) = Settings::load(d.path(), None).unwrap();
+        assert_eq!(s.theme.icons, None);
         // A mode written over a legacy string keeps the string form and its comment.
         std::fs::write(&p, "theme = \"light\" # keep\n").unwrap();
         write_change(d.path(), &Change::ThemeMode(ThemeChoice::System)).unwrap();

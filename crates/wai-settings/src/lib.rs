@@ -189,6 +189,9 @@ pub struct ThemeSettings {
     pub mode: ThemeChoice,
     pub light: Option<String>,
     pub dark: Option<String>,
+    /// The extension whose icon theme Files and Search draw; `"none"` is wai's own icons, and
+    /// absent is the first enabled extension that has one.
+    pub icons: Option<String>,
     pub overrides: toml::Table,
 }
 
