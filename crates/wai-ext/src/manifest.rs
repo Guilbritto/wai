@@ -172,7 +172,7 @@ pub struct McpServerSpec {
 
 /// The extension API this wai speaks: `initialize` sends it, and a manifest's `api` may not be
 /// newer.
-pub const API: &str = "1.21";
+pub const API: &str = "1.22";
 
 pub const MAX_ITEMS: usize = 3;
 
@@ -318,6 +318,8 @@ pub enum Permission {
     Bar,
     Network,
     Listen,
+    /// API 1.22: see the other extensions, show their pages and panels, turn them on or off.
+    Extensions,
     Fs(PathBuf),
     Events(ExtId),
 }
@@ -335,6 +337,7 @@ impl std::fmt::Display for Permission {
             Self::Bar => f.write_str("bar"),
             Self::Network => f.write_str("network"),
             Self::Listen => f.write_str("listen"),
+            Self::Extensions => f.write_str("extensions"),
             Self::Fs(p) => write!(f, "fs:{}", p.display()),
             Self::Events(id) => write!(f, "events:{}", id.as_str()),
         }
@@ -496,6 +499,7 @@ pub(crate) fn parse_permission(s: &str) -> Result<Permission, ManifestError> {
         "bar" => Permission::Bar,
         "network" => Permission::Network,
         "listen" => Permission::Listen,
+        "extensions" => Permission::Extensions,
         _ => match s.strip_prefix("events:") {
             Some(id) => Permission::Events(ExtId::new(id).map_err(|_| {
                 ManifestError::Unknown(format!("events permission {s:?} must name an extension id"))

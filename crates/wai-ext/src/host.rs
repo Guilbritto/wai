@@ -124,6 +124,27 @@ pub enum ExtEvent {
         session: String,
         reply: Reply,
     },
+    /// `sessions/hide`: hide again a session the extension opened in the background.
+    HideSession {
+        agent: String,
+        session: String,
+        reply: Reply,
+    },
+    /// `extensions/list`: the installed extensions, their state and panels.
+    ListExtensions {
+        reply: Reply,
+    },
+    /// `extensions/show`: the Extensions manager on `ext`'s page, installed or listed in an index.
+    ShowExtension {
+        ext: String,
+        reply: Reply,
+    },
+    /// `extensions/enable`: turn another installed extension on or off.
+    EnableExtension {
+        ext: String,
+        enabled: bool,
+        reply: Reply,
+    },
     /// `permission/answer`: answer a pending permission request with one of its options.
     AnswerPermission {
         agent: String,
@@ -142,8 +163,9 @@ pub enum ExtEvent {
         values: Option<serde_json::Map<String, Value>>,
         reply: Reply,
     },
-    /// `panel/open`: show the panel, a contributed one.
+    /// `panel/open`: show the panel, a contributed one; with `ext` (API 1.22), that extension's.
     OpenPanel {
+        ext: Option<String>,
         panel: String,
         reply: Reply,
     },
@@ -827,6 +849,15 @@ impl Ext {
                     reply: reply(),
                 })
             }
+            "sessions/hide" => {
+                need(Permission::SessionsControl)?;
+                let p: SessionParams = params_of(params)?;
+                Call::Deferred(ExtEvent::HideSession {
+                    agent: p.agent,
+                    session: p.session,
+                    reply: reply(),
+                })
+            }
             "permission/answer" => {
                 need(Permission::SessionsControl)?;
                 let p: PermissionAnswerParams = params_of(params)?;
@@ -923,9 +954,34 @@ impl Ext {
             "panel/open" => {
                 need(Permission::Panels)?;
                 let p: OpenPanelParams = params_of(params)?;
-                known(&p.panel)?;
+                match &p.ext {
+                    Some(_) => need(Permission::Extensions)?,
+                    None => known(&p.panel)?,
+                }
                 Call::Deferred(ExtEvent::OpenPanel {
+                    ext: p.ext,
                     panel: p.panel,
+                    reply: reply(),
+                })
+            }
+            "extensions/list" => {
+                need(Permission::Extensions)?;
+                Call::Deferred(ExtEvent::ListExtensions { reply: reply() })
+            }
+            "extensions/show" => {
+                need(Permission::Extensions)?;
+                let p: ExtParams = params_of(params)?;
+                Call::Deferred(ExtEvent::ShowExtension {
+                    ext: p.ext,
+                    reply: reply(),
+                })
+            }
+            "extensions/enable" => {
+                need(Permission::Extensions)?;
+                let p: EnableParams = params_of(params)?;
+                Call::Deferred(ExtEvent::EnableExtension {
+                    ext: p.ext,
+                    enabled: p.enabled,
                     reply: reply(),
                 })
             }
@@ -1051,6 +1107,20 @@ struct RenderParams {
 #[derive(Deserialize)]
 struct OpenPanelParams {
     panel: String,
+    /// API 1.22: another extension's panel; needs `extensions`.
+    #[serde(default)]
+    ext: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ExtParams {
+    ext: String,
+}
+
+#[derive(Deserialize)]
+struct EnableParams {
+    ext: String,
+    enabled: bool,
 }
 
 fn params_of<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, RpcError> {

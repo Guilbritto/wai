@@ -45,6 +45,10 @@ pub fn permission_text(permission: &Permission) -> String {
         Permission::Bar => "Show items in the top and bottom bars".into(),
         Permission::Network => "Use the network (not enforced)".into(),
         Permission::Listen => "Listen for connections on a network port".into(),
+        Permission::Extensions => {
+            "See, open and turn on or off your other extensions, and offer installs and updates"
+                .into()
+        }
         Permission::Fs(path) => format!("Access {} (not enforced)", path.display()),
         Permission::Events(id) => format!("Receive events from the {} extension", id.as_str()),
     }
@@ -62,6 +66,7 @@ pub fn permission_icon(permission: &Permission) -> Lucide {
         Permission::Panels | Permission::Bar => Lucide::LayoutPanelTop,
         Permission::Network => Lucide::Globe,
         Permission::Listen => Lucide::Radio,
+        Permission::Extensions => Lucide::Blocks,
         Permission::Fs(_) => Lucide::Folder,
         Permission::Events(_) => Lucide::Plug,
     }
@@ -603,9 +608,9 @@ impl ExtensionsView {
         }
     }
 
-    /// `WAI_SHOT_EXTENSIONS=<id>[:<tab>][@available]`: that extension's page on that tab (details,
-    /// features, permissions), on the Available list with `@available`.
-    #[cfg(feature = "screenshot")]
+    /// `<id>[:<tab>][@available]`: that extension's page on that tab (details, features,
+    /// permissions), on the Available list with `@available` (`WAI_SHOT_EXTENSIONS`,
+    /// `extensions/show`).
     pub(crate) fn pick(&mut self, spec: &str, cx: &mut Context<Self>) {
         let (spec, available) = match spec.strip_suffix("@available") {
             Some(spec) => (spec, true),
@@ -644,12 +649,23 @@ impl ExtensionsView {
     }
 
     fn set_enabled(&mut self, id: &ExtId, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(e) = self.store.set_enabled(id, on) {
+        if let Err(e) = self.enable(id, on, cx) {
             let notice = format!("Could not change {}: {e}", id.as_str());
             window.push_notification(campo::toast::fail(notice, cx), cx);
         }
+    }
+
+    /// Turns `id` on or off, as its switch does (`extensions/enable` too).
+    pub(crate) fn enable(
+        &mut self,
+        id: &ExtId,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> std::io::Result<()> {
+        let changed = self.store.set_enabled(id, on);
         self.sync_host(cx);
         cx.notify();
+        changed
     }
 
     /// Its process is killed first (Review Focus 3). The folder leaves `extensions/` at once;

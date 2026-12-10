@@ -140,7 +140,7 @@ fn initialize_roundtrip() {
             init["params"],
             json!({
                 "protocol": 1,
-                "api": "1.21",
+                "api": "1.22",
                 "wai_version": env!("CARGO_PKG_VERSION"),
                 "ext_id": "fake",
                 "granted": ["process", "notify", "panels"],
@@ -243,7 +243,7 @@ fn panel_open_needs_a_known_panel() {
                 _ => None,
             })
             .collect();
-        let Some(ExtEvent::OpenPanel { panel, reply }) = events.into_iter().last() else {
+        let Some(ExtEvent::OpenPanel { panel, reply, .. }) = events.into_iter().last() else {
             unreachable!()
         };
         assert_eq!(panel, "main");

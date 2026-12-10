@@ -240,7 +240,8 @@ fn first_party_manifests_validate() {
             Permission::SessionsContent,
             Permission::SessionsControl,
             Permission::Mentions,
-            Permission::Events(ExtId::new("wai-waycarbon").unwrap())
+            Permission::Events(ExtId::new("wai-waycarbon").unwrap()),
+            Permission::Extensions
         ]
     );
     let [slot, card] = pet.contributes.panels.as_slice() else {
@@ -432,17 +433,18 @@ fn api_versions() {
     assert!(with_api("\"1.19\"", "").is_ok());
     assert!(with_api("\"1.20\"", "").is_ok());
     assert!(with_api("\"1.21\"", "").is_ok());
-    let newer = with_api("\"1.22\"", "").unwrap_err();
+    assert!(with_api("\"1.22\"", "").is_ok());
+    let newer = with_api("\"1.23\"", "").unwrap_err();
     assert_eq!(
         newer.to_string(),
-        "Go Tools needs a newer wai (extension API 1.22; this wai has 1.21)"
+        "Go Tools needs a newer wai (extension API 1.23; this wai has 1.22)"
     );
     // Even when the newer API's fields would fail the strict parse.
     assert_eq!(
         with_api("\"2.0\"", "\nfuture = true\n")
             .unwrap_err()
             .to_string(),
-        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.21)"
+        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.22)"
     );
     // Numeric, not lexical: 1.100 is newer than 1.20, and 1.9 older.
     assert!(matches!(
@@ -642,16 +644,18 @@ fn events_permission_names_one_extension() {
 #[test]
 fn listen_and_sessions_content_parse() {
     let m = |perms: &str| parse(&with("remote", "bin/remote", perms));
-    let parsed = m("\"process\", \"listen\", \"sessions:content\"").unwrap();
+    let parsed = m("\"process\", \"listen\", \"sessions:content\", \"extensions\"").unwrap();
     assert_eq!(
         parsed.permissions,
         [
             Permission::Process,
             Permission::Listen,
-            Permission::SessionsContent
+            Permission::SessionsContent,
+            Permission::Extensions
         ]
     );
     assert_eq!(Permission::Listen.to_string(), "listen");
+    assert_eq!(Permission::Extensions.to_string(), "extensions");
     assert_eq!(Permission::SessionsContent.to_string(), "sessions:content");
     for bad in [
         "\"process\", \"listen:8080\"",
@@ -677,13 +681,13 @@ fn mentions_permission_parses() {
 }
 
 #[test]
-fn api_is_1_21() {
-    assert_eq!(API, "1.21");
+fn api_is_1_22() {
+    assert_eq!(API, "1.22");
     let with_api = |api: &str| parse(&format!("api = \"{api}\"\n{FULL}"));
-    assert!(with_api("1.21").is_ok());
+    assert!(with_api("1.22").is_ok());
     assert_eq!(
-        with_api("1.22").unwrap_err().to_string(),
-        "Go Tools needs a newer wai (extension API 1.22; this wai has 1.21)"
+        with_api("1.23").unwrap_err().to_string(),
+        "Go Tools needs a newer wai (extension API 1.23; this wai has 1.22)"
     );
 }
 

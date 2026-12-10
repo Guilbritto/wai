@@ -316,6 +316,11 @@ pub struct Workspace {
     /// The sessions an extension opened in the background and the owner has not been shown: out
     /// of the sidebar, the topbar counts and notifications. Each maps to its opener.
     pub(crate) hidden: HashMap<EntityId, ExtId>,
+    /// The sessions an extension opened in the background, shown or not: their opener may hide
+    /// them again (`sessions/hide`).
+    // ponytail: not saved, so a session shown before a restart stays shown; save an `opened_by`
+    // beside `hidden_by` if an extension needs that.
+    opened: HashMap<EntityId, ExtId>,
     /// The sessions' changed transcript items, sent to extensions at most 10 times a second.
     feed: Feed<EntityId>,
     /// Where the open sessions, the project and the terminal's visibility are kept between runs;
@@ -564,6 +569,7 @@ impl Workspace {
             browser_hidden: Default::default(),
             panes_width: Default::default(),
             hidden: HashMap::new(),
+            opened: HashMap::new(),
             feed: Feed::default(),
             modes_seen: remembered
                 .as_ref()
@@ -1022,6 +1028,7 @@ impl Workspace {
             }
             let opener = saved.hidden_by.as_deref().and_then(|e| ExtId::new(e).ok());
             if let Some(opener) = opener.filter(|e| self.ext_host.read(cx).is_enabled(e)) {
+                self.opened.insert(session.entity_id(), opener.clone());
                 self.hidden.insert(session.entity_id(), opener);
             }
             session.update(cx, |s, cx| {
@@ -1402,6 +1409,7 @@ impl Workspace {
                 ChatEvent::RestoreFailed => {
                     this.sessions.retain(|s| s != session);
                     this.hidden.remove(&session.entity_id());
+                    this.opened.remove(&session.entity_id());
                     this.ungroup(&session.read(cx).id);
                     this.sync_agents(cx);
                     this.save_state(cx);
@@ -2179,6 +2187,11 @@ impl Workspace {
                 session,
                 reply,
             } => reply.send(self.close_hidden(&ext, &agent, &session, window, cx)),
+            ExtEvent::HideSession {
+                agent,
+                session,
+                reply,
+            } => reply.send(self.hide_session(&ext, &agent, &session, window, cx)),
             ExtEvent::AnswerPermission {
                 agent,
                 session,
@@ -2194,8 +2207,17 @@ impl Workspace {
                 values,
                 reply,
             } => reply.send(self.answer_question(&agent, &session, request, &answer, values, cx)),
-            ExtEvent::OpenPanel { panel, reply } => {
-                let Some(p) = self.ext_host.read(cx).panel_of(&ext, &panel) else {
+            ExtEvent::OpenPanel {
+                ext: owner,
+                panel,
+                reply,
+            } => {
+                let owner = match owner.as_deref().map(ExtId::new) {
+                    None => Some(ext.clone()),
+                    Some(id) => id.ok(),
+                };
+                let host = self.ext_host.read(cx);
+                let Some(p) = owner.and_then(|owner| host.panel_of(&owner, &panel)) else {
                     return reply.send(Err(format!("No panel named {panel}")));
                 };
                 // A docked panel is always on screen.
@@ -2210,6 +2232,67 @@ impl Workspace {
                     | PanelLocation::SidebarFoot => {}
                 }
                 reply.send(Ok(serde_json::Value::Null));
+            }
+            ExtEvent::ListExtensions { reply } => {
+                let installed = self.extensions(window, cx).read(cx).store().list();
+                let host = self.ext_host.read(cx);
+                let list = installed.iter().map(|i| {
+                    let id = &i.manifest.id;
+                    let (status, error) = match host.status(id) {
+                        None => (None, None),
+                        Some(ExtStatus::Starting) => (Some("starting"), None),
+                        Some(ExtStatus::Ready) => (Some("ready"), None),
+                        Some(ExtStatus::Failed(e)) => (Some("failed"), Some(e)),
+                        Some(ExtStatus::Crashed(e)) => (Some("crashed"), Some(e)),
+                    };
+                    let panels = (host.panels().iter())
+                        .filter(|p| p.ext == *id)
+                        .map(|p| json!({"id": p.id, "title": p.title}))
+                        .collect::<Vec<_>>();
+                    json!({
+                        "id": id.as_str(),
+                        "name": i.manifest.name,
+                        "version": i.manifest.version,
+                        "enabled": i.enabled,
+                        "status": status,
+                        "error": error,
+                        "panels": panels,
+                    })
+                });
+                reply.send(Ok(list.collect()))
+            }
+            ExtEvent::ShowExtension { ext: target, reply } => {
+                let Ok(id) = ExtId::new(&target) else {
+                    return reply.send(Err(format!("No extension {target}")));
+                };
+                let view = self.show_extensions(window, cx);
+                let installed = view.read(cx).store().list();
+                let spec = match installed.iter().any(|i| i.manifest.id == id) {
+                    true => target,
+                    // The user installs it from its listing, through the consent sheet.
+                    false => format!("{target}@available"),
+                };
+                view.update(cx, |view, cx| view.pick(&spec, cx));
+                reply.send(Ok(serde_json::Value::Null))
+            }
+            ExtEvent::EnableExtension {
+                ext: target,
+                enabled,
+                reply,
+            } => {
+                let Ok(id) = ExtId::new(&target) else {
+                    return reply.send(Err(format!("No extension {target}")));
+                };
+                if id == ext {
+                    return reply.send(Err("An extension cannot turn itself on or off".into()));
+                }
+                let view = self.extensions(window, cx);
+                let changed = view.update(cx, |view, cx| view.enable(&id, enabled, cx));
+                reply.send(
+                    changed
+                        .map(|()| serde_json::Value::Null)
+                        .map_err(|e| e.to_string()),
+                )
             }
             _ => {}
         }
@@ -2275,6 +2358,48 @@ impl Workspace {
                 Ok(serde_json::Value::Null)
             }
         }
+    }
+
+    /// `sessions/hide`: hides again a session `ext` opened in the background, as before its
+    /// `sessions/show`. It keeps running; its pane and its page's pane close (the page comes back
+    /// with the session).
+    fn hide_session(
+        &mut self,
+        ext: &ExtId,
+        agent: &str,
+        session: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<serde_json::Value, String> {
+        let Some(s) = self.session(agent, session, cx) else {
+            return Err(format!("No session {agent} {session}"));
+        };
+        let id = s.entity_id();
+        if self.opened.get(&id) != Some(ext) {
+            return Err(format!(
+                "Session {agent} {session} was not opened by {}",
+                ext.as_str()
+            ));
+        }
+        if self.hidden.insert(id, ext.clone()).is_some() {
+            return Ok(serde_json::Value::Null);
+        }
+        self.stacked.remove(&id);
+        if let Some(browser) = self.browsers.get(&id)
+            && let Some(ix) =
+                (self.panes.iter()).position(|p| matches!(p, Pane::Browser(b) if b == browser))
+        {
+            self.drop_pane(ix, window, cx);
+        }
+        match self.panes.iter().position(|p| p.session() == Some(&s)) {
+            Some(ix) => self.close_pane(ix, window, cx),
+            None => {
+                self.save_state(cx);
+                cx.notify();
+            }
+        }
+        self.sync_agents(cx);
+        Ok(serde_json::Value::Null)
     }
 
     /// `permission/answer`, as a click on the option: the first answer wins (HOST-05, HOST-07).
@@ -2487,6 +2612,7 @@ impl Workspace {
                             let hides = this.ext_host.read(cx).api_at_least(&ext, (1, 16));
                             if background && hides {
                                 this.hidden.insert(session.entity_id(), ext.clone());
+                                this.opened.insert(session.entity_id(), ext.clone());
                             }
                             this.ext_sessions.insert(ext, session.entity_id());
                         }
@@ -2978,6 +3104,7 @@ impl Workspace {
         self.close_in_agent(agent, id, cx);
         self.sessions.retain(|s| s != session);
         self.hidden.remove(&session.entity_id());
+        self.opened.remove(&session.entity_id());
         self.stacked.remove(&session.entity_id());
         self.ungroup(&session.read(cx).id);
         self.sync_agents(cx);

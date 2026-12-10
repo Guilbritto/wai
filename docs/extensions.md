@@ -4,7 +4,7 @@ An extension is a folder with a `wai-extension.toml` manifest. It can be manifes
 
 Users install an extension from a folder, from a git URL, or from the Extensions page's **Available** list, which downloads a prebuilt package from an index. Anyone can publish one: see [Publishing](#publishing).
 
-This guide describes API version 1.19 (protocol 1), as implemented by the latest wai release. The [first-party extensions](../extensions) are working references:
+This guide describes API version 1.22 (protocol 1), as implemented by the latest wai release. The [first-party extensions](../extensions) are working references:
 - `wai-navegador` is manifest-only;
 - `wai-rotinas` and `wai-familiar` are written in Go; `wai-familiar` shows a pet in a dock at the sidebar's foot (API 1.9) and speaks in a `bubble` (API 1.8) that opens the PR it talks about (API 1.12).
 
@@ -45,7 +45,7 @@ title = "Pull requests"
 | `name` | string | Shown in the extension list and the consent dialog |
 | `version` | string | Free form. wai shows it; it does not compare versions |
 | `description` | string, optional | Shown last in the consent dialog, cut to fit |
-| `api` | string, optional | The oldest extension API the extension needs, `major.minor` (`"1.4"`). Absent means 1.0. A wai with an older API refuses the extension: `<name> needs a newer wai (extension API <api>; this wai has 1.21)`. Set it to `"1.21"` when you use `contributes.icon_themes`, to `"1.20"` when you use `contributes.settings`, to `"1.18"` when you use `pixels` `palette`, `pixels` in a `table` cell, a `progress` `tone` or a `scene` pattern larger than 32, to `"1.17"` when you use the `drawer` node, to `"1.16"` when you use `sessions/close` or rely on hidden background sessions, to `"1.15"` when you use an MCP server's `own_sessions`, to `"1.14"` when you use the `scene` node or the `panel/key` notification, to `"1.13"` when you use the `mentions` permission, to `"1.12"` when you use a `bubble` `url`, to `"1.11"` when you use `sessions/open` `background`, `sessions/show`, `tabs` `end` or the `switch` node, to `"1.10"` when you use the `listen` or `sessions:content` permission, `sessions/read`, `sessions/cancel`, `permission/answer` or `question/answer`, to `"1.9"` when you use a `sidebar-foot` panel or the `pixels` node, to `"1.8"` when you use a `plain` list, list item `icon`, `tone`, `selected`, `lead`, `note` or `indent`, a `text` `style`, a `column` `framed`, `title`, `badge`, `tone` or `collapsed`, `tabs` `style` or a tab `tone`, `select` `segmented`, `input` `icon`, `submit` or `clear`, `button` `icon_only`, `link` `icon` or `icon_only`, or the `bubble` node, to `"1.7"` when you use `events/emit`, an `events:<id>` permission or a panel's `frame`, to `"1.6"` when you use a `prompt` or `prompt-side` panel, `event/session_focused`, the `path` node, `wide`, `row.fill`, `column.width` or `card.selected`, to `"1.5"` when you use `tabs`, to `"1.4"` when you use `card`, and to `"1.3"` or later when you use `items` or the `bar` permission, so an older wai refuses the extension with that message instead of an unknown-field error. Anything not `major.minor` is an invalid manifest. wai 0.8 and older do not know the field and refuse the manifest |
+| `api` | string, optional | The oldest extension API the extension needs, `major.minor` (`"1.4"`). Absent means 1.0. A wai with an older API refuses the extension: `<name> needs a newer wai (extension API <api>; this wai has 1.22)`. Set it to `"1.22"` when you use `sessions/hide` or the `extensions` permission, to `"1.21"` when you use `contributes.icon_themes`, to `"1.20"` when you use `contributes.settings`, to `"1.18"` when you use `pixels` `palette`, `pixels` in a `table` cell, a `progress` `tone` or a `scene` pattern larger than 32, to `"1.17"` when you use the `drawer` node, to `"1.16"` when you use `sessions/close` or rely on hidden background sessions, to `"1.15"` when you use an MCP server's `own_sessions`, to `"1.14"` when you use the `scene` node or the `panel/key` notification, to `"1.13"` when you use the `mentions` permission, to `"1.12"` when you use a `bubble` `url`, to `"1.11"` when you use `sessions/open` `background`, `sessions/show`, `tabs` `end` or the `switch` node, to `"1.10"` when you use the `listen` or `sessions:content` permission, `sessions/read`, `sessions/cancel`, `permission/answer` or `question/answer`, to `"1.9"` when you use a `sidebar-foot` panel or the `pixels` node, to `"1.8"` when you use a `plain` list, list item `icon`, `tone`, `selected`, `lead`, `note` or `indent`, a `text` `style`, a `column` `framed`, `title`, `badge`, `tone` or `collapsed`, `tabs` `style` or a tab `tone`, `select` `segmented`, `input` `icon`, `submit` or `clear`, `button` `icon_only`, `link` `icon` or `icon_only`, or the `bubble` node, to `"1.7"` when you use `events/emit`, an `events:<id>` permission or a panel's `frame`, to `"1.6"` when you use a `prompt` or `prompt-side` panel, `event/session_focused`, the `path` node, `wide`, `row.fill`, `column.width` or `card.selected`, to `"1.5"` when you use `tabs`, to `"1.4"` when you use `card`, and to `"1.3"` or later when you use `items` or the `bar` permission, so an older wai refuses the extension with that message instead of an unknown-field error. Anything not `major.minor` is an invalid manifest. wai 0.8 and older do not know the field and refuse the manifest |
 | `permissions` | array of strings | See [Permissions](#permissions). An unknown permission is refused |
 | `process.command` | string | See [Commands and paths](#commands-and-paths). Needs `process` |
 | `process.args` | array of strings, optional | Arguments, passed as given (no shell) |
@@ -127,7 +127,7 @@ Calls in both directions are checked against what the user **granted** at instal
 | `process` | Run `[process]`. Also required to contribute `agents` and `mcp_servers`, which run code |
 | `sessions:read` | `sessions/list`. Receive `event/session_state`, `event/turn_ended` and `event/session_focused` |
 | `sessions:content` | `sessions/read`. Receive `event/session_update`, `event/permission_requested`, `event/permission_resolved`, `event/question_requested` and `event/question_resolved`: what the user and the agents write. Shown as *Read your sessions' conversations*. It does not include `sessions:read`. API 1.10 |
-| `sessions:control` | `sessions/open`, `sessions/prompt`, and (API 1.10) `sessions/cancel`, `permission/answer` and `question/answer`, and (API 1.11) `sessions/show`, and (API 1.16) `sessions/close`. It does not include `sessions:read` |
+| `sessions:control` | `sessions/open`, `sessions/prompt`, and (API 1.10) `sessions/cancel`, `permission/answer` and `question/answer`, and (API 1.11) `sessions/show`, and (API 1.16) `sessions/close`, and (API 1.22) `sessions/hide`. It does not include `sessions:read` |
 | `mentions` | `mentions/set`, and receive `mention/message`. Shown as *Be mentioned with @ in the prompt box*. API 1.13 |
 | `notify` | `notify`: system notifications |
 | `panels` | Contribute panels, `panel/render`, `panel/open`, and receive `panel/action` |
@@ -136,6 +136,7 @@ Calls in both directions are checked against what the user **granted** at instal
 | `listen` | Nothing is enforced. It tells the user the extension listens for connections on a network port. Shown as *Listen for connections on a network port*. API 1.10 |
 | `fs:<path>` | Nothing is enforced. It tells the user the extension uses `<path>`, which must be a relative path inside the extension's folder |
 | `events:<id>` | Receive `event/ext` from extension `<id>` (see [Events between extensions](#events-between-extensions)). `<id>` need not be installed. API 1.7 |
+| `extensions` | `extensions/list`, `extensions/show`, `extensions/enable`, and `panel/open` with `ext` (with `panels`). Shown as *See, open and turn on or off your other extensions, and offer installs and updates*. It never installs: the user does, on the page `extensions/show` opens. API 1.22 |
 
 `event/file_saved`, `command/run`, `initialize`, `event/settings_changed` and `settings/options` need no permission.
 
@@ -204,7 +205,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 
 | Method | Kind | Params | Notes |
 |---|---|---|---|
-| `initialize` | request, id `0` | `{"protocol": 1, "api": "1.21", "wai_version": "1.2.3", "ext_id", "granted": [permissions], "project": "<folder>", "ext_dir": "<folder>", "data_dir": "<folder>", "settings": {"<key>": "<value>"}}` | Answer within **10 s** with any result (`{}` is fine), or the extension is marked `Failed`. An error answer also fails it (`initialize failed: <message>`). `settings` (API 1.20) holds the user's values for your `contributes.settings`, secrets included; unset keys are absent |
+| `initialize` | request, id `0` | `{"protocol": 1, "api": "1.22", "wai_version": "1.2.3", "ext_id", "granted": [permissions], "project": "<folder>", "ext_dir": "<folder>", "data_dir": "<folder>", "settings": {"<key>": "<value>"}}` | Answer within **10 s** with any result (`{}` is fine), or the extension is marked `Failed`. An error answer also fails it (`initialize failed: <message>`). `settings` (API 1.20) holds the user's values for your `contributes.settings`, secrets included; unset keys are absent |
 | `event/settings_changed` | notification | `{"settings": {"<key>": "<value>"}}` | API 1.20. The user changed one of your settings; `settings` is all of them, as in `initialize`. Needs no permission |
 | `command/run` | request | `{"id": "<command id>"}` | The user ran one of your commands without `prompt` from the palette. wai ignores the answer |
 | `panel/action` | request | `{"panel": "<panel id>", "action_id": "<id>", "values": {…}}` | A list item, card, table row, button or menu item was clicked (a button or menu item with a `confirm` only after the user confirms), or a `switch` changed. `action_id` is its `id`. `values` has every form field in the panel by id: inputs and paths as strings, selects as the chosen option (or `null`), checkboxes as booleans. Needs `panels`. A `bubble` sends one when it is gone: `action_id` is its `id`, and `values` is `{"bubble": "click"}` or `{"bubble": "timeout"}`. A `drawer` sends one when the user closes it: `action_id` is its `id` (API 1.17) |
@@ -223,7 +224,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 | `mention/message` | request | `{"id", "text", "agent", "session"}` | The user sent a prompt starting with your mention; `text` is the rest, trimmed, never empty; `agent`/`session` are the prompt box's session, `null` on a new-session draft; wai ignores the answer. Needs `mentions`. API 1.13 |
 
 - Paths are absolute, and on Windows they never carry the `\\?\` prefix.
-- Answer `initialize` before anything else. API 1.1 to 1.21 only add fields and methods; ignore the ones you do not know.
+- Answer `initialize` before anything else. API 1.1 to 1.22 only add fields and methods; ignore the ones you do not know.
 
 ### Extension → host
 
@@ -234,6 +235,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 | `sessions/prompt` | `sessions:control` | `{"agent", "session", "text"}` | `null` at once |
 | `sessions/show` | `sessions:control` | `{"agent", "session"}` | `null` once shown. API 1.11 |
 | `sessions/close` | `sessions:control` | `{"agent", "session"}` | `null` once closed. API 1.16 |
+| `sessions/hide` | `sessions:control` | `{"agent", "session"}` | `null` once hidden. API 1.22 |
 | `sessions/read` | `sessions:content` | `{"agent", "session", "from"?: int, "limit"?: int}` | `{"items": [item], "total": int}`. API 1.10 |
 | `sessions/cancel` | `sessions:control` | `{"agent", "session"}` | `null`. API 1.10 |
 | `permission/answer` | `sessions:control` | `{"agent", "session", "request": int, "option": "<option id>"}` | `null` once the agent has the answer. API 1.10 |
@@ -242,7 +244,10 @@ When an enabled extension with `[process]` and the `process` permission starts (
 | `mentions/set` | `mentions` | `{"names": [{"id", "name"}]}` | `null`. Replaces your mentions; `[]` removes them. A `name` is 1 to 32 characters without blanks; a bad one is an error naming it. API 1.13 |
 | `events/emit` | none | `{"name", "data"?}` | `null` |
 | `panel/render` | `panels` | `{"panel": "<panel id>", "tree": {…}}` | `null` |
-| `panel/open` | `panels` | `{"panel": "<panel id>"}` | `null` once shown |
+| `panel/open` | `panels` | `{"panel": "<panel id>", "ext"?: "<extension id>"}` | `null` once shown. `ext` (API 1.22) also needs `extensions` |
+| `extensions/list` | `extensions` | none | `[{"id", "name", "version", "enabled": bool, "status": "starting"\|"ready"\|"failed"\|"crashed"\|null, "error": string or null, "panels": [{"id", "title"}]}]`, one per installed extension, yours included. `status` is `null` when it runs no process. API 1.22 |
+| `extensions/show` | `extensions` | `{"ext"}` | `null` once the Extensions page shows. API 1.22 |
+| `extensions/enable` | `extensions` | `{"ext", "enabled": bool}` | `null` once switched. API 1.22 |
 | `item/update` | `bar` | `{"item": "<item id>", "text"?, "icon"?, "tooltip"?, "tone"?, "card"?}` | `null` |
 | `settings/options` | none | `{"key", "options": [{"value", "label"}], "note"?: string}` | `null`. API 1.20 |
 
@@ -261,6 +266,12 @@ When an enabled extension with `[process]` and the `process` permission starts (
 **`sessions/show`** (API 1.11) does what a click on the session's row in the open list does: it shows the session in the focused pane and focuses it. Any extension with `sessions:control` can show another extension's hidden session: `show` is not limited to the opener (`sessions/close` is). It counts with `panel/open`: at most one of the two per 2 s. If the session is not open, the error is `No session <agent> <session>`.
 
 **`sessions/close`** (API 1.16) closes a session you opened with `background` that is still hidden and idle, and answers `null`. Errors: `No session <agent> <session>`; `Session <agent> <session> was not opened by <ext>`; `Session <agent> <session> is not hidden` (it was shown); `Session <agent> <session> is busy` (a turn is running or waits on the user).
+
+**`sessions/hide`** (API 1.22) hides again a session you opened with `background` after `sessions/show`: it leaves its pane and the sidebar and keeps running, with its context. Hiding a hidden session answers `null`. Errors: `No session <agent> <session>`; `Session <agent> <session> was not opened by <ext>`. wai remembers the opener of a shown session only until it quits: after a restart, a session shown before it cannot be hidden again.
+
+**`extensions/show`** (API 1.22) opens the Extensions manager on the extension's page; one not installed is looked up in the **Available** list. Installing and updating stay the user's, through the consent dialog. It counts with `panel/open`: at most one of the two per 2 s. A malformed id gets `No extension <ext>`.
+
+**`extensions/enable`** (API 1.22) does what the extension's switch does. Errors: `An extension cannot turn itself on or off`; `<ext> is not installed`; `No extension <ext>` for a malformed id.
 
 **`settings/options`** (API 1.20) fills a `select` setting declared with `options = "dynamic"`: send it after `initialize` and after each `event/settings_changed`. `options` replaces the list (at most 1000); `note` shows under the field (say, `Connected` or why the list is empty). Until you send one, the field lists only the saved value and reads `Not available`. A saved value missing from your list stays listed. Errors: `"<key>" is not a dynamic select setting`, `more than 1000 options`.
 
@@ -307,8 +318,9 @@ An item's index can change only for waiting cards: when one is answered it joins
 
 **`panel/open`** shows a panel: a sidebar panel becomes the sidebar's tab, a main panel opens in a pane or its pane is focused (see [Panels](#panels)). A prompt panel is always shown with the focused prompt box: `panel/open` does nothing for it.
 - It never takes the keyboard focus.
-- At most **one every 2 seconds** per extension, shared with `sessions/show`, or `Too many panel opens; try again later`.
+- At most **one every 2 seconds** per extension, shared with `sessions/show` and `extensions/show`, or `Too many panel opens; try again later`.
 - A panel id not in your manifest gets `-32602`.
+- With `ext` (API 1.22, needs `extensions`) it shows that extension's panel instead, while that extension runs, else `No panel named <panel>`.
 - Typical use: a palette command without `prompt` → `command/run` → `panel/open`.
 
 **`item/update`** replaces a bar item's whole state (see [Bar items](#bar-items)). `card` (API 1.4) is a display-only tree drawn when the pointer rests on the item.

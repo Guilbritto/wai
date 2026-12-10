@@ -91,8 +91,8 @@ pub struct ExtMention {
 
 /// A panel an extension contributes: a sidebar tab, or a pane in the main area.
 pub struct Panel {
-    ext: ExtId,
-    id: String,
+    pub ext: ExtId,
+    pub id: String,
     pub title: String,
     /// The extension's name, shown in the pane's header.
     pub ext_name: SharedString,
@@ -801,7 +801,9 @@ impl ExtHost {
             ExtEvent::OpenSession { reply, .. } if !self.may_open(id) => {
                 return reply.send(Err(TOO_MANY_OPENS.into()));
             }
-            ExtEvent::OpenPanel { reply, .. } | ExtEvent::ShowSession { reply, .. }
+            ExtEvent::OpenPanel { reply, .. }
+            | ExtEvent::ShowSession { reply, .. }
+            | ExtEvent::ShowExtension { reply, .. }
                 if !self.may_show(id) =>
             {
                 return reply.send(Err(TOO_MANY_SHOWS.into()));
@@ -813,9 +815,13 @@ impl ExtHost {
             | ExtEvent::CancelSession { .. }
             | ExtEvent::ShowSession { .. }
             | ExtEvent::CloseSession { .. }
+            | ExtEvent::HideSession { .. }
             | ExtEvent::AnswerPermission { .. }
             | ExtEvent::AnswerQuestion { .. }
-            | ExtEvent::OpenPanel { .. }) => {
+            | ExtEvent::OpenPanel { .. }
+            | ExtEvent::ListExtensions { .. }
+            | ExtEvent::ShowExtension { .. }
+            | ExtEvent::EnableExtension { .. }) => {
                 return cx.emit(SessionCall(Cell::new(Some((id.clone(), event)))));
             }
         };
@@ -1448,6 +1454,43 @@ pub(crate) mod tests {
             "Session fake fake-1 is not hidden"
         );
         workspace.read_with(cx, |w, _| assert_eq!(w.sessions.len(), 1));
+    }
+
+    /// API 1.22 `sessions/hide` takes a shown session back out of its pane and the sidebar,
+    /// still open; only its opener may.
+    #[gpui_kit::test]
+    fn sessions_hide_hides_a_shown_session_of_its_opener(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let calls = format!(
+            r#"{OPEN_HIDDEN} --call 'sessions/show {{"agent": "fake", "session": "fake-1"}}' --call 'sessions/hide {{"agent": "fake", "session": "fake-1"}}' --call sessions/list --serial"#
+        );
+        install(tmp.path(), &config, BG_OPENER, &calls, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        let log = log_path(tmp.path(), "opener");
+
+        assert_eq!(reply(&log, 3, cx)["result"], Value::Null);
+        assert_eq!(reply(&log, 4, cx)["result"][0]["hidden"], json!(true));
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        workspace.read_with(cx, |w, _| {
+            assert!(w.is_hidden(&session));
+            assert_eq!(w.visible_sessions().count(), 0, "not in the sidebar");
+            assert!(w.panes.iter().all(|p| p.session().is_none()), "in no pane");
+        });
+
+        let hide = r#"--call 'sessions/hide {"agent": "fake", "session": "fake-1"}'"#;
+        install(
+            tmp.path(),
+            &config,
+            &BG_OPENER.replace("opener", "other"),
+            hide,
+            "",
+        );
+        workspace.update(cx, |w, cx| w.start_extensions(cx));
+        assert_eq!(
+            reply(&log_path(tmp.path(), "other"), 1, cx)["error"]["message"],
+            "Session fake fake-1 was not opened by other"
+        );
     }
 
     /// A session mid-turn (here, waiting on a permission) is not closed.
@@ -3172,6 +3215,79 @@ pub(crate) mod tests {
             p.tabs[p.active].read(cx).editor.read(cx).text().to_string()
         });
         assert_eq!(text, "typed notes\n");
+    }
+
+    /// Extension `boss`: API 1.22 `extensions`, over the others.
+    const BOSS: &str = "id = \"boss\"\nname = \"Boss\"\nversion = \"1.0.0\"\napi = \"1.22\"\n\
+        permissions = [\"process\", \"panels\", \"extensions\"]\n[process]\ncommand = \"bin/run\"\n";
+
+    /// API 1.22: `extensions/list` tells the others' state and panels, `panel/open` with `ext`
+    /// opens one of theirs, `extensions/enable` turns another off but never the caller. Without
+    /// `extensions`, `panel/open` with `ext` is refused.
+    #[gpui_kit::test]
+    fn extensions_lists_opens_and_switches_the_others(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let calls = r#"--call extensions/list --call 'panel/open {"ext": "cards", "panel": "main"}' --call 'extensions/enable {"ext": "boss", "enabled": false}' --call 'extensions/enable {"ext": "cards", "enabled": false}' --serial"#;
+        install(tmp.path(), &config, PANELS, "", "");
+        install(tmp.path(), &config, BOSS, calls, "");
+        let nosy = "id = \"nosy\"\nname = \"Nosy\"\nversion = \"1.0.0\"\n\
+            permissions = [\"process\", \"panels\"]\n[process]\ncommand = \"bin/run\"\n";
+        let peek = r#"--call 'panel/open {"ext": "cards", "panel": "main"}'"#;
+        install(tmp.path(), &config, nosy, peek, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        let log = log_path(tmp.path(), "boss");
+
+        let list = reply(&log, 1, cx)["result"].clone();
+        let of = |id: &str| {
+            (list.as_array().unwrap().iter())
+                .find(|e| e["id"] == id)
+                .unwrap()
+        };
+        let cards = of("cards");
+        assert_eq!(
+            (&cards["name"], &cards["version"], &cards["enabled"]),
+            (&json!("Cards"), &json!("1.0.0"), &json!(true))
+        );
+        assert_eq!(
+            cards["panels"],
+            json!([{"id": "main", "title": "My cards"}, {"id": "side", "title": "Side"}])
+        );
+        assert_eq!(
+            (&of("boss")["status"], &of("boss")["error"]),
+            (&json!("ready"), &Value::Null)
+        );
+        assert_eq!(reply(&log, 2, cx)["result"], Value::Null);
+        assert_eq!(
+            reply(&log, 3, cx)["error"]["message"],
+            "An extension cannot turn itself on or off"
+        );
+        assert_eq!(reply(&log, 4, cx)["result"], Value::Null);
+        let cards = ExtId::new("cards").unwrap();
+        workspace.read_with(cx, |w, cx| assert!(!w.ext_host.read(cx).is_enabled(&cards)));
+        assert_eq!(
+            reply(&log_path(tmp.path(), "nosy"), 1, cx)["error"],
+            json!({"code": -32001, "message": "Permission denied: extensions"})
+        );
+    }
+
+    /// API 1.22 `extensions/show` opens the manager (on an extension not installed, its
+    /// listing): the user installs. It shares `panel/open`'s one per 2 s.
+    #[gpui_kit::test]
+    fn extensions_show_opens_the_manager(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let calls = r#"--call 'extensions/show {"ext": "ghost"}' --call 'extensions/show {"ext": "boss"}' --serial"#;
+        install(tmp.path(), &config, BOSS, calls, "");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        let log = log_path(tmp.path(), "boss");
+
+        assert_eq!(reply(&log, 1, cx)["result"], Value::Null);
+        assert!(workspace.read_with(cx, |w, _| w.extensions_open));
+        assert_eq!(
+            reply(&log, 2, cx)["error"]["message"],
+            "Too many panel opens; try again later"
+        );
     }
 
     /// The workspace re-applies once the started extensions' theme files are known.
