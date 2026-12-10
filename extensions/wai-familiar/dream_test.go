@@ -192,14 +192,14 @@ func TestNothingNewRunsNothing(t *testing.T) {
 func TestOwnChatGivesOnlyOwnerMessages(t *testing.T) {
 	h, prompts := dreamer(t, dreamOut(`{"add":[],"reinforce":[]}`))
 	h.s.chat.agent, h.s.chat.session = "claude", "pet"
-	items := "[" + user(h.s.brief()+"\n\nlembra que eu abro PR como draft") + "," + agent("Anotado, vou lembrar!") + "," + user("valeu") + "]"
+	items := "[" + user(h.s.brief()+"\n\nYour bubble last told the user: \"Tem PR\" ("+pr812+"). Their message may answer it.\n"+ownerSaid+"\nlembra que eu abro PR como draft") + "," + agent("Anotado, vou lembrar!") + "," + user("valeu") + "]"
 	h.dreamOn(sess{id: "pet", items: items, total: 3})
 	h.dreamt()
 	p := (*prompts)[0]
 	if !strings.Contains(p, "Owner: lembra que eu abro PR como draft") || !strings.Contains(p, "Owner: valeu") {
 		t.Errorf("owner's messages missing:\n%s", p)
 	}
-	if strings.Contains(p, "Anotado") || strings.Contains(p, "MCP server") {
+	if strings.Contains(p, "Anotado") || strings.Contains(p, "MCP server") || strings.Contains(p, pr812) {
 		t.Errorf("the pet's own words or brief in the digest:\n%s", p)
 	}
 }

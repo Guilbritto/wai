@@ -123,9 +123,10 @@ func (s *server) digestRead(call pendingCall, m message) {
 		case (it.Kind == "permission" || it.Kind == "question") && it.Answered == nil:
 			next = first + i // a waiting card is read again once answered
 		case it.Kind == "user" && own:
-			_, text, found := strings.Cut(it.Text, "The user's message:")
-			if !found {
-				text = it.Text
+			// After the brief and the bubble the message answers, if any.
+			text := it.Text
+			if i := strings.LastIndex(text, ownerSaid); i >= 0 {
+				text = text[i+len(ownerSaid):]
 			}
 			l = "Owner: " + cut(text, userCut)
 		case it.Kind == "user":

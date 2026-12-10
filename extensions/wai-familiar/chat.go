@@ -15,6 +15,7 @@ const (
 	showGap    = 2 * time.Second
 	maxRead    = 500 // sessions/read gives the last maxRead items at most
 	maxChats   = 20  // own chat sessions remembered, so a restart still knows them
+	ownerSaid  = "The user's message:"
 )
 
 // chat is the pet's own background session, where the user's @ messages are answered.
@@ -123,7 +124,7 @@ What you remember about how the user works, kept until they say otherwise:
 %s
 Memory tools: recall(query) before answering anything about how the user works or what they like; remember(text, pinned) when they ask you to remember something ("lembra que…"; pinned for "lembra pra sempre…"); forget(id) only when they ask you to forget something; list_memories when they ask what you know about them. Never remember secrets, tokens, passwords or email addresses.
 Commitments the user made in Teams, found by your rounds: call list_commitments before answering anything about what is pending; call resolve_commitment only on the user's word. When you ask about one, name the commitment; when a reply could fit more than one, ask which.
-The user's message:`, level(p.XP), s.mood(s.now()), prs, pinned)
+%s`, level(p.XP), s.mood(s.now()), prs, pinned, ownerSaid)
 }
 
 func (s *server) chatMessage(text string) {
@@ -142,15 +143,18 @@ func (s *server) chatMessage(text string) {
 
 func (s *server) chatSend(text string) {
 	c := &s.chat
-	prompt := ""
-	if c.session == "" {
-		prompt = s.brief() + "\n\n" + text
-	}
 	c.busy = true
 	c.last.Q, c.last.A = text, ""
+	text = s.talk.about() + text
 	s.talk.say(line{Kind: "chat_wait", Text: "…", Prio: 3, Sticky: true}, s.now(), s.asleep)
+	s.chatOut(text)
+}
+
+// chatOut sends text to the pet's session, opening one with the brief when there is none.
+func (s *server) chatOut(text string) {
+	c := &s.chat
 	if c.session == "" {
-		s.request("sessions/open", node{"background": true, "prompt": prompt, "send": true}, pendingCall{})
+		s.request("sessions/open", node{"background": true, "prompt": s.brief() + "\n\n" + text, "send": true}, pendingCall{})
 		return
 	}
 	s.request("sessions/read", node{"agent": c.agent, "session": c.session, "limit": 1}, pendingCall{text: text})
@@ -245,7 +249,7 @@ func (s *server) chatRead(call pendingCall, m message, failed bool) {
 	switch {
 	case call.text != "" && failed:
 		c.agent, c.session = "", ""
-		s.chatSend(call.text)
+		s.chatOut(call.text)
 	case call.text != "":
 		c.from = r.Total
 		s.request("sessions/prompt", node{"agent": c.agent, "session": c.session, "text": call.text}, pendingCall{})

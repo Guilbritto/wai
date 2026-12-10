@@ -34,6 +34,7 @@ type speech struct {
 	chatted time.Time
 	gap     time.Duration // between chatter lines; 0 (no pet yet) means the quietest
 	seq     int
+	said    line // the last line shown that points at a PR or a commitment; Kind "" for none
 }
 
 // chatterGap is how long the pet waits between chatter lines: 30 min at Chaos 1, 3 min at 10.
@@ -45,6 +46,24 @@ func (sp *speech) show(l line, now time.Time) {
 	sp.seq++
 	l.ID = fmt.Sprintf("say-%d", sp.seq)
 	sp.cur, sp.curAt = &l, now
+	if l.URL != "" || l.Commit != 0 {
+		sp.said = l
+	}
+}
+
+// about tells the pet's session, once, what its last pointing bubble said: the owner's next @
+// message may answer it ("sim, corrige"), and the session never sees the bubbles.
+func (sp *speech) about() string {
+	l := sp.said
+	sp.said = line{}
+	if l.Kind == "" {
+		return ""
+	}
+	link := ""
+	if l.URL != "" {
+		link = " (" + l.URL + ")"
+	}
+	return fmt.Sprintf("Your bubble last told the user: %q%s. Their message may answer it.\n%s\n", l.Text, link, ownerSaid)
 }
 
 func (sp *speech) say(l line, now time.Time, asleep bool) {

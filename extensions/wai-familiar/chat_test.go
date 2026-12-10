@@ -317,3 +317,26 @@ func TestBriefCarriesTheRole(t *testing.T) {
 		t.Errorf("brief:\n%s", b)
 	}
 }
+
+func TestMentionKnowsTheBubbleItAnswers(t *testing.T) {
+	h := petted(t)
+	id, _, _ := bubbleOf(h.action("hatch"))
+	h.bubbleDone(id)
+	h.now = h.now.Add(time.Minute)
+	id, _, _ = bubbleOf(h.send(`{"jsonrpc":"2.0","method":"event/ext","params":{"source":"wai-waycarbon","name":"prs.mine","data":{"prs":[{"url":"` + pr812 + `","reason":"ci_failed"}]}}}`))
+	h.click(id) // the owner opens the PR, then answers the offer
+	open := find(h.mention("sim, corrige"), "sessions/open")
+	prompt, _ := paramsOf(open)["prompt"].(string)
+	if !strings.Contains(prompt, pr812) || !strings.Contains(prompt, "Quer que eu corrija?") || !strings.HasSuffix(prompt, "sim, corrige") {
+		t.Fatalf("the reply lost its bubble: %q", prompt)
+	}
+	if h.s.chat.last.Q != "sim, corrige" {
+		t.Errorf("card question %q", h.s.chat.last.Q)
+	}
+	h.reply(open, `{"agent":"claude","session":"s1"}`)
+	h.answer(`[{"kind":"agent","text":"ok"}]`)
+	probe := find(h.mention("valeu"), "sessions/read")
+	if p := paramsOf(find(h.reply(probe, `{"items":[],"total":4}`), "sessions/prompt")); p["text"] != "valeu" {
+		t.Errorf("the bubble is told again: %q", p["text"])
+	}
+}
