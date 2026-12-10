@@ -216,7 +216,7 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
 
 /// Every row with its section, the card it sits in (titled unless empty), its label and what it
 /// does: the search matches all three.
-const ROWS: [(Section, &str, &str, &str); 17] = [
+const ROWS: [(Section, &str, &str, &str); 18] = [
     (
         Section::Appearance,
         "Theme",
@@ -225,6 +225,12 @@ const ROWS: [(Section, &str, &str, &str); 17] = [
     ),
     (Section::Appearance, "Theme", "Light theme", ""),
     (Section::Appearance, "Theme", "Dark theme", ""),
+    (
+        Section::Appearance,
+        "Theme",
+        "Icon theme",
+        "The file and folder icons in Files and Search, from an extension.",
+    ),
     (
         Section::Appearance,
         "Theme",
@@ -496,6 +502,8 @@ pub struct SettingsData {
     pub update_blocker: Option<String>,
     /// Where user theme files go: shown in Appearance.
     pub themes_dir: PathBuf,
+    /// The enabled extensions with an icon theme, as (id, name).
+    pub icon_themes: Vec<(String, String)>,
     /// API 1.20: a page per enabled extension that declares settings.
     pub ext_pages: Vec<ExtPage>,
 }
@@ -569,6 +577,25 @@ impl SelectItem for ThemeName {
 
     fn value(&self) -> &String {
         &self.0
+    }
+}
+
+/// An entry of the Icon theme select: `value` is the setting (`""` is automatic).
+#[derive(Clone)]
+struct IconChoice {
+    value: String,
+    title: String,
+}
+
+impl SelectItem for IconChoice {
+    type Value = String;
+
+    fn title(&self) -> SharedString {
+        self.title.clone().into()
+    }
+
+    fn value(&self) -> &String {
+        &self.value
     }
 }
 
@@ -670,6 +697,7 @@ pub struct SettingsView {
     theme: Entity<SelectState<Vec<Theme>>>,
     /// The Light theme and Dark theme selects.
     themes: [Entity<SelectState<Vec<ThemeName>>>; 2],
+    icons: Entity<SelectState<Vec<IconChoice>>>,
     /// Family and size of each of `FONT_AREAS`, in that order.
     font_inputs: Vec<Entity<InputState>>,
     /// Per font input: it holds edits not committed yet.
@@ -724,6 +752,7 @@ impl SettingsView {
         let theme = cx.new(|cx| SelectState::new(choices, None, window, cx));
         let themes = [false, true]
             .map(|_| cx.new(|cx| SelectState::new(Vec::<ThemeName>::new(), None, window, cx)));
+        let icons = cx.new(|cx| SelectState::new(Vec::<IconChoice>::new(), None, window, cx));
         let font_inputs: Vec<_> = (0..10)
             .map(|_| cx.new(|cx| InputState::new(window, cx)))
             .collect();
@@ -742,6 +771,17 @@ impl SettingsView {
                         && *choice != this.data.settings.theme.mode
                     {
                         this.change(Change::ThemeMode(*choice), cx);
+                    }
+                },
+            ),
+            cx.subscribe(
+                &icons,
+                |this, _, SelectEvent::Confirm(choice): &SelectEvent<Vec<IconChoice>>, cx| {
+                    if let Some(value) = choice
+                        && *value != this.picked_icons()
+                    {
+                        let id = (!value.is_empty()).then(|| value.clone());
+                        this.change(Change::IconTheme(id), cx);
                     }
                 },
             ),
@@ -803,6 +843,7 @@ impl SettingsView {
             query: String::new(),
             theme,
             themes,
+            icons,
             font_inputs,
             font_editing: [false; 10],
             font_hints: vec![String::new(); 10],
@@ -894,6 +935,10 @@ impl SettingsView {
     }
 
     /// The theme in effect for the mode: the one named in the settings, else the bundled one.
+    fn picked_icons(&self) -> String {
+        self.data.settings.theme.icons.clone().unwrap_or_default()
+    }
+
     fn picked_theme(&self, dark: bool) -> String {
         let theme = &self.data.settings.theme;
         match (dark, &theme.dark, &theme.light) {
@@ -1030,6 +1075,25 @@ impl SettingsView {
         }
     }
 
+    fn sync_icons(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let choice = |value: &str, title: &str| IconChoice {
+            value: value.into(),
+            title: title.into(),
+        };
+        let mut items = vec![choice("", "Automatic"), choice("none", "wai")];
+        items.extend(
+            self.data
+                .icon_themes
+                .iter()
+                .map(|(id, name)| choice(id, name)),
+        );
+        let picked = self.picked_icons();
+        self.icons.update(cx, |s, cx| {
+            s.set_items(items, window, cx);
+            s.set_selected_value(&picked, window, cx);
+        });
+    }
+
     /// Each font field shows what the settings set, and the value in effect as its placeholder.
     fn sync_fonts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let faces = cx.try_global::<Fonts>().map(|f| f.0.clone());
@@ -1105,6 +1169,7 @@ impl SettingsView {
         self.processing
             .update(cx, |s, cx| s.set_selected_value(&processing, window, cx));
         self.sync_themes(window, cx);
+        self.sync_icons(window, cx);
         self.sync_fonts(window, cx);
         for row in self.data.agents.clone() {
             self.sync_models(&row, window, cx);
@@ -1559,6 +1624,12 @@ impl SettingsView {
                     Select::new(&self.themes[1]).small().disabled(off),
                     cx,
                 )),
+                cx,
+            ),
+            "Icon theme" => self.row(
+                "Icon theme",
+                "settings-icon-theme",
+                field(popup(Select::new(&self.icons).small().disabled(off), cx)),
                 cx,
             ),
             "Themes folder" => self.row(
@@ -2440,6 +2511,7 @@ mod tests {
             update: crate::update::UpdateStatus::Idle,
             update_blocker: None,
             themes_dir: Default::default(),
+            icon_themes: Vec::new(),
             ext_pages: Vec::new(),
         }
     }
