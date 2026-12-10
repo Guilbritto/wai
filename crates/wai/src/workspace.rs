@@ -1452,6 +1452,7 @@ impl Workspace {
                 ChatEvent::ContinueInTerminal => {
                     return this.continue_in_terminal(session, window, cx);
                 }
+                ChatEvent::ContinueInChat => return this.continue_in_chat(session, window, cx),
                 ChatEvent::Mention { ext, id, text } => {
                     let s = session.read(cx);
                     let bound = (!s.id.is_empty()).then_some(s.id.as_str());
@@ -3139,6 +3140,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        session.update(cx, |s, cx| s.take_terminal(cx));
         session.read(cx).stop();
         let (agent, id) = {
             let s = session.read(cx);
@@ -3167,7 +3169,7 @@ impl Workspace {
         }
     }
 
-    /// Ends `session` and resumes it in Claude Code in a new terminal tab, after asking when its
+    /// Resumes `session` in Claude Code in a terminal in the chat's place, after asking when its
     /// turn is still going.
     pub(crate) fn continue_in_terminal(
         &mut self,
@@ -3175,20 +3177,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (summary, busy) = {
-            let s = session.read(cx);
-            let summary = SessionSummary {
-                id: s.id.clone(),
-                cwd: s.cwd.clone(),
-                title: s.model.shown_title().map(str::to_string),
-                updated_at: None,
-            };
-            (summary, s.busy())
-        };
+        let busy = session.read(cx).busy();
         let session = session.clone();
         let run = move |w: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
-            w.end_session(&session, window, cx);
-            w.resume_in_terminal(summary.clone(), window, cx)
+            w.to_terminal(&session, window, cx)
         };
         if busy {
             self.confirm(
@@ -3202,6 +3194,74 @@ impl Workspace {
         } else {
             run(self, window, cx)
         }
+    }
+
+    /// Closes `session`'s chat in the agent, as `end_session` does, and shows Claude Code on it
+    /// in the same pane: the session stays open.
+    fn to_terminal(
+        &mut self,
+        session: &Entity<ChatSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        session.read(cx).stop();
+        let (agent, id) = {
+            let s = session.read(cx);
+            (s.agent.clone(), s.id.clone())
+        };
+        self.ended.insert(id.clone(), std::time::Instant::now());
+        self.close_in_agent(agent, id, cx);
+        let shell = self.shell.clone();
+        session.update(cx, |s, cx| s.open_terminal(shell, cx));
+        self.save_state(cx);
+        if self.panes.get(self.focused_pane).and_then(Pane::session) == Some(session) {
+            self.focus_pane(self.focused_pane, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Ends `session`'s terminal, which ends its Claude Code (the shell's hangup reaches it), and
+    /// loads the conversation in its chat once no `claude` process names it: two writers fork it.
+    // ponytail: no question when Claude is mid-turn in the terminal (the pty can't tell idle
+    // from working); read its title spinner if a lost turn ever bites.
+    pub(crate) fn continue_in_chat(
+        &mut self,
+        session: &Entity<ChatSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !session.update(cx, |s, cx| s.take_terminal(cx)) {
+            return;
+        }
+        let id = session.read(cx).id.clone();
+        let session = session.downgrade();
+        cx.spawn_in(window, async move |this, cx| {
+            // Up to 3 s; a Claude that outlives it is left to the chat's own load.
+            for _ in 0..30 {
+                let id = id.clone();
+                let alive = cx
+                    .background_spawn(async move {
+                        crate::elsewhere::named_by(&crate::elsewhere::processes(), &id)
+                    })
+                    .await;
+                if !alive {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+            }
+            this.update_in(cx, |w, window, cx| {
+                // Closed while it waited: nothing to load.
+                if let Some(session) = session.upgrade().filter(|s| w.sessions.contains(s)) {
+                    session.update(cx, |s, cx| s.load(false, window, cx));
+                    w.save_state(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+        self.save_state(cx);
     }
 
     /// A `new_session` of `agent` returned (`id`: the session it started): the events that came
@@ -8239,51 +8299,53 @@ pub(crate) mod tests {
         (workspace, cx)
     }
 
+    /// The rows of `session`'s terminal that show `text`, drawn first: the grid fits the pane.
     #[cfg(unix)]
-    fn terminal_shows(
-        terminal: &Entity<crate::terminal_view::TerminalView>,
+    fn terminal_lines(
+        session: &Entity<ChatSession>,
         text: &str,
         cx: &mut VisualTestContext,
-    ) -> bool {
+    ) -> usize {
+        cx.update(|window, cx| window.render_frame(cx));
+        let Some(terminal) = session.read_with(cx, |s, _| s.terminal_view().cloned()) else {
+            return 0;
+        };
         terminal.read_with(cx, |t, _| {
-            t.snapshot.rows.iter().any(|row| {
-                let row: String = row.iter().map(|run| run.text.as_str()).collect();
-                row.contains(text)
-            })
+            (t.snapshot.rows.iter())
+                .filter(|row| {
+                    let row: String = row.iter().map(|run| run.text.as_str()).collect();
+                    row.contains(text)
+                })
+                .count()
         })
     }
 
     #[cfg(unix)] // `cat` is the shell
     #[gpui_kit::test]
-    fn continue_in_terminal_ends_the_session_and_runs_the_resume(cx: &mut TestAppContext) {
+    fn continue_in_terminal_keeps_the_session_and_runs_the_resume(cx: &mut TestAppContext) {
         cx.executor().allow_parking(); // the fake agent and the shell are real processes
         let dir = tempfile::tempdir().unwrap();
         let (file, flag) = closes_file(dir.path());
         let (workspace, cx) = fake_claude(cx, &flag);
-        start_now(&workspace, cx);
+        let session = start_now(&workspace, cx);
 
         menu_item(("open", 0usize), "Continue in terminal", cx);
 
-        assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
+        workspace.read_with(cx, |w, _| {
+            assert!(w.sessions == [session.clone()]);
+            assert_eq!(w.panes[w.focused_pane].session(), Some(&session));
+            assert!(!w.terminal_visible && w.terminals.is_empty());
+        });
         wait_until(cx, "the close", |_| closed(&file));
-        assert!(workspace.read_with(cx, |w, _| w.terminal_visible));
-        let terminal = workspace.read_with(cx, |w, _| w.terminal().cloned().unwrap());
         // `cat` writes the line back only once Enter sent it.
         wait_until(cx, "the command, run", |cx| {
-            let rows = terminal.read_with(cx, |t, _| t.snapshot.rows.clone());
-            let lines = rows.iter().filter(|row| {
-                let row: String = row.iter().map(|run| run.text.as_str()).collect();
-                row.contains("claude --resume 'fake-1'")
-            });
-            lines.count() == 2
+            terminal_lines(&session, "claude --resume 'fake-1'", cx) == 2
         });
     }
 
     #[cfg(unix)] // `cat` is the shell
     #[gpui_kit::test]
-    fn the_prompt_bar_and_the_terminal_switch_a_conversation_back_and_forth(
-        cx: &mut TestAppContext,
-    ) {
+    fn the_prompt_bar_and_the_pane_switch_a_conversation_back_and_forth(cx: &mut TestAppContext) {
         cx.executor().allow_parking(); // the fake agent and the shell are real processes
         let (workspace, cx) = fake_claude(cx, "");
         let session = start_now(&workspace, cx);
@@ -8296,25 +8358,77 @@ pub(crate) mod tests {
         wait_until(cx, "the turn", |cx| {
             session.read_with(cx, |s, _| !s.model.items.is_empty() && !s.busy())
         });
+        let pane = workspace.read_with(cx, |w, _| w.focused_pane);
 
         click("to-terminal", cx);
-        wait_until(cx, "the terminal", |cx| {
-            workspace.read_with(cx, |w, _| w.sessions.is_empty() && w.terminal_visible)
-        });
-        let terminal = workspace.read_with(cx, |w, _| w.terminal().cloned().unwrap());
         wait_until(cx, "the resume", |cx| {
-            terminal_shows(&terminal, "claude --resume 'fake-1'", cx)
+            terminal_lines(&session, "claude --resume 'fake-1'", cx) > 0
         });
 
+        let bound = session.read_with(cx, |s, _| s.bound);
         click("terminal-to-chat", cx);
-        wait_until(cx, "the chat", |cx| {
-            workspace.read_with(cx, |w, cx| {
-                w.terminals.is_empty()
-                    && w.sessions.iter().any(|s| s.read(cx).id == "fake-1")
-                    && w.panes.iter().any(|p| p.session().is_some())
+        wait_until(cx, "the chat, loaded", |cx| {
+            session.read_with(cx, |s, _| {
+                !s.in_terminal()
+                    && s.bound != bound
+                    && *s.status() == TurnState::Idle
+                    && !s.model.items.is_empty()
             })
         });
-        assert!(workspace.read_with(cx, |w, _| !w.terminal_visible));
+        workspace.read_with(cx, |w, _| {
+            assert!(w.sessions == [session.clone()]);
+            assert_eq!(w.panes[pane].session(), Some(&session));
+            assert!(!w.terminal_visible);
+        });
+    }
+
+    /// ⌘W in the pane's terminal hides the pane; Claude keeps running and the bottom panel's
+    /// shells stay.
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn closing_the_terminal_pane_keeps_claude_running(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let (workspace, cx) = fake_claude(cx, "");
+        let session = start_now(&workspace, cx);
+        cx.dispatch_action(crate::app::NewTerminal);
+        menu_item(("open", 0usize), "Continue in terminal", cx);
+        let terminal = session.read_with(cx, |s, _| s.terminal_view().cloned().unwrap());
+        cx.update(|window, cx| {
+            session.update(cx, |s, cx| s.focus(window, cx));
+            window.render_frame(cx);
+        });
+
+        cx.simulate_keystrokes("secondary-w");
+
+        workspace.read_with(cx, |w, _| {
+            assert!(w.sessions == [session.clone()]);
+            assert!(w.panes.iter().all(|p| p.session() != Some(&session)));
+            assert_eq!(w.terminals.len(), 1);
+        });
+        assert!(terminal.read_with(cx, |t, _| t.has_shell()));
+
+        click(("open", 0usize), cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(w.panes.iter().any(|p| p.session() == Some(&session)));
+        });
+        assert!(session.read_with(cx, |s, _| s.in_terminal()));
+    }
+
+    /// The row's × ends the shell, and Claude with it, without asking.
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn closing_a_session_in_the_terminal_ends_its_shell(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let (workspace, cx) = fake_claude(cx, "");
+        let session = start_now(&workspace, cx);
+        menu_item(("open", 0usize), "Continue in terminal", cx);
+        let terminal = session.read_with(cx, |s, _| s.terminal_view().cloned().unwrap());
+
+        click_close(cx);
+
+        assert!(!asked(cx));
+        assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
+        assert!(!terminal.read_with(cx, |t, _| t.has_shell()));
     }
 
     #[gpui_kit::test]
