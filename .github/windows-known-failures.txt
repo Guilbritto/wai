@@ -24,3 +24,9 @@ workspace::tests::remote_
 # redesign (2026-12-03): times out waiting for the fake agent's history on the Windows runner only;
 # back here on 2026-12-08: after 151c37f it failed 2 of 3 runs (151c37f, 4055fda), blocking the release
 workspace::tests::workspace_follows_the_focused_session
+# 2026-12-10: time out waiting for the fake agent on the Windows runner only, on every branch from
+# 11:49 UTC (green at 01:52 UTC on d29e4f5; failing on 5fe6efa, 0f41fbd and f131c5a, which has
+# neither); cause not found yet
+workspace::tests::switching_the_default_clears_the_old_history
+workspace::tests::switch_waits_for_the_default_agents_answer
+workspace::tests::top_bar_timer_clears_the_usage
