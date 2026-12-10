@@ -8286,7 +8286,7 @@ pub(crate) mod tests {
     /// A workspace whose default agent `claude` is the fake one, its terminal `cat`: the resume
     /// command it runs echoes, and no real Claude Code starts.
     #[cfg(unix)]
-    fn fake_claude<'a>(
+    pub(crate) fn fake_claude<'a>(
         cx: &'a mut TestAppContext,
         flag: &str,
     ) -> (Entity<Workspace>, &'a mut VisualTestContext) {

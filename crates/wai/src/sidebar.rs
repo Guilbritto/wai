@@ -1734,7 +1734,13 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let s = session.read(cx);
-        let glyph = status_glyph(s.status(), s.model.done, cx);
+        let glyph = match s.in_terminal() {
+            true => (terminal_glyph(cx).id(("open-terminal", ix)))
+                .aria_label("In the terminal")
+                .test_support()
+                .into_any_element(),
+            false => status_glyph(s.status(), s.model.done, cx).into_any_element(),
+        };
         let needs = matches!(s.status(), TurnState::NeedsYou);
         let agent = s.agent.clone();
         let title = session_title(s).to_string();
@@ -2256,6 +2262,15 @@ pub(crate) fn status_glyph(state: &TurnState, done: bool, cx: &App) -> Div {
 pub(crate) fn draft_glyph(cx: &App) -> Div {
     ring_glyph(cx).child(
         Icon::new(Lucide::Pencil)
+            .size(px(11.))
+            .text_color(aurora::nevoa(cx)),
+    )
+}
+
+/// A session in the terminal's glyph: a terminal in a ring.
+pub(crate) fn terminal_glyph(cx: &App) -> Div {
+    ring_glyph(cx).child(
+        Icon::new(Lucide::SquareTerminal)
             .size(px(11.))
             .text_color(aurora::nevoa(cx)),
     )
@@ -2867,6 +2882,25 @@ pub(crate) mod tests {
         cx.run_until_parked();
         type_name("Later", "escape", cx);
         assert_eq!(areas(&workspace, cx)[0].name, "Evolution BB");
+    }
+
+    /// A session in the terminal sits in Done, whatever its closed chat last said, with a
+    /// terminal for its glyph.
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn a_session_in_the_terminal_sits_in_done_with_a_terminal_mark(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let (workspace, cx) = crate::workspace::tests::fake_claude(cx, "");
+        let session = start_now(&workspace, cx);
+        menu_item(("open", 0usize), "Continue in terminal", cx);
+        session.update(cx, |s, _| s.model.state = TurnState::Working);
+
+        assert_eq!(label("sec-done", cx).as_deref(), Some("Done 1"));
+        assert!(label("sec-working", cx).is_none());
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find_by_label("In the terminal").is_some());
+        });
     }
 
     #[gpui_kit::test]
