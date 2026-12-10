@@ -9,7 +9,7 @@ import (
 	"io"
 )
 
-const petVersion = "0.14.0"
+const petVersion = "0.16.0"
 
 func object(props node, required ...string) node {
 	s := node{"type": "object", "properties": props}
@@ -41,6 +41,16 @@ var tools = []node{
 		"inputSchema": object(target, "agent", "session")},
 	{"name": "close_session", "description": "Close a wai session you opened, once its result was reported to the user; never one the user is looking at.",
 		"inputSchema": object(target, "agent", "session")},
+	{"name": "hide_session", "description": "Hide again a wai session you opened that the user was shown, keeping it and its context: with no agent and session, this conversation. Call it when the user asks to hide or close a session you showed them, instead of close_session.",
+		"inputSchema": object(target)},
+	{"name": "list_extensions", "description": "List the user's wai extensions: id, name, version, enabled, status (starting, ready, failed, crashed, or null when off), error and panels.",
+		"inputSchema": object(node{})},
+	{"name": "show_extension", "description": "Show the user an extension's page in wai's Extensions manager, by id: to install or update it the user approves there; you never install.",
+		"inputSchema": object(node{"ext": str}, "ext")},
+	{"name": "open_extension_panel", "description": "Open a panel of another extension (ids from list_extensions), only when the user asks to see it.",
+		"inputSchema": object(node{"ext": str, "panel": str}, "ext", "panel")},
+	{"name": "enable_extension", "description": "Turn another extension on (enabled true) or off, only when the user asks; never yourself.",
+		"inputSchema": object(node{"ext": str, "enabled": boolean}, "ext", "enabled")},
 	{"name": "my_prs", "description": "The user's open pull requests that need them (URL and reason), from the wai-waycarbon extension.",
 		"inputSchema": object(node{})},
 	{"name": "recall", "description": "Look up what you know about how the user works; call it before answering anything about their habits or preferences.",

@@ -15,6 +15,12 @@ var hostMethod = map[string]string{
 	"show_session":   "sessions/show",
 	"cancel_session": "sessions/cancel",
 	"close_session":  "sessions/close",
+	"hide_session":   "sessions/hide",
+
+	"list_extensions":      "extensions/list",
+	"show_extension":       "extensions/show",
+	"enable_extension":     "extensions/enable",
+	"open_extension_panel": "panel/open",
 }
 
 // bridged makes a tool call of the pet's session on wai. handle routes wai's answer back to
@@ -68,14 +74,20 @@ func (s *server) bridged(b bridgeCall) {
 	var params any = args
 	pc := pendingCall{reply: b.reply}
 	switch method {
-	case "sessions/list":
+	case "sessions/list", "extensions/list":
 		params = nil
+	case "extensions/show", "extensions/enable", "panel/open":
+		// wai checks them: the tool's schema requires ext.
 	case "sessions/open":
 		args["background"] = true // the user sees it only through show_session
 		pc.text, _ = args["prompt"].(string)
 	default:
 		agent, _ := args["agent"].(string)
 		session, _ := args["session"].(string)
+		if method == "sessions/hide" && agent == "" && session == "" {
+			agent, session = s.chat.agent, s.chat.session // this conversation
+			args["agent"], args["session"] = agent, session
+		}
 		if agent == "" || session == "" {
 			refuse("agent and session are required")
 			return

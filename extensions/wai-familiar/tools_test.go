@@ -108,6 +108,33 @@ func TestToolsRefuseItsOwnSession(t *testing.T) {
 	}
 }
 
+func TestHideSessionDefaultsToThisConversation(t *testing.T) {
+	h := opened(t)
+	msgs, reply := h.bridged("hide_session", `{}`)
+	hide := find(msgs, "sessions/hide")
+	if p := paramsOf(hide); p["agent"] != "claude" || p["session"] != "s1" {
+		t.Fatalf("hide %v", msgs)
+	}
+	h.reply(hide, `null`)
+	if r := got(t, reply); r.Error != "" {
+		t.Errorf("reply %+v", r)
+	}
+	if msgs, _ := h.bridged("hide_session", `{"agent":"claude","session":"t9"}`); paramsOf(find(msgs, "sessions/hide"))["session"] != "t9" {
+		t.Errorf("hide another %v", msgs)
+	}
+}
+
+func TestExtensionToolsReachWai(t *testing.T) {
+	h := petted(t)
+	for tool, method := range map[string]string{"list_extensions": "extensions/list", "enable_extension": "extensions/enable", "show_extension": "extensions/show", "open_extension_panel": "panel/open"} {
+		msgs, _ := h.bridged(tool, `{"ext":"cards","enabled":false,"panel":"main"}`)
+		m := find(msgs, method)
+		if m == nil || (method != "extensions/list" && paramsOf(m)["ext"] != "cards") {
+			t.Errorf("%s: wrote %v", tool, msgs)
+		}
+	}
+}
+
 func TestMissingTargetAndUnknownTool(t *testing.T) {
 	h := petted(t)
 	for tool, want := range map[string]string{"prompt_session": "agent and session are required", "nope": "unknown tool nope"} {
