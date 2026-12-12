@@ -36,7 +36,7 @@ func run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer st.close()
-	srv := &server{cfg: cfg, store: st}
+	srv := newServer(cfg, st, newGitHub(cfg.GitHubAPI, cfg.ClientID, cfg.ClientSecret))
 	ln, err := net.Listen("tcp", ":"+cfg.Port)
 	if err != nil {
 		return err
@@ -58,6 +58,21 @@ func run(ctx context.Context, cfg Config) error {
 type server struct {
 	cfg   Config
 	store *store
+	gh    *github
+	limit limiter
+	now   func() time.Time
+}
+
+func newServer(cfg Config, st *store, gh *github) *server {
+	return &server{cfg: cfg, store: st, gh: gh, now: time.Now}
+}
+
+func (s *server) logf(format string, args ...any) { log.Printf(format, args...) }
+
+// fail answers 500 for an unexpected store error.
+func (s *server) fail(w http.ResponseWriter, err error) {
+	s.logf("internal error: %v", err)
+	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 
 func (s *server) handler() http.Handler {
@@ -65,6 +80,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	mux.HandleFunc("POST /v1/sessions", s.createSession)
 	return s.httpsOnly(mux)
 }
 

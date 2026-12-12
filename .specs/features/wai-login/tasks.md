@@ -156,8 +156,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `TestSessionCreatesAccountWithOnlyIdentity`, `TestSessionReusesAccountAndUpdatesProfile`, `TestSessionStoredAsHash`, `TestNoGithubTokenOrEmailStored`, `TestForeignTokenIs401`, `TestSignInRateLimit` pass
-- [ ] Gate check passes: Run server
+- [x] `TestSessionCreatesAccountWithOnlyIdentity`, `TestSessionReusesAccountAndUpdatesProfile`, `TestSessionStoredAsHash`, `TestNoGithubTokenOrEmailStored`, `TestForeignTokenIs401`, `TestSignInRateLimit` pass
+- [x] Gate check passes: Run server
 
 **Tests**: integration
 **Gate**: quick
