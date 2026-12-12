@@ -347,8 +347,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `newer_remote_items_apply`, `later_change_wins_per_item`, `equal_hash_does_nothing` pass
-- [ ] Gate check passes: Run account
+- [x] `newer_remote_items_apply`, `later_change_wins_per_item`, `equal_hash_does_nothing` pass
+- [x] Gate check passes: Run account
 
 **Tests**: unit
 **Gate**: quick
