@@ -117,9 +117,9 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] Store tests pass against `WAI_ACCOUNT_TEST_DSN`; without it they skip with "set WAI_ACCOUNT_TEST_DSN"
-- [ ] `TestStoreHasNoTokenOrEmailColumn` reads `information_schema.columns` and finds only the design's columns
-- [ ] Gate check passes: Run server
+- [x] Store tests pass against `WAI_ACCOUNT_TEST_DSN`; without it they skip with "set WAI_ACCOUNT_TEST_DSN"
+- [x] `TestStoreHasNoTokenOrEmailColumn` reads `information_schema.columns` and finds only the design's columns
+- [x] Gate check passes: Run server
 
 **Tests**: integration
 **Gate**: quick

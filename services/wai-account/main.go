@@ -31,7 +31,12 @@ func main() {
 
 // run serves until ctx ends, then lets running requests finish.
 func run(ctx context.Context, cfg Config) error {
-	srv := &server{cfg: cfg}
+	st, err := openStore(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer st.close()
+	srv := &server{cfg: cfg, store: st}
 	ln, err := net.Listen("tcp", ":"+cfg.Port)
 	if err != nil {
 		return err
@@ -51,7 +56,8 @@ func run(ctx context.Context, cfg Config) error {
 }
 
 type server struct {
-	cfg Config
+	cfg   Config
+	store *store
 }
 
 func (s *server) handler() http.Handler {
