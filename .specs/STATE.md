@@ -26,4 +26,20 @@
 - **Decision**: `wai-escritorio` depends on `github.com/coder/websocket`; `go.sum` is committed. Other Go extensions stay standard-library only unless the same reason applies.
 - **Rationale**: The approved spec fixes WebSocket transport and Go's standard library has none.
 
+### AD-004: The account server uses Postgres through pgx
+
+- **Status**: active
+- **Date**: 2026-12-12
+- **Feature**: wai-login
+- **Decision**: `services/wai-account` stores accounts and sessions in Postgres on Coolify, through `github.com/jackc/pgx/v5`; `go.sum` is committed. The rest of the server stays on Go's standard library.
+- **Rationale**: User picked "Postgres no Coolify" over SQLite; Go's standard library has no Postgres driver (same reason as AD-003).
+
+### AD-005: wai's own services live in `services/` and ship without a wai release
+
+- **Status**: active
+- **Date**: 2026-12-12
+- **Feature**: wai-login
+- **Decision**: Server code wai depends on (first: `services/wai-account`) lives in `services/<name>/` with its own Dockerfile, deploys through Coolify, and is committed as `chore:` so it never bumps wai's version.
+- **Rationale**: It is neither an extension nor part of wai's binary; the release rule for extensions already keeps their commits out of wai's version.
+
 ## Handoff
