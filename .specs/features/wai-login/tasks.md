@@ -251,9 +251,9 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] Tests against a `std::net::TcpListener` fake: each method's request line, headers and body; status and body returned; body over limit refused
-- [ ] Existing `update::` tests still pass (Run wai)
-- [ ] Gate check passes: Run account
+- [x] Tests against a `std::net::TcpListener` fake: each method's request line, headers and body; status and body returned; body over limit refused
+- [x] Existing `update::` tests still pass (Run wai)
+- [x] Gate check passes: Run account
 
 **Tests**: unit
 **Gate**: full

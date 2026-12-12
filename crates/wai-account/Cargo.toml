@@ -1,0 +1,24 @@
+[package]
+name = "wai-account"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# HTTPS client (http.rs), moved from wai's update check. GPUI ships no HTTP client; these are the
+# versions Cargo.lock already holds (gpui-kit-assets' reqwest on wasm), with rustls on ring (no
+# aws-lc-rs).
+http-body-util = "0.1.5"
+hyper = "1.12.0"
+hyper-rustls = { version = "0.27.10", default-features = false, features = [
+    "http1",
+    "native-tokio",
+    "ring",
+    "tls12",
+] }
+hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
+tokio = { version = "1.54.1", features = ["rt", "time"] }

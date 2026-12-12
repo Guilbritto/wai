@@ -17,11 +17,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context as _, anyhow, bail, ensure};
-use http_body_util::{BodyExt as _, Limited};
-use hyper::header::{ACCEPT, USER_AGENT};
-use hyper_util::client::legacy::Client;
-use hyper_util::rt::TokioExecutor;
 use serde::Deserialize;
+use wai_account::http;
 use wai_ext::panel::cut;
 use wai_settings::{DEFAULT_REPO, UpdateSettings};
 
@@ -482,44 +479,14 @@ pub(crate) fn logged(error: &anyhow::Error) -> String {
 /// GET `url` over HTTPS: its status and at most `MAX_BODY` bytes, within `TIMEOUT` in all.
 // ponytail: blocks one GPUI background thread for up to 5 s, once per launch. If launch work ever
 // queues behind it, run it on its own `std::thread` and send the result back through a channel.
+// ponytail: redirects are not followed, so a renamed repository logs `HTTP 301`. Upgrade: follow
+// one `Location` on https://api.github.com, or have the user update `updates.repo`.
 fn fetch(url: &str) -> Fetched {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    // The timer needs the runtime: it is made inside it.
-    let got = runtime.block_on(async { tokio::time::timeout(TIMEOUT, get(url)).await });
-    // A DNS lookup still blocked past the timeout must not hold this thread.
-    runtime.shutdown_background();
-    got.map_err(|_| anyhow!("no answer in {} s", TIMEOUT.as_secs()))?
-}
-
-async fn get(url: &str) -> Fetched {
-    // ponytail: the native roots (keychain, schannel) load synchronously, so the 5 s timer cannot
-    // cut that short. If it ever stalls, load them in `spawn_blocking` inside the timer.
-    // ponytail: the crypto provider is the one rustls' features pick (ring, the only one built).
-    // Should anything also enable aws-lc-rs, this panics (caught and logged); then make it explicit
-    // with `with_provider_and_native_roots(rustls::crypto::ring::default_provider())` (rustls as a
-    // direct dependency).
-    // ponytail: no `HTTPS_PROXY`: behind a proxy the check logs a connect error. Upgrade:
-    // hyper-util's `client-proxy` (`Tunnel`) built from the environment.
-    let https = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_native_roots()?
-        .https_only()
-        .enable_http1()
-        .build();
-    let client = Client::builder(TokioExecutor::new()).build(https);
-    // GitHub refuses requests without a User-Agent.
-    let request = hyper::Request::get(url)
-        .header(USER_AGENT, concat!("wai/", env!("CARGO_PKG_VERSION")))
-        .header(ACCEPT, "application/vnd.github+json")
-        .body(String::new())?;
-    // ponytail: redirects are not followed, so a renamed repository logs `HTTP 301`. Upgrade:
-    // follow one `Location` on https://api.github.com, or have the user update `updates.repo`.
-    let response = client.request(request).await?;
-    let status = response.status().as_u16();
-    let body = Limited::new(response.into_body(), MAX_BODY).collect().await;
-    let body = body.map_err(|e| anyhow!("reading the answer: {e}"))?;
-    Ok((status, body.to_bytes().to_vec()))
+    let client = http::Client::new()
+        .with_timeout(TIMEOUT)
+        .with_limit(MAX_BODY);
+    let response = client.send(http::Request::get(url).accept("application/vnd.github+json"))?;
+    Ok((response.status, response.body))
 }
 
 #[cfg(test)]
