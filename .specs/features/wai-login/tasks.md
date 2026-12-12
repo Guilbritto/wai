@@ -442,8 +442,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `packs_only_declared_files`, `undeclared_files_never_packed`, `packed_blob_is_ciphertext`, `file_over_512kb_skipped_and_named`, `bad_ciphertext_keeps_local_files_with_message`, `unpack_writes_declared_files` pass
-- [ ] Gate check passes: Run account
+- [x] `packs_only_declared_files`, `undeclared_files_never_packed`, `packed_blob_is_ciphertext`, `file_over_512kb_skipped_and_named`, `bad_ciphertext_keeps_local_files_with_message`, `unpack_writes_declared_files` pass
+- [x] Gate check passes: Run account
 
 **Tests**: unit
 **Gate**: quick

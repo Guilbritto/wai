@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod crypto;
+pub mod extdata;
 pub mod extensions;
 pub mod gist;
 pub mod http;
