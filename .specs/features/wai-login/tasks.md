@@ -328,8 +328,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `sign_out_revokes_and_clears_store`, `server_401_signs_out_with_message`, `finish_stores_session_and_key` pass
-- [ ] Gate check passes: Run account
+- [x] `sign_out_revokes_and_clears_store`, `server_401_signs_out_with_message`, `finish_stores_session_and_key` pass
+- [x] Gate check passes: Run account
 
 **Tests**: unit
 **Gate**: quick

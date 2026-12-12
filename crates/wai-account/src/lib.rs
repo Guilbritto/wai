@@ -1,6 +1,7 @@
 //! The wai account: GitHub sign-in, the account server's session and key, and settings sync.
 //! No GPUI here; wai's views render the state this crate returns.
 
+pub mod api;
 pub mod crypto;
 pub mod http;
 pub mod signin;

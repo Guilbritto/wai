@@ -134,15 +134,18 @@ pub(crate) mod tests {
         let config = tempfile::tempdir().unwrap();
         std::fs::write(config.path().join("settings.toml"), "[appearance]\n").unwrap();
         let secrets = Secrets::memory();
+        let fake = crate::api::tests::server_fake();
 
-        stored().save(&secrets).unwrap();
+        // A full sign-in finish: the server's session and key, kept by wai.
+        let server = crate::api::tests::server(&fake);
+        let done = crate::api::finish(&server, &secrets, "gho_scan_me").unwrap();
 
-        assert!(Stored::load(&secrets).is_some());
+        assert_eq!(Stored::load(&secrets).as_ref(), Some(&done));
         let files = files_under(config.path());
         assert!(!files.is_empty());
         for (path, bytes) in files {
             let text = String::from_utf8_lossy(&bytes);
-            for token in [&stored().session, &stored().github_token] {
+            for token in [&done.session, &done.github_token] {
                 assert!(
                     !text.contains(token.as_str()),
                     "{} holds a token",
