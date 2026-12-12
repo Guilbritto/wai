@@ -309,8 +309,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `start_requests_gist_scope_and_returns_device_page`, `authorized_poll_signs_in`, `pending_after_ten_minutes_expires_with_message`, `cancel_ignores_later_completion`, `access_denied_shows_cancelled_message`, `slow_down_adds_five_seconds` pass
-- [ ] Gate check passes: Run account
+- [x] `start_requests_gist_scope_and_returns_device_page`, `authorized_poll_signs_in`, `pending_after_ten_minutes_expires_with_message`, `cancel_ignores_later_completion`, `access_denied_shows_cancelled_message`, `slow_down_adds_five_seconds` pass
+- [x] Gate check passes: Run account
 
 **Tests**: unit
 **Gate**: quick

@@ -3,6 +3,7 @@
 
 pub mod crypto;
 pub mod http;
+pub mod signin;
 pub mod store;
 
 #[cfg(test)]
