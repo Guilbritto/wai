@@ -232,8 +232,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `actionlint` passes (`mise run lint:ci`)
-- [ ] Gate check passes: Build
+- [ ] `actionlint` passes (`mise run lint:ci`) - not run locally: no actionlint/mise on this machine; CI's lint job runs it
+- [x] Gate check passes: Build
 
 **Tests**: none
 **Gate**: build
