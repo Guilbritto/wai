@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod crypto;
+pub mod gist;
 pub mod http;
 pub mod plan;
 pub mod settings;

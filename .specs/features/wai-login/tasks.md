@@ -385,8 +385,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] Request-shape and status-mapping tests against the local fake server pass
-- [ ] Gate check passes: Run account
+- [x] Request-shape and status-mapping tests against the local fake server pass
+- [x] Gate check passes: Run account
 
 **Tests**: unit
 **Gate**: quick
