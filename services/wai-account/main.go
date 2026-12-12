@@ -42,6 +42,7 @@ func run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	log.Printf("listening on %s", ln.Addr())
+	go srv.purgeLoop(ctx, 24*time.Hour)
 	hs := &http.Server{Handler: srv.handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -84,6 +85,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/me", s.authed(s.me))
 	mux.HandleFunc("DELETE /v1/sessions/current", s.authed(s.signOut))
 	mux.HandleFunc("GET /v1/key", s.authed(s.key))
+	mux.HandleFunc("DELETE /v1/account", s.authed(s.deleteAccount))
 	return s.httpsOnly(mux)
 }
 

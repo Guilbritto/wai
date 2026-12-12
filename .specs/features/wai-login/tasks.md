@@ -194,8 +194,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `TestDeleteAccountRemovesEverything`, `TestPurgeDeletesInactiveAccounts` pass
-- [ ] Gate check passes: Run server
+- [x] `TestDeleteAccountRemovesEverything`, `TestPurgeDeletesInactiveAccounts` pass
+- [x] Gate check passes: Run server
 
 **Tests**: integration
 **Gate**: quick
