@@ -290,8 +290,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `stored_session_loads_signed_in`, `tokens_never_written_under_config` pass (`Secrets::memory()` + temp config dir scan)
-- [ ] Gate check passes: Run account
+- [x] `stored_session_loads_signed_in`, `tokens_never_written_under_config` pass (`Secrets::memory()` + temp config dir scan)
+- [x] Gate check passes: Run account
 
 **Tests**: unit
 **Gate**: quick

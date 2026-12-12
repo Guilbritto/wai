@@ -3,6 +3,7 @@
 
 pub mod crypto;
 pub mod http;
+pub mod store;
 
 #[cfg(test)]
 mod fake;
