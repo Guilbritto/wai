@@ -271,8 +271,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] Round-trip, wrong key, wrong extension id and flipped byte tests pass
-- [ ] Gate check passes: Run account
+- [x] Round-trip, wrong key, wrong extension id and flipped byte tests pass
+- [x] Gate check passes: Run account
 
 **Tests**: unit
 **Gate**: quick
