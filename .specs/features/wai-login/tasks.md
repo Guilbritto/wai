@@ -213,8 +213,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `TestPrivacyPageLanguages`, `TestLogsHoldNoSecrets` pass
-- [ ] Gate check passes: Run server
+- [x] `TestPrivacyPageLanguages`, `TestLogsHoldNoSecrets` pass
+- [x] Gate check passes: Run server
 
 **Tests**: unit
 **Gate**: quick

@@ -57,18 +57,23 @@ func run(ctx context.Context, cfg Config) error {
 }
 
 type server struct {
-	cfg   Config
-	store *store
-	gh    *github
-	limit limiter
-	now   func() time.Time
+	cfg    Config
+	store  *store
+	gh     *github
+	limit  limiter
+	now    func() time.Time
+	logger *log.Logger
 }
 
 func newServer(cfg Config, st *store, gh *github) *server {
-	return &server{cfg: cfg, store: st, gh: gh, now: time.Now}
+	return &server{cfg: cfg, store: st, gh: gh, now: time.Now, logger: log.Default()}
 }
 
-func (s *server) logf(format string, args ...any) { log.Printf(format, args...) }
+func (s *server) logf(format string, args ...any) {
+	if s.logger != nil {
+		s.logger.Printf(format, args...)
+	}
+}
 
 // fail answers 500 for an unexpected store error.
 func (s *server) fail(w http.ResponseWriter, err error) {
@@ -86,7 +91,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/sessions/current", s.authed(s.signOut))
 	mux.HandleFunc("GET /v1/key", s.authed(s.key))
 	mux.HandleFunc("DELETE /v1/account", s.authed(s.deleteAccount))
-	return s.httpsOnly(mux)
+	mux.HandleFunc("GET /privacy", s.privacy)
+	return s.logRequests(s.httpsOnly(mux))
 }
 
 // httpsOnly refuses requests the proxy did not receive over HTTPS. /health
