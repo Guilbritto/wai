@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 wai-settings = { path = "../wai-settings" }
+# The installed list and the indexes (extensions.rs), and extension manifests.
+wai-ext = { path = "../wai-ext" }
 anyhow.workspace = true
 base64.workspace = true
 serde.workspace = true

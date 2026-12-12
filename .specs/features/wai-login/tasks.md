@@ -423,8 +423,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `record_source_round_trips` (Run ext) and `missing_extensions_listed`, `unknown_source_not_installable` (Run account) pass
-- [ ] Gate check passes: Run ext, Run account
+- [x] `record_source_round_trips` (Run ext) and `missing_extensions_listed`, `unknown_source_not_installable` (Run account) pass
+- [x] Gate check passes: Run ext, Run account
 
 **Tests**: unit
 **Gate**: quick
