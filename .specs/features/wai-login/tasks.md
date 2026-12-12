@@ -97,9 +97,9 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `TestHealthAndHTTPSOnly` passes (health `200`; plain-HTTP request `403` outside DEV)
-- [ ] `TestConfigRequiresSecrets` passes
-- [ ] Gate check passes: Run server
+- [x] `TestHealthAndHTTPSOnly` passes (health `200`; plain-HTTP request `403` outside DEV)
+- [x] `TestConfigRequiresSecrets` passes
+- [x] Gate check passes: Run server
 
 **Tests**: unit
 **Gate**: quick
