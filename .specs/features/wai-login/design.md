@@ -91,7 +91,7 @@ flowchart TD
 
 - **Purpose**: Hold accounts, wai sessions and per-account keys; check GitHub tokens.
 - **Interfaces** (JSON over HTTPS, session as `Authorization: Bearer <token>`):
-  - `POST /v1/sessions {github_token}` → `201 {session, account{id, login, avatar_url}}`; `401` token not from wai's app; `429` over 10/min per address (SRV-07; address from `X-Forwarded-For` set by Coolify's proxy, first hop only).
+  - `POST /v1/sessions {github_token}` → `201 {session, account{id, login, avatar_url}}`; `401` token not from wai's app; `429` over 10/min per address (SRV-07; address from `X-Forwarded-For` the last hop, appended by Coolify's proxy).
   - `GET /v1/me` → `200 account` (renews session, SRV-05).
   - `DELETE /v1/sessions/current` → `204` (sign out, LOGIN-09).
   - `GET /v1/key` → `200 {key: base64}` (created on first call, SRV-08).

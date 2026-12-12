@@ -735,7 +735,7 @@ Proof: run wai | workspace::tests::account_sync_starts_only_with_the_instance_lo
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** commits - user: "Sim, commits locais (Recomendado)" (one local commit per task on feat/wai-login, no push); execution - user: "Sub-agentes por lote (Recomendado)" (4 batches: phases 1-2, 3, 4, 5)
-**Dispatched:** batch 1 (phases 1-2, T1-T8) at HEAD 514d2e0+tasks build-line fix
+**Dispatched:** batch 1 (phases 1-2, T1-T8) at HEAD 1511041 - returned (T8 6439b0d; actionlint not run locally, CI lint job runs it); batch 2 (phase 3, T9-T13) at HEAD 6439b0d
 **Walked:** none
 
 ---
