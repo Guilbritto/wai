@@ -81,6 +81,9 @@ func (s *server) handler() http.Handler {
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.HandleFunc("POST /v1/sessions", s.createSession)
+	mux.HandleFunc("GET /v1/me", s.authed(s.me))
+	mux.HandleFunc("DELETE /v1/sessions/current", s.authed(s.signOut))
+	mux.HandleFunc("GET /v1/key", s.authed(s.key))
 	return s.httpsOnly(mux)
 }
 

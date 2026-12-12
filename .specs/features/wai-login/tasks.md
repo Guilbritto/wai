@@ -175,8 +175,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `TestAuthenticatedRequestRenewsSession`, `TestMissingUnknownExpiredSessionIs401`, `TestKeyCreatedOnceAndStable`, `TestSignOutDeletesSession` pass
-- [ ] Gate check passes: Run server
+- [x] `TestAuthenticatedRequestRenewsSession`, `TestMissingUnknownExpiredSessionIs401`, `TestKeyCreatedOnceAndStable`, `TestSignOutDeletesSession` pass
+- [x] Gate check passes: Run server
 
 **Tests**: integration
 **Gate**: quick
