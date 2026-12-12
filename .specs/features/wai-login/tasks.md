@@ -137,8 +137,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] Tests with an `httptest` fake GitHub: 200 returns id/login/avatar, 404 → `errNotOurToken`, basic auth header sent, token in JSON body only
-- [ ] Gate check passes: Run server
+- [x] Tests with an `httptest` fake GitHub: 200 returns id/login/avatar, 404 → `errNotOurToken`, basic auth header sent, token in JSON body only
+- [x] Gate check passes: Run server
 
 **Tests**: unit
 **Gate**: quick
