@@ -10,6 +10,8 @@ anyhow.workspace = true
 base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Synced settings.toml keeps the user's layout (settings.rs).
+toml_edit.workspace = true
 # HTTPS client (http.rs), moved from wai's update check. GPUI ships no HTTP client; these are the
 # versions Cargo.lock already holds (gpui-kit-assets' reqwest on wasm), with rustls on ring (no
 # aws-lc-rs).
@@ -28,3 +30,4 @@ ring = "0.17.14"
 
 [dev-dependencies]
 tempfile = "3"
+toml.workspace = true

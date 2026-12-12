@@ -366,8 +366,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `terminal_shell_neither_uploaded_nor_replaced`, `unparsable_download_keeps_local_with_message` pass
-- [ ] Gate check passes: Run account
+- [x] `terminal_shell_neither_uploaded_nor_replaced`, `unparsable_download_keeps_local_with_message` pass
+- [x] Gate check passes: Run account
 
 **Tests**: unit
 **Gate**: quick

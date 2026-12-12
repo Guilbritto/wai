@@ -5,6 +5,7 @@ pub mod api;
 pub mod crypto;
 pub mod http;
 pub mod plan;
+pub mod settings;
 pub mod signin;
 pub mod store;
 
