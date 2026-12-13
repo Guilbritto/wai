@@ -49,8 +49,8 @@ pub struct Gist {
 pub trait Gists {
     /// wai's gist with its files, or `None` when the account has none.
     fn find(&self) -> Result<Option<Gist>, Error>;
-    /// A new secret gist `wai-sync` holding `files`.
-    fn create(&self, files: &BTreeMap<String, String>) -> Result<Gist, Error>;
+    /// A new gist `wai-sync` holding `files`; secret unless `public`.
+    fn create(&self, files: &BTreeMap<String, String>, public: bool) -> Result<Gist, Error>;
     /// Writes each `Some` file and deletes each `None` one; other files stay.
     fn update(&self, id: &str, files: &BTreeMap<String, Option<String>>) -> Result<(), Error>;
     fn delete(&self, id: &str) -> Result<(), Error>;
@@ -169,11 +169,11 @@ impl Gists for GitHub {
         Ok(None)
     }
 
-    fn create(&self, files: &BTreeMap<String, String>) -> Result<Gist, Error> {
+    fn create(&self, files: &BTreeMap<String, String>, public: bool) -> Result<Gist, Error> {
         let files: BTreeMap<_, _> = (files.iter())
             .map(|(name, content)| (name, json!({"content": content})))
             .collect();
-        let body = json!({"description": DESCRIPTION, "public": false, "files": files});
+        let body = json!({"description": DESCRIPTION, "public": public, "files": files});
         let request = Self::with_body(Request::post(&format!("{}/gists", self.base)), &body)?;
         self.gist(Self::json(&self.send(request, 201)?)?)
     }
@@ -344,7 +344,7 @@ mod tests {
             ("settings.toml".to_string(), "a = 1\n".to_string()),
             ("extensions.json".to_string(), "[]".to_string()),
         ]);
-        let made = github(&fake).create(&files).unwrap();
+        let made = github(&fake).create(&files, false).unwrap();
         assert_eq!(made.id, "new1");
 
         let seen = fake.requests();
@@ -409,7 +409,7 @@ mod tests {
             let gh = github(&fake);
             let got = [
                 gh.find().map(drop),
-                gh.create(&files).map(drop),
+                gh.create(&files, false).map(drop),
                 gh.update("w1", &changes),
                 gh.delete("w1"),
             ];

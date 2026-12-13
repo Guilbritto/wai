@@ -9746,7 +9746,11 @@ pub(crate) mod tests {
                 Ok(self.gist().clone())
             }
 
-            fn create(&self, files: &BTreeMap<String, String>) -> Result<Gist, gist::Error> {
+            fn create(
+                &self,
+                files: &BTreeMap<String, String>,
+                _public: bool,
+            ) -> Result<Gist, gist::Error> {
                 self.log("create");
                 let made = Gist {
                     id: "g1".into(),

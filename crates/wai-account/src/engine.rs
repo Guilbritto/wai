@@ -362,7 +362,8 @@ impl Engine {
             manifest.insert(ext_item(id), stamp_of(item));
         }
         files.insert(MANIFEST.into(), manifest_text(&manifest));
-        let made = self.gists.create(&files)?;
+        // Secret: only someone with the link can read it.
+        let made = self.gists.create(&files, false)?;
         self.state.gist_id = Some(made.id);
         self.state.items = (stamps.into_iter())
             .map(|(name, stamp)| {
@@ -764,6 +765,8 @@ pub(crate) mod tests {
         /// Answered (and used up) by the next calls, in order.
         pub errors: Vec<gist::Error>,
         pub next_id: u32,
+        /// The `public` flag of each gist created.
+        pub created_public: Vec<bool>,
     }
 
     #[derive(Clone, Default)]
@@ -803,9 +806,14 @@ pub(crate) mod tests {
             Ok(self.with().gist.clone())
         }
 
-        fn create(&self, files: &BTreeMap<String, String>) -> Result<Gist, gist::Error> {
+        fn create(
+            &self,
+            files: &BTreeMap<String, String>,
+            public: bool,
+        ) -> Result<Gist, gist::Error> {
             self.call("create".into())?;
             let mut state = self.with();
+            state.created_public.push(public);
             state.next_id += 1;
             let made = Gist {
                 id: format!("g{}", state.next_id),
@@ -1028,6 +1036,8 @@ pub(crate) mod tests {
 
         assert_eq!(s.server.calls(), ["me wai-session-token-1"]);
         assert_eq!(s.gists.calls(), ["find", "create"]);
+        // A secret gist, never a public one.
+        assert_eq!(s.gists.with().created_public, [false]);
         assert_eq!(
             s.gists.file("settings.toml").as_deref(),
             Some("[appearance]\ntheme = \"dark\"\n\n[terminal]\n")

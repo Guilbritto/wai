@@ -185,8 +185,9 @@ mod tests {
         fn create(
             &self,
             files: &std::collections::BTreeMap<String, String>,
+            public: bool,
         ) -> Result<Gist, gist::Error> {
-            self.0.create(files)
+            self.0.create(files, public)
         }
 
         fn update(
