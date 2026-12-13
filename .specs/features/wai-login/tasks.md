@@ -537,8 +537,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `account_other_computers_lists_missing`, `account_other_computers_install_opens_consent` pass
-- [ ] Gate check passes: Full
+- [x] `account_other_computers_lists_missing`, `account_other_computers_install_opens_consent` pass
+- [x] Gate check passes: Full
 
 **Tests**: integration
 **Gate**: full

@@ -5,6 +5,10 @@
 use serde::{Deserialize, Serialize};
 use wai_ext::index::Listing;
 
+/// The Extensions page's section of offers, and what an offer that cannot be installed says.
+pub const FROM_OTHER_COMPUTERS: &str = "From your other computers";
+pub const NOT_LISTED: &str = "Not in your extension indexes";
+
 /// One entry of the synced list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Synced {

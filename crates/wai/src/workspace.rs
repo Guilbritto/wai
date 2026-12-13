@@ -4298,8 +4298,11 @@ impl Workspace {
             }
         })
         .detach();
-        let hidden = self.hidden_items.clone();
-        view.update(cx, |v, cx| v.set_hidden(hidden, cx));
+        let (hidden, account) = (self.hidden_items.clone(), self.account.clone());
+        view.update(cx, |v, cx| {
+            v.set_hidden(hidden, cx);
+            v.set_account(account, cx);
+        });
         self.extensions = Some(view.clone());
         view
     }

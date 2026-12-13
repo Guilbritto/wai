@@ -9,6 +9,7 @@ use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use wai_account::extensions::{FROM_OTHER_COMPUTERS, NOT_LISTED, Offer};
 use wai_ext::index::Listing;
 use wai_ext::panel::{Tone, clamp};
 use wai_ext::{ExtId, Installed, Manifest};
@@ -458,11 +459,15 @@ impl ExtensionsView {
                 cx,
             )
         };
+        let offers = self.offers(installed, cx);
         let body =
             match on {
                 ListTab::Installed => v_flex()
                     .when(self.staging.is_some(), |el| {
                         el.child(muted("Preparing…", cx))
+                    })
+                    .when(!offers.is_empty(), |el| {
+                        el.child(self.offers_section(&offers, current, cx))
                     })
                     .when(installed.is_empty(), |el| {
                         el.child(muted("No extensions installed", cx))
@@ -665,6 +670,64 @@ impl ExtensionsView {
             .child(manage);
         let fields = (&m.id, &*m.name, m.description.as_deref(), panel_icon(m));
         self.row(("ext-row", ix).into(), selected, fields, trail, cx)
+    }
+
+    /// SYNC-07: the extensions of the user's other computers missing here, each with Install or
+    /// why it cannot be.
+    fn offers_section(
+        &self,
+        offers: &[Offer],
+        current: Option<&ExtId>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let entries = self.entries();
+        let rows = offers.iter().enumerate().filter_map(|(ix, offer)| {
+            let id = ExtId::new(&offer.id).ok()?;
+            let listing = listing_for(&id, entries).map(|e| &e.listing);
+            let name = listing.map_or(offer.id.as_str(), |l| l.name.as_str());
+            let description = listing.and_then(|l| l.description.as_deref());
+            let trail = h_flex().flex_none().gap_2().items_center();
+            let trail = match offer.installable {
+                true => {
+                    let button = Button::new(("ext-offer-install", ix))
+                        .xsmall()
+                        .label("Install");
+                    let offer = offer.id.clone();
+                    trail.child(campo::button(button, cx).on_click(cx.listener(
+                        move |this, _, window, cx| this.install_offer(&offer, window, cx),
+                    )))
+                }
+                false => trail.child(
+                    div()
+                        .id(("ext-offer-not-listed", ix))
+                        .aria_label(NOT_LISTED)
+                        .test_support()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(NOT_LISTED),
+                ),
+            };
+            let selected = current == Some(&id);
+            let fields = (&id, name, description, None);
+            Some(self.row(("ext-offer", ix).into(), selected, fields, trail, cx))
+        });
+        v_flex()
+            .pb_2()
+            .debug_selector(|| format!("ext-offers: {FROM_OTHER_COMPUTERS}"))
+            .child(
+                div()
+                    .id("ext-offers-title")
+                    .aria_label(FROM_OTHER_COMPUTERS)
+                    .test_support()
+                    .px_2()
+                    .pt_1()
+                    .pb_1()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().muted_foreground)
+                    .child(FROM_OTHER_COMPUTERS),
+            )
+            .children(rows.collect::<Vec<_>>())
     }
 
     /// A listing that is not installed: Install, or why it cannot be.

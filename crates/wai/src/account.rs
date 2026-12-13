@@ -9,6 +9,7 @@ use gpui_kit::*;
 use wai_account::api::{self, Server};
 use wai_account::delete::{self, Accounts, Notice};
 use wai_account::engine::{Engine, Now, Report, Sessions, Status};
+use wai_account::extensions::Synced;
 use wai_account::gist::{self, Gists};
 use wai_account::http::{Client, Request};
 use wai_account::signin::{self, Attempt, DeviceCode, Machine, Poll, State};
@@ -89,6 +90,8 @@ pub struct Account {
     engine: Option<Arc<Mutex<Engine>>>,
     /// The engine's last report.
     report: Option<Report>,
+    /// The extensions list the last download held (the Extensions page's offers).
+    pub(crate) remote_extensions: Vec<Synced>,
     /// What the last account deletion left to say.
     notice: Option<Notice>,
     _delete_task: Option<Task<()>>,
@@ -118,6 +121,7 @@ impl Account {
             avatar: None,
             engine: None,
             report: None,
+            remote_extensions: Vec::new(),
             notice: None,
             _delete_task: None,
             _task: None,
@@ -135,6 +139,10 @@ impl Account {
 
     pub fn signed_in(&self) -> bool {
         self.stored.is_some()
+    }
+
+    pub fn remote_extensions(&self) -> &[Synced] {
+        &self.remote_extensions
     }
 
     pub fn notice(&self) -> Option<&Notice> {
@@ -173,11 +181,17 @@ impl Account {
         let done = cx.background_spawn(async move {
             let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
             step(&mut engine, Now::system());
-            (engine.report().clone(), engine.due(), engine.take_applied())
+            let remote = engine.remote_extensions().to_vec();
+            (
+                engine.report().clone(),
+                engine.due(),
+                remote,
+                engine.take_applied(),
+            )
         });
         self._sync_task = Some(cx.spawn(async move |this, cx| {
-            let (report, due, applied) = done.await;
-            this.update(cx, |this, cx| this.ran(report, due, applied, cx))
+            let (report, due, remote, applied) = done.await;
+            this.update(cx, |this, cx| this.ran(report, due, remote, applied, cx))
                 .ok();
         }));
     }
@@ -186,6 +200,7 @@ impl Account {
         &mut self,
         report: Report,
         due: Option<Instant>,
+        remote: Vec<Synced>,
         applied: Vec<String>,
         cx: &mut Context<Self>,
     ) {
@@ -199,6 +214,7 @@ impl Account {
             return self.signed_out(Some(api::SESSION_ENDED), cx);
         }
         self.report = Some(report);
+        self.remote_extensions = remote;
         self._tick_task = due.map(|due| {
             let wait = due.saturating_duration_since(Instant::now());
             cx.spawn(async move |this, cx| {
@@ -352,6 +368,7 @@ impl Account {
         self.avatar = None;
         self.engine = None;
         self.report = None;
+        self.remote_extensions.clear();
         self._task = None;
         self._sync_task = None;
         self._tick_task = None;
