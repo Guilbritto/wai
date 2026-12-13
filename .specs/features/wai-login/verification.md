@@ -62,6 +62,9 @@
 | C52 | `crates/wai-account/src/engine.rs` `engine::tests::deleted_gist_recreated_on_upload` | yes |
 | C53 | `crates/wai-account/src/settings.rs` `settings::tests::unparsable_download_keeps_local_with_message` | yes - local bytes unchanged, no temp left |
 | C54 | `crates/wai/src/workspace.rs` `workspace::tests::account_sync_starts_only_with_the_instance_lock` | yes - non-owner makes no call; `main.rs` passes `_instance.is_some()` |
+| C55 | `crates/wai/src/extensions_view.rs` `extensions_view::tests::account_other_computers_not_installable_has_no_install` | yes - round 2, judged by the orchestrator (not the author): an index-sourced id absent from the indexes and a folder install each render "Not in your extension indexes" with no Install element, and a git source keeps Install |
+| C56 | `crates/wai-account/src/engine.rs` `engine::tests::sync_uploads_git_sources_without_credentials` | yes - round 2: user:password and token-only https URLs come out bare, the uploaded list equals the exact expected JSON, ssh and plain URLs untouched, local record unchanged |
+| C57 | `crates/wai-account/src/gist.rs` `gist::tests::truncated_file_is_read_from_raw_url` | yes - round 2: a 1 MB+300 B file served truncated is returned whole from `raw_url`, an untruncated file is not refetched (request list asserted) |
 
 ## Findings
 
