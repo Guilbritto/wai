@@ -28,6 +28,19 @@ pub struct Offer {
     pub installable: bool,
 }
 
+/// `source` without the user name or password an https git URL may carry
+/// (`https://user:token@host/…` → `https://host/…`); anything else as it is.
+pub fn without_credentials(source: &str) -> String {
+    let Some(rest) = source.strip_prefix("https://") else {
+        return source.to_string();
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..authority_end].rfind('@') {
+        Some(at) => format!("https://{}", &rest[at + 1..]),
+        None => source.to_string(),
+    }
+}
+
 /// The synced extensions missing from `installed`, in the synced order.
 pub fn missing(synced: &[Synced], installed: &[&str], indexes: &[Listing]) -> Vec<Offer> {
     (synced.iter())

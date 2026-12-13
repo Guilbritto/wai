@@ -19,7 +19,7 @@ use wai_ext::{ExtStore, Installed};
 
 use crate::api::{self, Profile};
 use crate::extdata::{self, MAX_FILE};
-use crate::extensions::Synced;
+use crate::extensions::{Synced, without_credentials};
 use crate::gist::{self, Gist, Gists};
 use crate::plan::{Action, Snapshot, Stamp, plan};
 use crate::settings::{UNREADABLE, settings_for_upload, write_downloaded};
@@ -281,7 +281,8 @@ impl Engine {
             .map(|i| Synced {
                 id: i.manifest.id.as_str().into(),
                 version: i.manifest.version.clone(),
-                source: store.source(&i.manifest.id).map(Into::into),
+                // The list is uploaded in plain text: no credential of a git URL goes along.
+                source: store.source(&i.manifest.id).map(without_credentials),
             })
             .collect();
         let list = serde_json::to_string(&list).expect("the list serializes");
@@ -1063,6 +1064,51 @@ pub(crate) mod tests {
         let mut again = s.engine(Some(stored()));
         again.on_open(s.at(5));
         assert_eq!(s.gists.calls(), ["find", "create", "find"]);
+    }
+
+    #[test]
+    fn sync_uploads_git_sources_without_credentials() {
+        let s = Setup::new();
+        for id in ["wai-a", "wai-b", "wai-c", "wai-d"] {
+            s.install(id, &[]);
+        }
+        // Record git sources as an install from these URLs leaves them.
+        let path = s.path().join("extensions.json");
+        let mut records: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let sources = [
+            "https://x-access-token:ghp_secret1@github.com/o/a.git",
+            "https://ghp_secret2@github.com/o/b",
+            "https://github.com/o/c.git",
+            "git@github.com:o/d.git",
+        ];
+        for (record, source) in records.iter_mut().zip(sources) {
+            record["source"] = source.into();
+        }
+        std::fs::write(&path, serde_json::to_vec(&records).unwrap()).unwrap();
+
+        let mut engine = s.engine(Some(stored()));
+        engine.on_open(s.at(0));
+
+        let uploaded = s.gists.file("extensions.json").unwrap();
+        assert!(!uploaded.contains("ghp_secret"), "{uploaded}");
+        assert!(!uploaded.contains("x-access-token"), "{uploaded}");
+        let list: Value = serde_json::from_str(&uploaded).unwrap();
+        assert_eq!(
+            list,
+            serde_json::json!([
+                {"id": "wai-a", "version": "1.0.0", "source": "https://github.com/o/a.git"},
+                {"id": "wai-b", "version": "1.0.0", "source": "https://github.com/o/b"},
+                {"id": "wai-c", "version": "1.0.0", "source": "https://github.com/o/c.git"},
+                {"id": "wai-d", "version": "1.0.0", "source": "git@github.com:o/d.git"},
+            ])
+        );
+        // The local record keeps what the user installed from.
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("ghp_secret1")
+        );
     }
 
     #[test]
