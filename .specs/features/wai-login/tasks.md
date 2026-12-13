@@ -9,7 +9,7 @@ Implement these tasks with the `tlc-spec-driven` skill: **activate it by name an
 ---
 
 **Design**: `.specs/features/wai-login/design.md`
-**Status**: Approved
+**Status**: Done
 **Approved**: 2026-12-12 - user: "aprovado"
 **Build**: `cargo fmt --all --check; cargo clippy --workspace --all-targets --no-default-features -- -D warnings; test ! -d services/wai-account || (cd services/wai-account && go vet ./... && test -z "$(gofmt -l .)")`
 **Run server**: `(docker start wai-account-pg >/dev/null 2>&1 || docker run -d --name wai-account-pg -e POSTGRES_PASSWORD=test -p 54329:5432 postgres:17 >/dev/null) && cd services/wai-account && WAI_ACCOUNT_TEST_DSN='postgres://postgres:test@localhost:54329/postgres?sslmode=disable' go test -v -count=1 ./...`
