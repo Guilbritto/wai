@@ -143,6 +143,8 @@ pub(crate) mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use wai_account::api;
+    use wai_account::engine::Sessions;
+    use wai_account::gist::Gists;
     use wai_account::signin::{DeviceCode, Poll};
     use wai_account::store::Stored;
     use wai_settings::Settings;
@@ -174,6 +176,14 @@ pub(crate) mod tests {
 
         fn avatar(&self, _: &str) -> anyhow::Result<Vec<u8>> {
             anyhow::bail!("no avatar here")
+        }
+
+        fn gists(&self, _: &str) -> Box<dyn Gists + Send> {
+            unreachable!("never signed in")
+        }
+
+        fn sessions(&self) -> Box<dyn Sessions> {
+            unreachable!("never signed in")
         }
     }
 

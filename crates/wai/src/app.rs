@@ -166,6 +166,7 @@ pub fn run(
     settings_error: Option<String>,
     state_path: PathBuf,
     update_notice: Option<(String, bool)>,
+    sync_owner: bool,
 ) {
     // Without the asset source every component icon (status, chevrons) renders blank.
     // The whole Lucide catalog: an extension may name any of its icons.
@@ -233,6 +234,9 @@ pub fn run(
                     }
                     w.watch_project(window, cx);
                     w.watch_settings(window, cx);
+                    // Before the extensions: those with synced data wait for its download.
+                    w.sync_owner = sync_owner;
+                    w.start_sync(cx);
                     // Before `restore`: a saved session may be an extension agent's.
                     w.start_extensions(cx);
                     // Before `restore`: restored sessions get their browser server.

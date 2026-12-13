@@ -138,6 +138,8 @@ pub struct Engine {
     remote_extensions: Vec<Synced>,
     /// Sealed data of extensions not installed here, by id, applied once installed.
     waiting: BTreeMap<String, (Item, String)>,
+    /// Extensions whose data was written since the last [`Engine::take_applied`].
+    applied: Vec<String>,
     /// The first sync of this run has ended.
     opened: bool,
     /// When to upload (or retry).
@@ -179,6 +181,7 @@ impl Engine {
             },
             remote_extensions: Vec::new(),
             waiting: BTreeMap::new(),
+            applied: Vec::new(),
             opened: false,
             due: None,
             retry: FIRST_RETRY,
@@ -192,6 +195,12 @@ impl Engine {
     /// The extensions list of the last download.
     pub fn remote_extensions(&self) -> &[Synced] {
         &self.remote_extensions
+    }
+
+    /// The extensions whose data the sync wrote since the last call: a running one restarts to
+    /// read it.
+    pub fn take_applied(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.applied)
     }
 
     /// When [`Engine::tick`] has work: an upload or a retry.
@@ -461,6 +470,7 @@ impl Engine {
                 Some(ext) => {
                     if let Some(item) = self.unpack(ext, theirs, &content, notes) {
                         self.state.items.insert(name.into(), item);
+                        self.applied.push(id.into());
                     }
                 }
                 None => {
@@ -541,6 +551,7 @@ impl Engine {
                     && let Some(done) = self.unpack(ext, &stamp_of(&item), &blob, &mut notes)
                 {
                     self.state.items.insert(ext_item(&id), done);
+                    self.applied.push(id);
                 }
             }
         }
@@ -1097,6 +1108,8 @@ pub(crate) mod tests {
             std::fs::read(s.data("wai-notes").join("config.json")).unwrap(),
             b"{\"from\":\"A\"}"
         );
+        assert_eq!(engine.take_applied(), ["wai-notes"]);
+        assert!(engine.take_applied().is_empty());
         assert_eq!(engine.report().status, Status::Synced);
         assert_eq!(engine.report().last_sync, Some(s.at(0).ms));
         assert!(engine.report().notes.is_empty());

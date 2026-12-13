@@ -1,11 +1,14 @@
 //! The wai account in the app: the GitHub sign-in's steps, the stored account, the avatar. The
 //! rules and words are `wai_account`'s; this runs them off the UI thread and keeps the result.
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use gpui_kit::*;
 use wai_account::api::{self, Server};
+use wai_account::engine::{Engine, Now, Report, Sessions, Status};
+use wai_account::gist::{self, Gists};
 use wai_account::http::{Client, Request};
 use wai_account::signin::{self, Attempt, DeviceCode, Machine, Poll, State};
 use wai_account::store::Stored;
@@ -19,6 +22,9 @@ pub trait Backend: Send + Sync {
     fn fetch(&self, github_token: &str) -> Result<Stored, api::Error>;
     fn sign_out(&self, session: &str);
     fn avatar(&self, url: &str) -> anyhow::Result<Vec<u8>>;
+    /// The user's gists through their GitHub token.
+    fn gists(&self, github_token: &str) -> Box<dyn Gists + Send>;
+    fn sessions(&self) -> Box<dyn Sessions>;
 }
 
 /// GitHub and the wai account server this build points at.
@@ -47,11 +53,23 @@ impl Backend for Live {
         anyhow::ensure!(response.status == 200, "HTTP {}", response.status);
         Ok(response.body)
     }
+
+    fn gists(&self, github_token: &str) -> Box<dyn Gists + Send> {
+        Box::new(gist::GitHub::new(github_token))
+    }
+
+    fn sessions(&self) -> Box<dyn Sessions> {
+        Box::new(Server::new(wai_account::ACCOUNT_URL))
+    }
 }
 
 pub enum AccountEvent {
     SignedIn,
     SignedOut,
+    /// A sync step ended; `applied` are the extensions whose data it wrote.
+    Synced {
+        applied: Vec<String>,
+    },
 }
 
 pub struct Account {
@@ -61,7 +79,13 @@ pub struct Account {
     /// The attempt being polled, with its device code.
     attempt: Option<(Attempt, DeviceCode)>,
     avatar: Option<Arc<Image>>,
+    /// The settings sync, while signed in on the wai that holds the instance lock.
+    engine: Option<Arc<Mutex<Engine>>>,
+    /// The engine's last report.
+    report: Option<Report>,
     _task: Option<Task<()>>,
+    _sync_task: Option<Task<()>>,
+    _tick_task: Option<Task<()>>,
     _avatar_task: Option<Task<()>>,
 }
 
@@ -83,7 +107,11 @@ impl Account {
             stored,
             attempt: None,
             avatar: None,
+            engine: None,
+            report: None,
             _task: None,
+            _sync_task: None,
+            _tick_task: None,
             _avatar_task: None,
         };
         this.load_avatar(cx);
@@ -94,9 +122,77 @@ impl Account {
         self.avatar.clone()
     }
 
+    pub fn signed_in(&self) -> bool {
+        self.stored.is_some()
+    }
+
     /// What Settings > Account shows.
     pub fn view(&self) -> AccountView {
-        account_view(self.machine.state(), None, &local_time)
+        account_view(self.machine.state(), self.report.as_ref(), &local_time)
+    }
+
+    /// Starts the settings sync in `config`: the gist is read and newer items applied, off the
+    /// UI thread. Signed out, nothing starts and nothing is sent.
+    pub fn start_sync(&mut self, config: PathBuf, cx: &mut Context<Self>) {
+        let Some(stored) = self.stored.clone() else {
+            return;
+        };
+        let gists = self.backend.gists(&stored.github_token);
+        let engine = Engine::new(&config, gists, self.backend.sessions(), Some(stored));
+        self.report = Some(engine.report().clone());
+        self.engine = Some(Arc::new(Mutex::new(engine)));
+        self.run(Engine::on_open, cx);
+    }
+
+    /// A synced file changed here: uploaded after the debounce.
+    pub fn local_change(&mut self, cx: &mut Context<Self>) {
+        self.run(Engine::on_local_change, cx);
+    }
+
+    /// Runs `step` on the engine off the UI thread, then shows its report and waits for what is
+    /// due next.
+    fn run(&mut self, step: fn(&mut Engine, Now), cx: &mut Context<Self>) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let done = cx.background_spawn(async move {
+            let mut engine = engine.lock().unwrap_or_else(PoisonError::into_inner);
+            step(&mut engine, Now::system());
+            (engine.report().clone(), engine.due(), engine.take_applied())
+        });
+        self._sync_task = Some(cx.spawn(async move |this, cx| {
+            let (report, due, applied) = done.await;
+            this.update(cx, |this, cx| this.ran(report, due, applied, cx))
+                .ok();
+        }));
+    }
+
+    fn ran(
+        &mut self,
+        report: Report,
+        due: Option<Instant>,
+        applied: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.engine.is_none() {
+            return;
+        }
+        if report.status == Status::SessionEnded {
+            self.engine = None;
+            self.report = None;
+            self.stored = None;
+            return self.signed_out(Some(api::SESSION_ENDED), cx);
+        }
+        self.report = Some(report);
+        self._tick_task = due.map(|due| {
+            let wait = due.saturating_duration_since(Instant::now());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |this, cx| this.run(Engine::tick, cx)).ok();
+            })
+        });
+        cx.emit(AccountEvent::Synced { applied });
+        cx.notify();
     }
 
     /// Asks GitHub for a device code, then opens its page with the code on the clipboard.
@@ -173,31 +269,39 @@ impl Account {
         fetched: Result<Stored, api::Error>,
         cx: &mut Context<Self>,
     ) {
-        if !matches!(self.machine.state(), State::Pending { .. }) {
+        // A cancelled or replaced attempt changes nothing.
+        if self.attempt.as_ref().map(|(a, _)| *a) != Some(attempt) {
             return;
         }
         let saved = fetched.and_then(|stored| {
             let secrets = crate::ext_host::secrets(cx);
-            (stored
-                .save(secrets)
-                .map_err(|e| api::Error::Other(anyhow::anyhow!(e))))
-            .map(|()| stored)
+            (stored.save(secrets))
+                .map_err(|e| api::Error::Other(anyhow::anyhow!(e)))
+                .map(|()| stored)
         });
         match saved {
-            Ok(stored) => {
-                self.machine
-                    .finish(attempt, &stored.login, &stored.avatar_url);
-                self.stored = Some(stored);
-                self.attempt = None;
-                self.load_avatar(cx);
-                cx.emit(AccountEvent::SignedIn);
-            }
+            Ok(stored) => self.signed_in_as(stored, cx),
             Err(e) => {
+                self.attempt = None;
                 self.machine = Machine::new(State::SignedOut {
                     message: Some(format!("Could not sign in to wai: {e}")),
                 });
+                cx.notify();
             }
         }
+    }
+
+    /// Signed in as `stored`, which the credential store already holds.
+    pub(crate) fn signed_in_as(&mut self, stored: Stored, cx: &mut Context<Self>) {
+        self.machine = Machine::new(State::SignedIn {
+            login: stored.login.clone(),
+            avatar_url: stored.avatar_url.clone(),
+        });
+        self.stored = Some(stored);
+        self.attempt = None;
+        self._task = None;
+        self.load_avatar(cx);
+        cx.emit(AccountEvent::SignedIn);
         cx.notify();
     }
 
@@ -230,7 +334,11 @@ impl Account {
         });
         self.attempt = None;
         self.avatar = None;
+        self.engine = None;
+        self.report = None;
         self._task = None;
+        self._sync_task = None;
+        self._tick_task = None;
         cx.emit(AccountEvent::SignedOut);
         cx.notify();
     }

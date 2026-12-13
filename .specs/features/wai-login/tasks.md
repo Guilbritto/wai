@@ -499,8 +499,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `account_sync_runs_before_extensions_start`, `account_sync_starts_only_with_the_instance_lock` pass
-- [ ] Gate check passes: Full
+- [x] `account_sync_runs_before_extensions_start`, `account_sync_starts_only_with_the_instance_lock` pass
+- [x] Gate check passes: Full
 
 **Tests**: integration
 **Gate**: full

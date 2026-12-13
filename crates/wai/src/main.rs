@@ -125,6 +125,8 @@ fn main() -> anyhow::Result<()> {
         settings_error,
         state_path,
         update_notice,
+        // One sync owner per install: the wai that holds the lock.
+        _instance.is_some(),
     );
     Ok(())
 }
