@@ -9698,6 +9698,7 @@ pub(crate) mod tests {
 
         use gpui_kit::{Entity, TestAppContext, VisualTestContext};
         use wai_account::api::{self, Profile};
+        use wai_account::delete::Accounts;
         use wai_account::engine::Sessions;
         use wai_account::gist::{self, Gist, Gists};
         use wai_account::signin::{DeviceCode, Poll};
@@ -9776,6 +9777,13 @@ pub(crate) mod tests {
             }
         }
 
+        impl Accounts for Remote {
+            fn delete_account(&self, _: &str) -> Result<(), api::Error> {
+                self.log("delete account");
+                Ok(())
+            }
+        }
+
         impl Sessions for Remote {
             fn me(&self, _: &str) -> Result<Profile, api::Error> {
                 self.log("me");
@@ -9813,6 +9821,10 @@ pub(crate) mod tests {
             }
 
             fn sessions(&self) -> Box<dyn Sessions> {
+                Box::new(self.0.clone())
+            }
+
+            fn accounts(&self) -> Box<dyn Accounts + Send> {
                 Box::new(self.0.clone())
             }
         }
@@ -9948,5 +9960,38 @@ pub(crate) mod tests {
                 .exists()
         );
         assert!(!config.path().join("sync.json").exists());
+    }
+
+    #[gpui_kit::test]
+    fn account_delete_confirms_then_signs_out(cx: &mut TestAppContext) {
+        use crate::settings_view::Section;
+        use crate::settings_view::account::tests::shows;
+
+        let config = tempfile::tempdir().unwrap();
+        let remote = Remote::default();
+        let (workspace, cx) = signed_in(cx, config.path(), &remote);
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Account, None, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(shows("octocat", cx));
+
+        // Cancel asks nothing of anyone.
+        click("settings-account-delete", cx);
+        assert!(shows(wai_account::delete::CONFIRM_TITLE, cx));
+        assert!(shows(wai_account::delete::CONFIRM_BODY, cx));
+        click("settings-account-delete-cancel", cx);
+        cx.run_until_parked();
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert!(remote.calls().is_empty());
+        assert!(shows("octocat", cx));
+
+        click("settings-account-delete", cx);
+        click("settings-account-delete-confirm", cx);
+        cx.run_until_parked();
+        assert_eq!(remote.calls(), ["delete account", "find", "delete"]);
+        assert!(shows("Sign in with GitHub", cx));
+        assert!(!shows("octocat", cx));
+        assert!(config.path().exists(), "files on this computer stay");
     }
 }

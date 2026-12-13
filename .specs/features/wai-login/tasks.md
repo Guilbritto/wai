@@ -518,8 +518,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `delete_confirm_text`, `delete_removes_server_account_then_gist`, `gist_delete_failure_shows_manual_message` pass
-- [ ] Gate check passes: Full
+- [x] `delete_confirm_text`, `delete_removes_server_account_then_gist`, `gist_delete_failure_shows_manual_message` pass
+- [x] Gate check passes: Full
 
 **Tests**: unit
 **Gate**: full

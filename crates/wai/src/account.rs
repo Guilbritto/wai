@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use gpui_kit::*;
 use wai_account::api::{self, Server};
+use wai_account::delete::{self, Accounts, Notice};
 use wai_account::engine::{Engine, Now, Report, Sessions, Status};
 use wai_account::gist::{self, Gists};
 use wai_account::http::{Client, Request};
@@ -25,6 +26,7 @@ pub trait Backend: Send + Sync {
     /// The user's gists through their GitHub token.
     fn gists(&self, github_token: &str) -> Box<dyn Gists + Send>;
     fn sessions(&self) -> Box<dyn Sessions>;
+    fn accounts(&self) -> Box<dyn Accounts + Send>;
 }
 
 /// GitHub and the wai account server this build points at.
@@ -61,6 +63,10 @@ impl Backend for Live {
     fn sessions(&self) -> Box<dyn Sessions> {
         Box::new(Server::new(wai_account::ACCOUNT_URL))
     }
+
+    fn accounts(&self) -> Box<dyn Accounts + Send> {
+        Box::new(Server::new(wai_account::ACCOUNT_URL))
+    }
 }
 
 pub enum AccountEvent {
@@ -83,6 +89,9 @@ pub struct Account {
     engine: Option<Arc<Mutex<Engine>>>,
     /// The engine's last report.
     report: Option<Report>,
+    /// What the last account deletion left to say.
+    notice: Option<Notice>,
+    _delete_task: Option<Task<()>>,
     _task: Option<Task<()>>,
     _sync_task: Option<Task<()>>,
     _tick_task: Option<Task<()>>,
@@ -109,6 +118,8 @@ impl Account {
             avatar: None,
             engine: None,
             report: None,
+            notice: None,
+            _delete_task: None,
             _task: None,
             _sync_task: None,
             _tick_task: None,
@@ -124,6 +135,10 @@ impl Account {
 
     pub fn signed_in(&self) -> bool {
         self.stored.is_some()
+    }
+
+    pub fn notice(&self) -> Option<&Notice> {
+        self.notice.as_ref()
     }
 
     /// What Settings > Account shows.
@@ -298,6 +313,7 @@ impl Account {
             avatar_url: stored.avatar_url.clone(),
         });
         self.stored = Some(stored);
+        self.notice = None;
         self.attempt = None;
         self._task = None;
         self.load_avatar(cx);
@@ -340,6 +356,48 @@ impl Account {
         self._sync_task = None;
         self._tick_task = None;
         cx.emit(AccountEvent::SignedOut);
+        cx.notify();
+    }
+
+    /// Deletes the account on the server, then its gist (off the UI thread); the sync stops
+    /// first so it cannot write the gist again. Signed out after, unless the server refused.
+    pub fn delete(&mut self, cx: &mut Context<Self>) {
+        let Some(stored) = self.stored.clone() else {
+            return;
+        };
+        if self._delete_task.is_some() {
+            return;
+        }
+        self.notice = None;
+        let (backend, engine) = (self.backend.clone(), self.engine.clone());
+        let done = cx.background_spawn(async move {
+            let mut engine =
+                (engine.as_ref()).map(|e| e.lock().unwrap_or_else(PoisonError::into_inner));
+            let gists = backend.gists(&stored.github_token);
+            let deleted = delete::delete(&*backend.accounts(), &*gists, &stored);
+            if deleted.is_ok()
+                && let Some(engine) = engine.as_mut()
+            {
+                engine.stop();
+            }
+            deleted
+        });
+        self._delete_task = Some(cx.spawn(async move |this, cx| {
+            let deleted = done.await;
+            this.update(cx, |this, cx| this.deleted(deleted, cx)).ok();
+        }));
+    }
+
+    fn deleted(&mut self, deleted: Result<Option<Notice>, Notice>, cx: &mut Context<Self>) {
+        self._delete_task = None;
+        match deleted {
+            Ok(left) => {
+                self.stored = None;
+                self.signed_out(None, cx);
+                self.notice = left;
+            }
+            Err(failed) => self.notice = Some(failed),
+        }
         cx.notify();
     }
 

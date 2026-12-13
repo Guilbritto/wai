@@ -3,8 +3,9 @@
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
+use wai_account::delete;
 use wai_account::view::{Action, Tone};
 use wai_ext::panel::Tone as Status;
 
@@ -19,9 +20,9 @@ impl SettingsView {
     /// The Account page's card; none before the workspace hands the account over.
     pub(super) fn account_page(&self, cx: &mut Context<Self>) -> Option<Div> {
         let account = self.data.account.clone()?;
-        let (view, avatar) = {
+        let (view, avatar, notice) = {
             let a = account.read(cx);
-            (a.view(), a.avatar())
+            (a.view(), a.avatar(), a.notice().cloned())
         };
         let picture = match avatar {
             Some(image) => img(image)
@@ -113,8 +114,31 @@ impl SettingsView {
             .child(div().flex_1().min_w_0().child(head))
             .child(h_flex().flex_none().gap_2().children(buttons))
             .debug_selector(|| "settings-account".into());
+        // What an account deletion left to say, with the link it needs.
+        let notice = notice.map(|notice| {
+            let text = SharedString::from(notice.text);
+            let link = notice.link.map(|(label, url)| {
+                let button = Button::new("settings-account-notice-link").label(label);
+                pill_button(button, cx).on_click(move |_, _, cx| cx.open_url(&url))
+            });
+            h_flex()
+                .px_4()
+                .py_3()
+                .gap_3()
+                .items_center()
+                .child(
+                    div().flex_1().min_w_0().child(
+                        campo::status(Status::Warning, false, text.clone(), cx)
+                            .id("settings-account-notice")
+                            .aria_label(text)
+                            .test_support(),
+                    ),
+                )
+                .children(link)
+        });
         let mut rows = vec![row];
         rows.extend(code);
+        rows.extend(notice);
         Some(card(rows, cx))
     }
 
@@ -122,9 +146,12 @@ impl SettingsView {
         &mut self,
         account: &Entity<Account>,
         action: Action,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if action == Action::Delete {
+            return confirm_delete(account.clone(), window, cx);
+        }
         account.update(cx, |a, cx| match action {
             Action::SignIn => a.sign_in(cx),
             Action::Privacy => a.open_privacy(cx),
@@ -135,6 +162,34 @@ impl SettingsView {
     }
 }
 
+/// DEL-02: asks before the account and its gist are deleted.
+fn confirm_delete(account: Entity<Account>, window: &mut Window, cx: &mut App) {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let account = account.clone();
+        let go = campo::danger(
+            Button::new("settings-account-delete-confirm").label(delete::CONFIRM),
+            cx,
+        )
+        .on_click(move |_, window, cx| {
+            window.close_dialog(cx);
+            account.update(cx, |a, cx| a.delete(cx));
+        });
+        let cancel = campo::button(
+            Button::new("settings-account-delete-cancel")
+                .label(delete::CANCEL)
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+            cx,
+        );
+        let text = |id: &'static str, text: &'static str| {
+            div().id(id).aria_label(text).test_support().child(text)
+        };
+        let title = text("settings-account-delete-title", delete::CONFIRM_TITLE);
+        let body = text("settings-account-delete-body", delete::CONFIRM_BODY);
+        campo::alert(dialog, Lucide::UserX, title, body, cx)
+            .footer(campo::alert_actions([go, cancel], cx))
+    });
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::sync::Arc;
@@ -143,6 +198,7 @@ pub(crate) mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use wai_account::api;
+    use wai_account::delete::Accounts;
     use wai_account::engine::Sessions;
     use wai_account::gist::Gists;
     use wai_account::signin::{DeviceCode, Poll};
@@ -183,6 +239,10 @@ pub(crate) mod tests {
         }
 
         fn sessions(&self) -> Box<dyn Sessions> {
+            unreachable!("never signed in")
+        }
+
+        fn accounts(&self) -> Box<dyn Accounts + Send> {
             unreachable!("never signed in")
         }
     }

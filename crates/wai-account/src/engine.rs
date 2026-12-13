@@ -208,6 +208,12 @@ impl Engine {
         self.due
     }
 
+    /// The account is gone (deleted): nothing is sent any more.
+    pub fn stop(&mut self) {
+        self.account = None;
+        self.due = None;
+    }
+
     fn active(&self) -> bool {
         self.account.is_some() && !matches!(self.report.status, Status::Revoked)
     }
