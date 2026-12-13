@@ -275,6 +275,8 @@ pub struct Workspace {
     pub(crate) extensions: Option<Entity<ExtensionsView>>,
     /// The enabled extensions' processes.
     pub(crate) ext_host: Entity<ExtHost>,
+    /// The wai account (Settings > Account).
+    pub(crate) account: Entity<crate::account::Account>,
     /// The project's one watcher and the task that hands its changes out; `None` when the
     /// project cannot be watched.
     watch: Option<(ProjectWatcher, Task<()>)>,
@@ -453,6 +455,10 @@ impl Workspace {
         window.set_window_title(&title(&project));
         let project = canonical(&project);
         let ext_host = cx.new(|_| ExtHost::new(project.clone()));
+        let stored = wai_account::store::Stored::load(crate::ext_host::secrets(cx));
+        let backend: std::sync::Arc<dyn crate::account::Backend> =
+            std::sync::Arc::new(crate::account::Live);
+        let account = cx.new(|cx| crate::account::Account::new(backend, stored, cx));
         // A secret changed in any window: this window's extensions get it too.
         let secrets = cx.observe_global::<crate::ext_host::ExtSecrets>(|this: &mut Self, cx| {
             let values = this.settings.extensions.settings.clone();
@@ -609,6 +615,7 @@ impl Workspace {
             settings_error: None,
             update: UpdateStatus::Idle,
             update_blocker: None,
+            account,
             focus,
             _subscriptions: vec![
                 secrets,
@@ -3909,6 +3916,7 @@ impl Workspace {
             agents: self.agent_rows(cx),
             project_default: wai_settings::project_default_agent(&self.project)
                 .filter(|p| Some(p) == self.settings.default_agent.as_ref()),
+            account: Some(self.account.clone()),
         }
     }
 

@@ -141,19 +141,25 @@ impl Server {
 
 /// After GitHub handed over `github_token`: a wai session and the account key, kept in the store.
 pub fn finish(server: &Server, secrets: &Secrets, github_token: &str) -> Result<Stored, Error> {
+    let stored = fetch(server, github_token)?;
+    stored
+        .save(secrets)
+        .map_err(|e| Error::Other(anyhow::anyhow!(e)))?;
+    Ok(stored)
+}
+
+/// The wai session and the account key for `github_token`, not stored yet (the network half of
+/// [`finish`], for callers that store on another thread).
+pub fn fetch(server: &Server, github_token: &str) -> Result<Stored, Error> {
     let (session, profile) = server.create_session(github_token)?;
     let key = server.key(&session)?;
-    let stored = Stored {
+    Ok(Stored {
         session,
         github_token: github_token.to_string(),
         key,
         login: profile.login,
         avatar_url: profile.avatar_url,
-    };
-    stored
-        .save(secrets)
-        .map_err(|e| Error::Other(anyhow::anyhow!(e)))?;
-    Ok(stored)
+    })
 }
 
 /// Revokes the session on the server, then clears the store even when the server failed.

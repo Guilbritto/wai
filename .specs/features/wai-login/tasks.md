@@ -480,8 +480,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `signed_out_shows_sign_in_and_privacy`, `pending_shows_code_and_cancel`, `signed_in_shows_last_sync_time`, `signed_in_shows_delete_account` (Run account) and `account_section_sign_in_opens_device_page` (Run wai) pass
-- [ ] Gate check passes: Full
+- [x] `signed_out_shows_sign_in_and_privacy`, `pending_shows_code_and_cancel`, `signed_in_shows_last_sync_time`, `signed_in_shows_delete_account` (Run account) and `account_section_sign_in_opens_device_page` (Run wai) pass
+- [x] Gate check passes: Full
 
 **Tests**: integration
 **Gate**: full
