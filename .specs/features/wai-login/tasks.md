@@ -728,6 +728,15 @@ Proof: run account | settings::tests::unparsable_download_keeps_local_with_messa
 **C54** - Only the wai holding the instance lock starts the sync (EDGE-07)
 Proof: run wai | workspace::tests::account_sync_starts_only_with_the_instance_lock ... ok
 
+**C55** - A missing extension with no index entry and no git source shows "Not in your extension indexes" and no "Install" button (SYNC-12, AC 12)
+Proof: run wai | extensions_view::tests::account_other_computers_not_installable_has_no_install ... ok
+
+**C56** - The uploaded installed-extensions list holds git sources without user name or password (SYNC-13, AC 13)
+Proof: run account | engine::tests::sync_uploads_git_sources_without_credentials ... ok
+
+**C57** - A gist file marked `truncated` is read in full from its `raw_url` (EDGE-08)
+Proof: run account | gist::tests::truncated_file_is_read_from_raw_url ... ok
+
 ---
 
 ## Handoff
@@ -735,7 +744,7 @@ Proof: run wai | workspace::tests::account_sync_starts_only_with_the_instance_lo
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** commits - user: "Sim, commits locais (Recomendado)" (one local commit per task on feat/wai-login, no push); execution - user: "Sub-agentes por lote (Recomendado)" (4 batches: phases 1-2, 3, 4, 5)
-**Dispatched:** batch 1 (phases 1-2, T1-T8) at HEAD 1511041 - returned (T8 6439b0d; actionlint not run locally, CI lint job runs it); batch 2 (phase 3, T9-T13) at HEAD 99ef6f5 - returned (T13 324cd2c); batch 3 (phase 4, T14-T19) at HEAD 324cd2c - returned (T17 6218c45, after T18-T19 because of the API 1.23 fix); batch 4 (phase 5, T20-T25) at HEAD 047eaf7 - returned (T25 ca9e7d4); Verifier at HEAD 410325f (proofs 57 pass)
+**Dispatched:** batch 1 (phases 1-2, T1-T8) at HEAD 1511041 - returned (T8 6439b0d; actionlint not run locally, CI lint job runs it); batch 2 (phase 3, T9-T13) at HEAD 99ef6f5 - returned (T13 324cd2c); batch 3 (phase 4, T14-T19) at HEAD 324cd2c - returned (T17 6218c45, after T18-T19 because of the API 1.23 fix); batch 4 (phase 5, T20-T25) at HEAD 047eaf7 - returned (T25 ca9e7d4); Verifier at HEAD 410325f (proofs 57 pass) - returned FAIL, 8 findings; fix worker at HEAD (this commit)
 **Walked:** none
 
 ---

@@ -130,6 +130,8 @@ wai has no notion of who is using it. Every computer is set up by hand, and feat
 9. The sync SHALL NOT install or uninstall an extension without the user acting.
 10. WHILE signed in the Account section SHALL show the time of the last successful sync.
 11. IF the same item changed on two computers THEN wai SHALL keep the one with the later change time and replace the other.
+12. IF a missing extension is in none of this computer's extension indexes and has no git source THEN the "From your other computers" list SHALL show it with "Not in your extension indexes" and no "Install" button.  <!-- added 2026-12-13 after verification finding 8; design.md Risks row on `Record` source -->
+13. The sync SHALL remove any user name or password from a git source URL before uploading the installed-extensions list.  <!-- added 2026-12-13 after verification finding 2; Goal: no synced secret readable from the gist -->
 
 **Independent Test**: Sign in on computer A, change the theme, sign in on computer B, open wai, and see A's theme and A's extensions offered on B.
 
@@ -175,7 +177,7 @@ wai has no notion of who is using it. Every computer is set up by hand, and feat
 
 ## Edge Cases
 
-Numbered EDGE-01 to EDGE-07 in order.
+Numbered EDGE-01 to EDGE-08 in order.
 
 - IF the account server cannot be reached THEN wai SHALL keep working, keep the stored session, and show "Can't reach the wai server" in the Account section.
 - IF GitHub's gist API fails or rate-limits an upload THEN wai SHALL keep the change pending and retry with backoff up to every 5 minutes, showing "Sync pending" in the Account section.
@@ -184,6 +186,7 @@ Numbered EDGE-01 to EDGE-07 in order.
 - IF the user deletes the wai gist on GitHub while signed in THEN wai SHALL create a new one on the next upload.
 - IF a downloaded `settings.toml` does not parse THEN wai SHALL keep the local file and show "The synced settings could not be read." in the Account section.
 - WHEN two wai windows of the same install run at once THEN only one SHALL upload a change (one sync owner per install).
+- IF GitHub returns a gist file marked `truncated` THEN wai SHALL read its full content from the file's `raw_url` before applying it.  <!-- added 2026-12-13 after verification finding 1 -->
 
 ---
 
@@ -261,8 +264,11 @@ Numbered EDGE-01 to EDGE-07 in order.
 | EDGE-05 | Edge Cases | Design | Pending |
 | EDGE-06 | Edge Cases | Design | Pending |
 | EDGE-07 | Edge Cases | Design | Pending |
+| SYNC-12 | P1: Settings follow the user | Tasks | Pending |
+| SYNC-13 | P1: Settings follow the user | Tasks | Pending |
+| EDGE-08 | Edge Cases | Tasks | Pending |
 
-**Coverage:** 54 total, 0 mapped to tasks.
+**Coverage:** 57 total, 0 mapped to tasks.
 
 ---
 
