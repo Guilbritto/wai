@@ -1112,6 +1112,56 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn file_over_512kb_named_in_sync_status() {
+        let s = Setup::new();
+        s.install("wai-notes", &["big.json", "edge.json"]);
+        std::fs::create_dir_all(s.data("wai-notes")).unwrap();
+        std::fs::write(
+            s.data("wai-notes").join("big.json"),
+            vec![b'a'; 512 * 1024 + 1],
+        )
+        .unwrap();
+        std::fs::write(
+            s.data("wai-notes").join("edge.json"),
+            vec![b'b'; 512 * 1024],
+        )
+        .unwrap();
+        let mut engine = s.engine(Some(stored()));
+        engine.on_open(s.at(0));
+
+        let note = "big.json of wai-notes ext is over 512 KB and was not synced.";
+        assert_eq!(engine.report().notes, [note]);
+        // Exactly 512 KB still syncs; the larger file is not in the blob.
+        let blob = s.gists.file("ext.wai-notes.bin").unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let declared = ["big.json".to_string(), "edge.json".to_string()];
+        extdata::unpack(
+            "wai-notes",
+            "wai-notes ext",
+            other.path(),
+            &declared,
+            &blob,
+            &stored().key,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(other.path().join("edge.json")).unwrap(),
+            vec![b'b'; 512 * 1024]
+        );
+        assert!(!other.path().join("big.json").exists());
+
+        // The Account section shows the note under the status.
+        let state = crate::signin::State::SignedIn {
+            login: "octocat".into(),
+            avatar_url: "https://a/1".into(),
+        };
+        let view = crate::view::account_view(&state, Some(engine.report()), &|_| String::new());
+        let last = view.lines.last().unwrap();
+        assert_eq!(last.text, note);
+        assert_eq!(last.tone, crate::view::Tone::Warning);
+    }
+
+    #[test]
     fn settings_change_uploads_after_debounce() {
         let s = Setup::new();
         s.write_settings("[appearance]\ntheme = \"dark\"\n");

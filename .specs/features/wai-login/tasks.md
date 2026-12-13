@@ -684,7 +684,7 @@ Proof: run account | extdata::tests::packed_blob_is_ciphertext ... ok
 Proof: run wai | workspace::tests::account_sync_runs_before_extensions_start ... ok
 
 **C40** - A declared file over 512 KB is skipped and named in the sync status (EXT-05, AC 5)
-Proof: run account | extdata::tests::file_over_512kb_skipped_and_named ... ok
+Proof: run account | engine::tests::file_over_512kb_named_in_sync_status ... ok
 
 **C41** - A failed decryption keeps local files and shows "Could not read <extension> data from the sync." (EXT-06, AC 6)
 Proof: run account | extdata::tests::bad_ciphertext_keeps_local_files_with_message ... ok
