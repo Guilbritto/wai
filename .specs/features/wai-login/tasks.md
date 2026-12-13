@@ -744,7 +744,7 @@ Proof: run account | gist::tests::truncated_file_is_read_from_raw_url ... ok
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** commits - user: "Sim, commits locais (Recomendado)" (one local commit per task on feat/wai-login, no push); execution - user: "Sub-agentes por lote (Recomendado)" (4 batches: phases 1-2, 3, 4, 5)
-**Dispatched:** batch 1 (phases 1-2, T1-T8) at HEAD 1511041 - returned (T8 6439b0d; actionlint not run locally, CI lint job runs it); batch 2 (phase 3, T9-T13) at HEAD 99ef6f5 - returned (T13 324cd2c); batch 3 (phase 4, T14-T19) at HEAD 324cd2c - returned (T17 6218c45, after T18-T19 because of the API 1.23 fix); batch 4 (phase 5, T20-T25) at HEAD 047eaf7 - returned (T25 ca9e7d4); Verifier at HEAD 410325f (proofs 57 pass) - returned FAIL, 8 findings; fix worker at HEAD (this commit)
+**Dispatched:** batch 1 (phases 1-2, T1-T8) at HEAD 1511041 - returned (T8 6439b0d; actionlint not run locally, CI lint job runs it); batch 2 (phase 3, T9-T13) at HEAD 99ef6f5 - returned (T13 324cd2c); batch 3 (phase 4, T14-T19) at HEAD 324cd2c - returned (T17 6218c45, after T18-T19 because of the API 1.23 fix); batch 4 (phase 5, T20-T25) at HEAD 047eaf7 - returned (T25 ca9e7d4); Verifier at HEAD 410325f (proofs 57 pass) - returned FAIL, 8 findings; fix worker at HEAD 135870a - returned (closed at 4848f5d)
 **Walked:** none
 
 ---
