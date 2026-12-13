@@ -106,7 +106,26 @@ impl GitHub {
 
     fn get(&self, id: &str) -> Result<Gist, Error> {
         let response = self.send(Request::get(&format!("{}/gists/{id}", self.base)), 200)?;
-        Ok(Self::json::<Full>(&response)?.into())
+        self.gist(Self::json(&response)?)
+    }
+
+    /// The gist with each file's whole content: GitHub's API cuts a file's `content` at 1 MB and
+    /// marks it `truncated`; its `raw_url` serves all of it.
+    fn gist(&self, full: Full) -> Result<Gist, Error> {
+        let mut files = BTreeMap::new();
+        for (name, file) in full.files {
+            let content = match file.raw_url {
+                Some(url) if file.truncated => {
+                    let response = self.send(Request::get(&url), 200)?;
+                    String::from_utf8(response.body).map_err(|_| {
+                        Error::Retry(format!("{name} in the gist is not UTF-8 text"))
+                    })?
+                }
+                _ => file.content,
+            };
+            files.insert(name, content);
+        }
+        Ok(Gist { id: full.id, files })
     }
 }
 
@@ -126,17 +145,9 @@ struct Full {
 struct FullFile {
     #[serde(default)]
     content: String,
-}
-
-impl From<Full> for Gist {
-    fn from(full: Full) -> Self {
-        Gist {
-            id: full.id,
-            files: (full.files.into_iter())
-                .map(|(name, file)| (name, file.content))
-                .collect(),
-        }
-    }
+    #[serde(default)]
+    truncated: bool,
+    raw_url: Option<String>,
 }
 
 impl Gists for GitHub {
@@ -164,7 +175,7 @@ impl Gists for GitHub {
             .collect();
         let body = json!({"description": DESCRIPTION, "public": false, "files": files});
         let request = Self::with_body(Request::post(&format!("{}/gists", self.base)), &body)?;
-        Ok(Self::json::<Full>(&self.send(request, 201)?)?.into())
+        self.gist(Self::json(&self.send(request, 201)?)?)
     }
 
     fn update(&self, id: &str, files: &BTreeMap<String, Option<String>>) -> Result<(), Error> {
@@ -252,6 +263,57 @@ mod tests {
             ]
         );
         seen.iter().for_each(github_headers);
+    }
+
+    #[test]
+    fn truncated_file_is_read_from_raw_url() {
+        // Past GitHub's 1 MB cut: the API's `content` holds only the start.
+        let whole = "x".repeat(1024 * 1024 + 300);
+        let served = whole.clone();
+        let fake = Fake::start(move |r| match r.path.as_str() {
+            "/gists?per_page=100&page=1" => (
+                200,
+                json!([{"id": "w1", "description": "wai-sync", "files": {}}]).to_string(),
+            ),
+            "/gists/w1" => {
+                let raw = format!(
+                    "{}/raw/w1/ext.wai-notes.bin",
+                    r.header("host")
+                        .map_or(String::new(), |h| format!("http://{h}"))
+                );
+                (
+                    200,
+                    json!({"id": "w1", "files": {
+                        "ext.wai-notes.bin": {"content": &served[..1024 * 1024], "truncated": true, "raw_url": raw},
+                        "settings.toml": {"content": "a = 1
+", "truncated": false, "raw_url": "http://unused/raw"}
+                    }})
+                    .to_string(),
+                )
+            }
+            "/raw/w1/ext.wai-notes.bin" => (200, served.clone()),
+            _ => (500, String::new()),
+        });
+
+        let found = github(&fake).find().unwrap().unwrap();
+        assert_eq!(found.files["ext.wai-notes.bin"], whole);
+        assert_eq!(
+            found.files["settings.toml"],
+            "a = 1
+"
+        );
+        let seen = fake.requests();
+        let lines: Vec<_> = seen.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "/gists?per_page=100&page=1",
+                "/gists/w1",
+                "/raw/w1/ext.wai-notes.bin"
+            ]
+        );
+        // The raw read carries the user's token too.
+        github_headers(&seen[2]);
     }
 
     #[test]
