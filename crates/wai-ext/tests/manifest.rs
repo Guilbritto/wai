@@ -434,17 +434,18 @@ fn api_versions() {
     assert!(with_api("\"1.20\"", "").is_ok());
     assert!(with_api("\"1.21\"", "").is_ok());
     assert!(with_api("\"1.22\"", "").is_ok());
-    let newer = with_api("\"1.23\"", "").unwrap_err();
+    assert!(with_api("\"1.23\"", "").is_ok());
+    let newer = with_api("\"1.24\"", "").unwrap_err();
     assert_eq!(
         newer.to_string(),
-        "Go Tools needs a newer wai (extension API 1.23; this wai has 1.22)"
+        "Go Tools needs a newer wai (extension API 1.24; this wai has 1.23)"
     );
     // Even when the newer API's fields would fail the strict parse.
     assert_eq!(
         with_api("\"2.0\"", "\nfuture = true\n")
             .unwrap_err()
             .to_string(),
-        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.22)"
+        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.23)"
     );
     // Numeric, not lexical: 1.100 is newer than 1.20, and 1.9 older.
     assert!(matches!(
@@ -681,14 +682,77 @@ fn mentions_permission_parses() {
 }
 
 #[test]
-fn api_is_1_22() {
-    assert_eq!(API, "1.22");
+fn api_is_1_23() {
+    assert_eq!(API, "1.23");
     let with_api = |api: &str| parse(&format!("api = \"{api}\"\n{FULL}"));
-    assert!(with_api("1.22").is_ok());
+    assert!(with_api("1.23").is_ok());
     assert_eq!(
-        with_api("1.23").unwrap_err().to_string(),
-        "Go Tools needs a newer wai (extension API 1.23; this wai has 1.22)"
+        with_api("1.24").unwrap_err().to_string(),
+        "Go Tools needs a newer wai (extension API 1.24; this wai has 1.23)"
     );
+}
+
+fn synced(api: Option<&str>, files: &str) -> Result<Manifest, ManifestError> {
+    let api = api.map(|a| format!("api = \"{a}\"\n")).unwrap_or_default();
+    parse(&format!(
+        "{api}id = \"notes\"\nname = \"Notes\"\nversion = \"1\"\n[sync]\nfiles = {files}\n"
+    ))
+}
+
+#[test]
+fn sync_files_need_api_1_23() {
+    let m = synced(Some("1.23"), r#"["config.json", "state/notes.json"]"#).unwrap();
+    assert_eq!(m.sync, ["config.json", "state/notes.json"]);
+
+    // Older APIs, or none, do not know the field.
+    for api in [None, Some("1.0"), Some("1.20"), Some("1.22")] {
+        let refused = synced(api, r#"["config.json"]"#).unwrap_err();
+        assert_eq!(
+            refused,
+            ManifestError::Unknown("[sync] needs api = \"1.23\" or later".into()),
+            "{api:?}"
+        );
+    }
+    // Newer than this wai: refused as too new, like any newer manifest.
+    assert!(matches!(
+        synced(Some("1.24"), r#"["config.json"]"#),
+        Err(ManifestError::TooOld { .. })
+    ));
+    // No [sync]: nothing synced.
+    assert!(parse(FULL).unwrap().sync.is_empty());
+    // Unknown keys under [sync] are refused.
+    let extra = "api = \"1.23\"\nid = \"n\"\nname = \"N\"\nversion = \"1\"\n[sync]\nfiles = []\nall = true\n";
+    assert!(matches!(parse(extra), Err(ManifestError::Parse(_))));
+}
+
+#[test]
+fn sync_files_refuse_parent_and_absolute_paths() {
+    let mut bad = vec![
+        "../outside.json",
+        "a/../../x",
+        "a/../b",
+        "..",
+        "/etc/passwd",
+        "",
+        ".",
+    ];
+    if cfg!(windows) {
+        bad.extend(["C:\\Users\\x", "\\\\server\\share\\x", "C:x"]);
+    } else {
+        bad.push("a\\b");
+    }
+    for path in bad {
+        let refused = synced(Some("1.23"), &format!("[{path:?}]")).unwrap_err();
+        assert_eq!(
+            refused,
+            ManifestError::Unknown(format!(
+                "sync file {path:?} must be a relative path inside the data folder"
+            )),
+            "{path}"
+        );
+    }
+    let ok = synced(Some("1.23"), r#"["./config.json", "deep/er/file.txt"]"#).unwrap();
+    assert_eq!(ok.sync, ["./config.json", "deep/er/file.txt"]);
 }
 
 fn settings(body: &str) -> Result<Manifest, ManifestError> {

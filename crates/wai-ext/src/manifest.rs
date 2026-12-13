@@ -39,6 +39,9 @@ pub struct Manifest {
     pub process: Option<ProcessSpec>,
     pub permissions: Vec<Permission>,
     pub requires: Requires,
+    /// API 1.23 `[sync] files`: paths in the data folder that follow a signed-in user to their
+    /// other computers.
+    pub sync: Vec<String>,
 }
 
 impl Manifest {
@@ -172,7 +175,7 @@ pub struct McpServerSpec {
 
 /// The extension API this wai speaks: `initialize` sends it, and a manifest's `api` may not be
 /// newer.
-pub const API: &str = "1.22";
+pub const API: &str = "1.23";
 
 pub const MAX_ITEMS: usize = 3;
 
@@ -379,6 +382,30 @@ struct RawManifest {
     contributes: RawContributes,
     #[serde(default)]
     requires: RawRequires,
+    #[serde(default)]
+    sync: Option<RawSync>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSync {
+    files: Vec<String>,
+}
+
+/// The API that added `[sync]`.
+const SYNC_API: (u32, u32) = (1, 23);
+
+/// A relative path that names something inside the data folder: no root, no drive, no `..`.
+fn sync_path_ok(p: &str) -> bool {
+    let mut named = false;
+    for c in Path::new(p).components() {
+        match c {
+            Component::Normal(_) => named = true,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    named && !p.contains('\0') && (cfg!(windows) || !p.contains('\\'))
 }
 
 #[derive(Deserialize, Default)]
@@ -635,6 +662,21 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
             )));
         }
     }
+    let declared_api = raw.api.as_deref().and_then(api_version);
+    let sync = match raw.sync {
+        Some(_) if declared_api < Some(SYNC_API) => {
+            return Err(ManifestError::Unknown(
+                "[sync] needs api = \"1.23\" or later".into(),
+            ));
+        }
+        Some(s) => s.files,
+        None => Vec::new(),
+    };
+    if let Some(p) = sync.iter().find(|p| !sync_path_ok(p)) {
+        return Err(ManifestError::Unknown(format!(
+            "sync file {p:?} must be a relative path inside the data folder"
+        )));
+    }
     let c = raw.contributes;
     if !c.panels.is_empty() {
         need(Permission::Panels)?;
@@ -730,7 +772,8 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
     }
 
     Ok(Manifest {
-        api: raw.api.as_deref().and_then(api_version),
+        api: declared_api,
+        sync,
         id,
         name: raw.name,
         version: raw.version,

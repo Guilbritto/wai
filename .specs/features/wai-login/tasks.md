@@ -404,8 +404,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `sync_files_need_api_1_23`, `sync_files_refuse_parent_and_absolute_paths` pass
-- [ ] Gate check passes: Run ext
+- [x] `sync_files_need_api_1_23`, `sync_files_refuse_parent_and_absolute_paths` pass
+- [x] Gate check passes: Run ext
 
 **Tests**: unit
 **Gate**: quick
