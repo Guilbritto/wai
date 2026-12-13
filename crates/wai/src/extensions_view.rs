@@ -2098,6 +2098,55 @@ indexes = ['{listed}']
     }
 
     #[gpui_kit::test]
+    fn account_other_computers_not_installable_has_no_install(cx: &mut TestAppContext) {
+        use crate::settings_view::account::tests::shows as labelled;
+        use wai_account::extensions::Synced;
+        let tmp = tempfile::tempdir().unwrap();
+        let (workspace, _view, cx) = other_computers(tmp.path(), cx);
+        let synced = |id: &str, source: Option<&str>| Synced {
+            id: id.into(),
+            version: "1.0.0".into(),
+            source: source.map(Into::into),
+        };
+        // Neither in this computer's indexes nor with a git source, then a git one.
+        let remote = vec![
+            synced("wai-gone", Some("index")),
+            synced("from-folder", None),
+            synced("wai-git", Some("https://github.com/o/wai-git.git")),
+        ];
+        workspace.update(cx, |w, cx| {
+            w.account.update(cx, |a, cx| {
+                a.remote_extensions = remote;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+
+        assert!(labelled("From your other computers", cx));
+        for ix in [0usize, 1] {
+            assert!(has(("ext-offer", ix), cx), "offer {ix} listed");
+            assert!(has(("ext-offer-not-listed", ix), cx), "offer {ix} says why");
+            assert!(
+                !has(("ext-offer-install", ix), cx),
+                "offer {ix} has no Install"
+            );
+        }
+        // Each of the two rows reads "Not in your extension indexes".
+        let says: Vec<Option<ElementId>> = cx.update(|w, cx| {
+            use gpui_kit::test::TestQueryExt as _;
+            w.render_frame(cx);
+            (w.find_all_by_label("Not in your extension indexes").iter())
+                .map(|e| e.path().last().cloned())
+                .collect()
+        });
+        let row = |ix: usize| Some(ElementId::from(("ext-offer-not-listed", ix)));
+        assert_eq!(says, [row(0), row(1)]);
+        // A git source can be installed from anywhere.
+        assert!(has(("ext-offer-install", 2usize), cx));
+        assert!(!has(("ext-offer-not-listed", 2usize), cx));
+    }
+
+    #[gpui_kit::test]
     fn account_other_computers_install_opens_consent(cx: &mut TestAppContext) {
         use crate::settings_view::account::tests::shows as labelled;
         let tmp = tempfile::tempdir().unwrap();
