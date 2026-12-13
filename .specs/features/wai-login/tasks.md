@@ -591,13 +591,13 @@ Proof: run account | signin::tests::access_denied_shows_cancelled_message ... ok
 Proof: run account | store::tests::stored_session_loads_signed_in ... ok
 
 **C9** - Sign out revokes on the server, clears both tokens and leaves `settings.toml` unchanged (LOGIN-09, AC 9)
-Proof: run account | api::tests::sign_out_revokes_and_clears_store ... ok
+Proof: run wai | workspace::tests::account_sign_out_revokes_and_clears_both_tokens ... ok
 
 **C10** - A server `401` signs out with "Your session ended. Sign in again." (LOGIN-10, AC 10)
-Proof: run account | api::tests::server_401_signs_out_with_message ... ok
+Proof: run wai | workspace::tests::account_session_ended_signs_out_with_message ... ok
 
 **C11** - No token appears in any file under the config folder after sign-in (LOGIN-11, AC 11)
-Proof: run account | store::tests::tokens_never_written_under_config ... ok
+Proof: run wai | workspace::tests::account_sign_in_writes_no_secret_under_config ... ok
 
 **C12** - Signed out, the engine makes zero requests to the server or GitHub (LOGIN-12, AC 12)
 Proof: run account | engine::tests::engine_signed_out_makes_no_requests ... ok

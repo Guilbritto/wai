@@ -9720,9 +9720,18 @@ pub(crate) mod tests {
         pub(super) struct Remote {
             calls: Arc<Mutex<Vec<String>>>,
             gist: Arc<Mutex<Option<Gist>>>,
+            /// The account server answers `401` for the session.
+            ended: bool,
         }
 
         impl Remote {
+            pub(super) fn session_ended() -> Self {
+                Self {
+                    ended: true,
+                    ..Self::default()
+                }
+            }
+
             pub(super) fn calls(&self) -> Vec<String> {
                 self.calls
                     .lock()
@@ -9794,6 +9803,9 @@ pub(crate) mod tests {
         impl Sessions for Remote {
             fn me(&self, _: &str) -> Result<Profile, api::Error> {
                 self.log("me");
+                if self.ended {
+                    return Err(api::Error::SessionEnded);
+                }
                 Ok(Profile {
                     id: 1,
                     login: "octocat".into(),
@@ -9817,7 +9829,49 @@ pub(crate) mod tests {
                 Err(api::Error::Status(500))
             }
 
-            fn sign_out(&self, _: &str) {}
+            fn sign_out(&self, session: &str) {
+                self.0.log(&format!("sign out {session}"));
+            }
+
+            fn avatar(&self, _: &str) -> anyhow::Result<Vec<u8>> {
+                anyhow::bail!("no avatar here")
+            }
+
+            fn gists(&self, _: &str) -> Box<dyn Gists + Send> {
+                Box::new(self.0.clone())
+            }
+
+            fn sessions(&self) -> Box<dyn Sessions> {
+                Box::new(self.0.clone())
+            }
+
+            fn accounts(&self) -> Box<dyn Accounts + Send> {
+                Box::new(self.0.clone())
+            }
+        }
+
+        /// GitHub authorizes at the first poll and the server hands out `account` for its token.
+        pub(super) struct SignsIn(pub(super) Remote, pub(super) Stored);
+
+        impl Backend for SignsIn {
+            fn start(&self) -> anyhow::Result<DeviceCode> {
+                Ok(serde_json::from_str(
+                    crate::settings_view::account::tests::DEVICE,
+                )?)
+            }
+
+            fn poll(&self, _: &DeviceCode) -> anyhow::Result<Poll> {
+                Ok(Poll::Token(self.1.github_token.clone()))
+            }
+
+            fn fetch(&self, github_token: &str) -> Result<Stored, api::Error> {
+                self.0.log(&format!("fetch {github_token}"));
+                Ok(self.1.clone())
+            }
+
+            fn sign_out(&self, session: &str) {
+                self.0.log(&format!("sign out {session}"));
+            }
 
             fn avatar(&self, _: &str) -> anyhow::Result<Vec<u8>> {
                 anyhow::bail!("no avatar here")
@@ -9879,6 +9933,10 @@ pub(crate) mod tests {
         }
 
         /// A signed-in workspace whose config holds `wai-notes` (synced data) and `wai-plain`.
+        pub(super) fn install_into(config: &Path, id: &str, sync: &[&str]) {
+            install(config, id, sync);
+        }
+
         pub(super) fn signed_in<'a>(
             cx: &'a mut TestAppContext,
             config: &Path,
@@ -9909,7 +9967,7 @@ pub(crate) mod tests {
         }
     }
 
-    use account_sync::{Remote, enabled, signed_in};
+    use account_sync::{Remote, SignsIn, enabled, install_into, signed_in};
 
     #[gpui_kit::test]
     fn account_sync_runs_before_extensions_start(cx: &mut TestAppContext) {
@@ -10000,5 +10058,188 @@ pub(crate) mod tests {
         assert!(shows("Sign in with GitHub", cx));
         assert!(!shows("octocat", cx));
         assert!(config.path().exists(), "files on this computer stay");
+    }
+
+    /// Every file under `dir`, recursively, with its bytes.
+    fn files_under(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(files_under(&path));
+            } else {
+                found.push((path.clone(), std::fs::read(&path).unwrap()));
+            }
+        }
+        found
+    }
+
+    #[gpui_kit::test]
+    fn account_sign_out_revokes_and_clears_both_tokens(cx: &mut TestAppContext) {
+        use crate::settings_view::Section;
+        use crate::settings_view::account::tests::shows;
+        use wai_account::store::Stored;
+
+        let config = tempfile::tempdir().unwrap();
+        let settings = config.path().join("settings.toml");
+        std::fs::write(&settings, "[appearance]\ntheme = \"dark\"\n").unwrap();
+        let remote = Remote::default();
+        let (workspace, cx) = signed_in(cx, config.path(), &remote);
+        cx.update(|_, cx| account_sync::stored().save(crate::ext_host::secrets(cx)))
+            .unwrap();
+        workspace.update(cx, |w, cx| {
+            w.sync_owner = true;
+            w.start_sync(cx);
+        });
+        cx.run_until_parked();
+        let before = std::fs::read(&settings).unwrap();
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Account, None, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(shows("octocat", cx));
+
+        click("settings-account-sign-out", cx);
+        cx.run_until_parked();
+
+        // Revoked on the server with the stored session.
+        assert_eq!(
+            remote.calls().last().map(String::as_str),
+            Some("sign out s")
+        );
+        cx.update(|_, cx| {
+            let secrets = crate::ext_host::secrets(cx);
+            assert_eq!(Stored::load(secrets), None);
+            for entry in ["session", "github", "key", "profile"] {
+                assert_eq!(secrets.get("account", entry), None, "{entry}");
+            }
+        });
+        assert!(shows("Sign in with GitHub", cx));
+        assert!(!shows("octocat", cx));
+        assert_eq!(std::fs::read(&settings).unwrap(), before);
+    }
+
+    #[gpui_kit::test]
+    fn account_session_ended_signs_out_with_message(cx: &mut TestAppContext) {
+        use crate::settings_view::Section;
+        use crate::settings_view::account::tests::shows;
+        use wai_account::store::Stored;
+
+        let config = tempfile::tempdir().unwrap();
+        let remote = Remote::session_ended();
+        let (workspace, cx) = signed_in(cx, config.path(), &remote);
+        cx.update(|_, cx| account_sync::stored().save(crate::ext_host::secrets(cx)))
+            .unwrap();
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Account, None, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(shows("octocat", cx));
+
+        // The sync asks the server first; it answers 401.
+        workspace.update(cx, |w, cx| {
+            w.sync_owner = true;
+            w.start_sync(cx);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(remote.calls(), ["me"], "nothing synced after the 401");
+        assert!(shows("Your session ended. Sign in again.", cx));
+        assert!(shows("Sign in with GitHub", cx));
+        assert!(!shows("octocat", cx));
+        cx.update(|_, cx| {
+            let secrets = crate::ext_host::secrets(cx);
+            assert_eq!(Stored::load(secrets), None);
+            assert_eq!(secrets.get("account", "session"), None);
+            assert_eq!(secrets.get("account", "github"), None);
+        });
+        workspace.read_with(cx, |w, cx| assert!(!w.account.read(cx).signed_in()));
+    }
+
+    #[gpui_kit::test]
+    fn account_sign_in_writes_no_secret_under_config(cx: &mut TestAppContext) {
+        use crate::settings_view::Section;
+        use crate::settings_view::account::tests::shows;
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
+        use wai_account::store::Stored;
+        use wai_settings::Settings;
+
+        let config = tempfile::tempdir().unwrap();
+        std::fs::write(
+            config.path().join("settings.toml"),
+            "[appearance]\ntheme = \"dark\"\n",
+        )
+        .unwrap();
+        install_into(config.path(), "wai-notes", &["config.json"]);
+        let data = config.path().join("extension-data/wai-notes");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("config.json"), b"{\"a\":1}").unwrap();
+        let account = Stored {
+            session: "wai-session-scan-me".into(),
+            github_token: "gho_github-scan-me".into(),
+            key: std::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11)),
+            login: "octocat".into(),
+            avatar_url: "https://avatars.example/u/1".into(),
+        };
+        let remote = Remote::default();
+        let (workspace, cx) = open(cx, Settings::default());
+        let backend = std::sync::Arc::new(SignsIn(remote.clone(), account.clone()));
+        workspace.update(cx, |w, cx| {
+            // The folder the app reads and writes its config in.
+            w.user_dir = config.path().to_path_buf();
+            w.sync_owner = true;
+            w.account.update(cx, |a, _| a.backend = backend);
+        });
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Account, None, window, cx)
+        });
+        cx.run_until_parked();
+
+        // The whole sign-in: device page, GitHub's poll, the server's session and key.
+        click("settings-account-sign-in", cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(6));
+        cx.run_until_parked();
+        assert!(shows("octocat", cx));
+        assert!(
+            remote
+                .calls()
+                .contains(&"fetch gho_github-scan-me".to_string())
+        );
+        cx.update(|_, cx| {
+            let stored = Stored::load(crate::ext_host::secrets(cx));
+            assert_eq!(
+                stored.as_ref(),
+                Some(&account),
+                "kept in the credential store"
+            );
+        });
+        // The sign-in started the sync, which wrote into the config folder.
+        assert!(
+            remote.calls().contains(&"create".to_string()),
+            "{:?}",
+            remote.calls()
+        );
+        assert!(config.path().join("sync.json").exists());
+
+        let key_b64 = STANDARD.encode(account.key);
+        let secrets: [(&str, &[u8]); 4] = [
+            ("session", account.session.as_bytes()),
+            ("GitHub token", account.github_token.as_bytes()),
+            ("key (base64)", key_b64.as_bytes()),
+            ("key (raw)", &account.key),
+        ];
+        let files = files_under(config.path());
+        assert!(files.len() > 3, "{} files", files.len());
+        for (path, bytes) in files {
+            for (what, secret) in secrets {
+                assert!(
+                    !bytes.windows(secret.len()).any(|w| w == secret),
+                    "{} holds the {what}",
+                    path.display()
+                );
+            }
+        }
     }
 }

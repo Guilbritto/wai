@@ -79,8 +79,6 @@ impl Stored {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::path::Path;
-
     use super::*;
 
     pub(crate) fn stored() -> Stored {
@@ -91,20 +89,6 @@ pub(crate) mod tests {
             login: "octocat".into(),
             avatar_url: "https://avatars.githubusercontent.com/u/1".into(),
         }
-    }
-
-    /// Every file under `dir`, recursively, as bytes.
-    pub(crate) fn files_under(dir: &Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
-        let mut found = Vec::new();
-        for entry in std::fs::read_dir(dir).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                found.extend(files_under(&path));
-            } else {
-                found.push((path.clone(), std::fs::read(&path).unwrap()));
-            }
-        }
-        found
     }
 
     #[test]
@@ -127,31 +111,5 @@ pub(crate) mod tests {
         // Without a session there is no account to load.
         secrets.delete("account", "session").unwrap();
         assert_eq!(Stored::load(&secrets), None);
-    }
-
-    #[test]
-    fn tokens_never_written_under_config() {
-        let config = tempfile::tempdir().unwrap();
-        std::fs::write(config.path().join("settings.toml"), "[appearance]\n").unwrap();
-        let secrets = Secrets::memory();
-        let fake = crate::api::tests::server_fake();
-
-        // A full sign-in finish: the server's session and key, kept by wai.
-        let server = crate::api::tests::server(&fake);
-        let done = crate::api::finish(&server, &secrets, "gho_scan_me").unwrap();
-
-        assert_eq!(Stored::load(&secrets).as_ref(), Some(&done));
-        let files = files_under(config.path());
-        assert!(!files.is_empty());
-        for (path, bytes) in files {
-            let text = String::from_utf8_lossy(&bytes);
-            for token in [&done.session, &done.github_token] {
-                assert!(
-                    !text.contains(token.as_str()),
-                    "{} holds a token",
-                    path.display()
-                );
-            }
-        }
     }
 }

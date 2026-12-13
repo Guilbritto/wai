@@ -1,6 +1,5 @@
 //! The wai account server (`services/wai-account`): its session routes as `Server`, and the
-//! account operations wai runs on them (finish a sign-in, sign out, check the session), which
-//! keep the credential store in step.
+//! network half of a sign-in (`fetch`).
 
 use std::fmt;
 
@@ -8,7 +7,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::Deserialize;
 use serde_json::json;
-use wai_settings::Secrets;
 
 use crate::crypto::Key;
 use crate::http::{Client, Request, Response};
@@ -139,17 +137,8 @@ impl Server {
     }
 }
 
-/// After GitHub handed over `github_token`: a wai session and the account key, kept in the store.
-pub fn finish(server: &Server, secrets: &Secrets, github_token: &str) -> Result<Stored, Error> {
-    let stored = fetch(server, github_token)?;
-    stored
-        .save(secrets)
-        .map_err(|e| Error::Other(anyhow::anyhow!(e)))?;
-    Ok(stored)
-}
-
-/// The wai session and the account key for `github_token`, not stored yet (the network half of
-/// [`finish`], for callers that store on another thread).
+/// The wai session and the account key for `github_token`, not stored yet: the caller keeps
+/// them in the credential store.
 pub fn fetch(server: &Server, github_token: &str) -> Result<Stored, Error> {
     let (session, profile) = server.create_session(github_token)?;
     let key = server.key(&session)?;
@@ -160,24 +149,6 @@ pub fn fetch(server: &Server, github_token: &str) -> Result<Stored, Error> {
         login: profile.login,
         avatar_url: profile.avatar_url,
     })
-}
-
-/// Revokes the session on the server, then clears the store even when the server failed.
-pub fn sign_out(server: &Server, secrets: &Secrets, stored: &Stored) -> Result<(), String> {
-    // ponytail: a revoke that fails leaves the session to expire on the server (90 days unused).
-    let _ = server.sign_out(&stored.session);
-    Stored::clear(secrets)
-}
-
-/// The account as the server sees it now; a refused session clears the store
-/// (`Error::SessionEnded`, shown as "Your session ended. Sign in again.").
-pub fn check(server: &Server, secrets: &Secrets, stored: &Stored) -> Result<Profile, Error> {
-    let checked = server.me(&stored.session);
-    if let Err(Error::SessionEnded) = checked {
-        // ponytail: a store that will not delete keeps stale entries; the next check ends again.
-        let _ = Stored::clear(secrets);
-    }
-    checked
 }
 
 #[cfg(test)]
@@ -211,11 +182,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn finish_stores_session_and_key() {
+    fn fetch_trades_the_github_token_for_session_and_key() {
         let fake = server_fake();
-        let secrets = Secrets::memory();
 
-        let done = finish(&server(&fake), &secrets, "gho_from_github").unwrap();
+        let done = fetch(&server(&fake), "gho_from_github").unwrap();
 
         let expected = Stored {
             session: "wai-session-new".into(),
@@ -225,7 +195,6 @@ pub(crate) mod tests {
             avatar_url: "https://avatars.githubusercontent.com/u/1".into(),
         };
         assert_eq!(done, expected);
-        assert_eq!(Stored::load(&secrets), Some(expected));
 
         let seen = fake.requests();
         let lines: Vec<_> = seen
@@ -245,19 +214,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sign_out_revokes_and_clears_store() {
-        let config = tempfile::tempdir().unwrap();
-        let settings = config.path().join("settings.toml");
-        std::fs::write(&settings, "[appearance]\ntheme = \"dark\"\n").unwrap();
-        let entries = ["session", "github", "key", "profile"];
-
+    fn sign_out_request_revokes_the_session() {
         let fake = Fake::start(|r| match (r.method.as_str(), r.path.as_str()) {
             ("DELETE", "/v1/sessions/current") => (204, String::new()),
             _ => (404, String::new()),
         });
-        let secrets = Secrets::memory();
-        stored().save(&secrets).unwrap();
-        sign_out(&server(&fake), &secrets, &stored()).unwrap();
+        server(&fake).sign_out(&stored().session).unwrap();
 
         let seen = fake.requests();
         assert_eq!(seen.len(), 1);
@@ -269,48 +231,37 @@ pub(crate) mod tests {
             seen[0].header("authorization"),
             Some("Bearer wai-session-token-1")
         );
-        assert_eq!(Stored::load(&secrets), None);
-        for entry in entries {
-            assert_eq!(secrets.get("account", entry), None, "{entry}");
-        }
-        assert_eq!(
-            std::fs::read_to_string(&settings).unwrap(),
-            "[appearance]\ntheme = \"dark\"\n"
-        );
 
-        // The server failing or unreachable still signs out locally.
+        // A failing or unreachable server is an error the caller ignores.
         let failing = Fake::start(|_| (500, String::new()));
+        assert!(matches!(
+            server(&failing).sign_out("s"),
+            Err(Error::Status(500))
+        ));
         let unreachable = {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             format!("http://{}", listener.local_addr().unwrap())
         };
-        for base in [failing.url.clone(), unreachable] {
-            let secrets = Secrets::memory();
-            stored().save(&secrets).unwrap();
-            sign_out(
-                &Server::at(&base, Client::local_http()),
-                &secrets,
-                &stored(),
-            )
-            .unwrap();
-            for entry in entries {
-                assert_eq!(secrets.get("account", entry), None, "{base} {entry}");
-            }
-        }
-        assert_eq!(failing.requests().len(), 1);
+        assert!(matches!(
+            Server::at(&unreachable, Client::local_http()).sign_out("s"),
+            Err(Error::Other(_))
+        ));
     }
 
     #[test]
-    fn server_401_signs_out_with_message() {
-        let fake = Fake::start(|_| (401, "session required\n".into()));
-        let secrets = Secrets::memory();
-        stored().save(&secrets).unwrap();
+    fn session_routes_read_401_as_session_ended() {
+        let fake = Fake::start(|_| {
+            (
+                401,
+                "session required
+"
+                .into(),
+            )
+        });
 
-        let ended = check(&server(&fake), &secrets, &stored()).unwrap_err();
+        let ended = server(&fake).me(&stored().session).unwrap_err();
         assert!(matches!(ended, Error::SessionEnded));
         assert_eq!(ended.to_string(), "Your session ended. Sign in again.");
-        assert_eq!(Stored::load(&secrets), None);
-        assert_eq!(secrets.get("account", "github"), None);
         let seen = fake.requests();
         assert_eq!(
             (seen[0].method.as_str(), seen[0].path.as_str()),
@@ -330,17 +281,10 @@ pub(crate) mod tests {
             Err(Error::SessionEnded)
         ));
 
-        // A server error is not an ended session: the account stays.
+        // A server error is not an ended session.
         let down = Fake::start(|_| (503, String::new()));
-        let secrets = Secrets::memory();
-        stored().save(&secrets).unwrap();
-        let failed = check(
-            &Server::at(&down.url, Client::local_http()),
-            &secrets,
-            &stored(),
-        );
+        let failed = Server::at(&down.url, Client::local_http()).me("s");
         assert!(matches!(failed, Err(Error::Status(503))));
-        assert_eq!(Stored::load(&secrets), Some(stored()));
     }
 
     #[test]
