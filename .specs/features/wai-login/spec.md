@@ -49,7 +49,7 @@ wai has no notion of who is using it. Every computer is set up by hand, and feat
 | Settings that belong to one computer | `terminal.shell` is not synced | A shell path from macOS breaks Windows and vice versa | y - approved with the spec |
 | Extensions on the other computer | Missing ones are offered, never installed silently; installing goes through the normal consent dialog | Installing runs code; consent stays with the user | y - approved with the spec |
 | Extension data limits | Declared files up to 512 KB per extension; larger ones are skipped and named in the sync status | Keeps the gist under GitHub's per-file limits | y - approved with the spec |
-| Manifest field | Extensions declare synced files in a new manifest field, extension API 1.20 | The API is 1.19 today (`crates/wai-ext/src/manifest.rs`) | y - approved with the spec |
+| Manifest field | Extensions declare synced files in a new manifest field, extension API 1.23 | The API is 1.22 on development (`crates/wai-ext/src/manifest.rs`); first read as 1.19 on an older branch | y - approved with the spec |
 | Deleting the account | Deletes the server record, key and sessions, then the gist; local files stay | LGPD right to deletion; without the key the encrypted gist is useless anyway | y - approved with the spec |
 | Inactive accounts | Server deletes accounts with no request for 24 months | LGPD retention: keep data no longer than needed | y - approved with the spec |
 | Privacy notice | The server serves a privacy page; Settings > Account links it before sign-in | Required once the server keeps personal data | y - approved with the spec |
@@ -150,7 +150,7 @@ wai has no notion of who is using it. Every computer is set up by hand, and feat
 5. IF a declared file is larger than 512 KB THEN wai SHALL skip it and name it in the Account section's sync status.
 6. IF decryption of an item fails THEN wai SHALL leave the local files untouched and show "Could not read <extension> data from the sync." in the Account section.
 7. WHEN a download carries data for an extension not installed here THEN wai SHALL keep it in the gist and apply it after the user installs that extension.
-8. The extension manifest SHALL accept the synced-files field from extension API 1.20, and `docs/extensions.md` SHALL describe it.
+8. The extension manifest SHALL accept the synced-files field from extension API 1.23, and `docs/extensions.md` SHALL describe it.
 
 **Independent Test**: An extension declares `config.json`; change it on A, open wai on B, and see the same `config.json` on B while the gist shows only ciphertext.
 

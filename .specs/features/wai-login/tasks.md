@@ -394,9 +394,9 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 ---
 
-### T17: Manifest `[sync]` and API 1.20
+### T17: Manifest `[sync]` and API 1.23
 
-**What**: `[sync] files = [...]` in the manifest: relative paths only, no `..`, needs `api >= 1.20`; `API = "1.20"`; `docs/extensions.md` documents it.
+**What**: `[sync] files = [...]` in the manifest: relative paths only, no `..`, needs `api >= 1.23`; `API = "1.23"`; `docs/extensions.md` documents it.
 **Where**: `crates/wai-ext/src/manifest.rs`
 **Depends on**: T16
 **Reuses**: existing manifest validation
@@ -404,12 +404,12 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] `sync_files_need_api_1_20`, `sync_files_refuse_parent_and_absolute_paths` pass
+- [ ] `sync_files_need_api_1_23`, `sync_files_refuse_parent_and_absolute_paths` pass
 - [ ] Gate check passes: Run ext
 
 **Tests**: unit
 **Gate**: quick
-**Commit**: `chore: let extensions declare synced files (API 1.20)`
+**Commit**: `chore: let extensions declare synced files (API 1.23)`
 
 ---
 
@@ -692,8 +692,8 @@ Proof: run account | extdata::tests::bad_ciphertext_keeps_local_files_with_messa
 **C42** - Data for an extension not installed applies after it is installed (EXT-07, AC 7)
 Proof: run account | engine::tests::data_for_missing_extension_applies_after_install ... ok
 
-**C43** - `[sync] files` is accepted only with `api >= 1.20` (EXT-08, AC 8)
-Proof: run ext | sync_files_need_api_1_20 ... ok
+**C43** - `[sync] files` is accepted only with `api >= 1.23` (EXT-08, AC 8)
+Proof: run ext | sync_files_need_api_1_23 ... ok
 
 **C44** - Signed in, the Account section offers "Delete account" (DEL-01, AC 1)
 Proof: run account | view::tests::signed_in_shows_delete_account ... ok

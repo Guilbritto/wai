@@ -67,7 +67,7 @@ flowchart TD
 | One wai per state folder | `crates/wai/src/instance.rs` | The process holding `wai.lock` is the only sync owner (EDGE-07) |
 | Extension store | `crates/wai-ext/src/store.rs` (`ExtStore`, `Record`) | Source of the installed list; `Record` gains an optional `source` |
 | Extension index | `crates/wai-ext/src/index.rs` | Resolve a synced id to an installable entry on the other computer |
-| Manifest parsing | `crates/wai-ext/src/manifest.rs` (`API = "1.19"`) | New `[sync] files = [...]`, API 1.20 |
+| Manifest parsing | `crates/wai-ext/src/manifest.rs` (`API = "1.22"`) | New `[sync] files = [...]`, API 1.23 |
 | Opening the browser | `open` crate (`crates/wai/Cargo.toml`) | Open `verification_uri` |
 | Settings sections | `crates/wai/src/settings_view.rs` (`Section`) | New `Section::Account` |
 | Go server pattern | `extensions/wai-escritorio/server/` (config, hub, tests) | Same layout: `main.go`, `config.go`, handlers, table tests |
@@ -128,7 +128,7 @@ flowchart TD
 
 ### Manifest `[sync]` (`crates/wai-ext/src/manifest.rs`)
 
-- **Purpose**: `[sync] files = ["config.json"]`, relative paths inside the data folder, no `..`, no absolute paths; requires `api >= 1.20`.
+- **Purpose**: `[sync] files = ["config.json"]`, relative paths inside the data folder, no `..`, no absolute paths; requires `api >= 1.23`.
 
 ---
 
