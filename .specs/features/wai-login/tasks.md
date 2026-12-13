@@ -461,8 +461,8 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] The engine tests named in `## Checks` (C12, C25, C27, C28, C30, C33, C42, C49-C53) pass
-- [ ] Gate check passes: Run account
+- [x] The engine tests named in `## Checks` (C12, C25, C27, C28, C30, C33, C42, C49-C53) pass
+- [x] Gate check passes: Run account
 
 **Tests**: unit
 **Gate**: quick
