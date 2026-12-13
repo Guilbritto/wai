@@ -329,6 +329,48 @@ repo = "Guilbritto/wai"
 
 Only your own settings file can change these; a project's `.wai/settings.toml` cannot.
 
+## Account and sync
+
+Sign in to wai with your GitHub account to keep your settings, your installed extensions and the data your extensions choose to share the same on every computer. Nothing needs an account: signed out, wai sends nothing to the account server or to GitHub's gists.
+
+**Signing in.** Settings → **Account** → **Sign in with GitHub**.
+- wai opens `https://github.com/login/device` in your browser and copies the code GitHub asks for. The page shows `Waiting for GitHub…`, the code and **Cancel**.
+- wai asks GitHub only for the `gist` scope. Once you authorize it, the page shows your avatar and login.
+- A sign-in not finished within 10 minutes ends with `Sign-in expired. Try again.`; denying it on GitHub shows `GitHub sign-in was cancelled.`
+- **Privacy** opens the account server's privacy page (Portuguese and English).
+- The session and the GitHub token live in your system's credential store, never in a file under `<config>`. wai stays signed in across restarts.
+- **Sign out** ends the session on the server and removes both tokens from the credential store. Your files stay as they are.
+- When the server says the session ended (90 days without use), the page shows `Your session ended. Sign in again.`
+
+**What syncs.** One secret gist named `wai-sync` in your GitHub account holds:
+- your `settings.toml`, except `terminal.shell`, which stays per computer;
+- the list of installed extensions (id, version, where it came from);
+- for each extension that declares files to sync (`[sync] files` in its manifest, see [extensions.md](extensions.md)), those files from its data folder, encrypted with your account's key (AES-256-GCM). Nothing else in the data folder leaves the computer, and a file over 512 KB is skipped and named on the Account page.
+
+**When.**
+- When wai opens, it downloads the gist and applies each item that is newer there, then shows `Synced` with the time. Extensions with synced files start after their files are written.
+- A change here (settings, an install or uninstall, an extension's synced file) goes up within 10 seconds of the last change.
+- When the same item changed on two computers, the later change wins.
+- Only the first wai window of an install syncs; other windows read what it writes.
+
+**Extensions from your other computers.** The sync never installs or uninstalls an extension. On the Extensions page, **Installed** shows **From your other computers** with each extension you have elsewhere but not here:
+- **Install** runs the normal install with its consent dialog, from the index that lists it or the git URL it came from;
+- `Not in your extension indexes` means there is nowhere to install it from here (it came from a folder, or from an index you have not added).
+- An extension's synced data waits in the gist until you install it here.
+
+**When something goes wrong.** The Account page says what happened under your login:
+- `Can't reach the wai server`: wai keeps your session and keeps syncing with GitHub.
+- `Sync pending`: GitHub failed or rate-limited an upload. wai retries, waiting longer each time up to every 5 minutes, and shows `Synced` when it gets through.
+- `GitHub access was revoked. Sign in again.`: wai stops syncing until you sign in again.
+- `The synced settings could not be read.`: the gist's `settings.toml` does not parse; your file stays as it was.
+- `Could not read <extension> data from the sync.`: that extension's files stay as they were.
+- A `wai-sync` gist you delete on GitHub is created again on the next upload.
+
+**Deleting your account.** **Delete account** asks `Delete your wai account? This removes it from the wai server and deletes your synced settings from GitHub. Files on this computer stay.`
+- **Delete** removes your account, its key and its sessions from the server, then the `wai-sync` gist, and signs you out.
+- If the gist cannot be removed, wai says `Your account was deleted, but the synced copy on GitHub could not be removed. Delete the gist named wai-sync on GitHub.` with **Open your gists**.
+- An account unused for 24 months is deleted by the server.
+
 ## Settings
 
 | | macOS and Linux | Windows |
@@ -350,7 +392,7 @@ Settings is a modal over the window, not a pane.
 - **Size:** 88% of the window each way, centered. The maximize button in the header grows it to the window and back; the size is not kept.
 - **Header:** `Settings`, then the context in muted text: `(<default agent> · <project>)`, or `(<project>)` with no default agent.
 - **Nav** (left, scrolls) in three groups, each row with its count on the right:
-  - **wai**: AI (agents), Appearance, Conversation, Terminal, Updates, Extensions (installed), then one page per enabled extension that has settings, with its icon and name;
+  - **wai**: Account, AI (agents), Appearance, Conversation, Terminal, Updates, Extensions (installed), then one page per enabled extension that has settings, with its icon and name;
   - **✳ Claude**: Plugins, MCP Servers, Skills, Instructions, Agents, Hooks (rows, once loaded);
   - **Other agents**: Codex, Copilot, Antigravity, each marked **Soon**.
 - **Content:** the page title (display font) and its description, with the page's actions on the right. Under them a search field, `Search <page>…`, filters that page only and is cleared on every page change.

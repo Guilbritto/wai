@@ -556,7 +556,7 @@ T20 → T21 → T22 → T23 → T24 → T25
 
 **Done when**:
 
-- [ ] Gate check passes: Build
+- [x] Gate check passes: Build
 
 **Tests**: none
 **Gate**: build
