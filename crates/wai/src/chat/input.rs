@@ -510,6 +510,19 @@ impl ChatSession {
         true
     }
 
+    /// `send_text` for an extension: an unloaded session loads first and sends after the replay.
+    pub fn prompt_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.unloaded {
+            return self.send_text(text, cx);
+        }
+        if text.trim().is_empty() {
+            return false;
+        }
+        self.after_load = Some(text.into());
+        self.load_restored(window, cx);
+        true
+    }
+
     fn submit(&mut self, blocks: Vec<PromptBlock>, shown: &str, cx: &mut Context<Self>) {
         self.handle.prompt(self.id.clone(), blocks);
         let ix = self.update_model(cx, |m| m.push_user(shown));
