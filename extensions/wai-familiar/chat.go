@@ -23,7 +23,6 @@ type chat struct {
 	agent, session string
 	busy           bool
 	queue          []string
-	from           int    // the session's item count before the turn in flight
 	request        string // the permission or question its session waits on
 	showAt         time.Time
 	since          int                   // the id of the call that opened the session
@@ -236,7 +235,7 @@ func (s *server) answered(call pendingCall, m message) {
 			s.chatFailed()
 			return
 		}
-		c.agent, c.session, c.from, c.since = r.Agent, r.Session, 0, call.id
+		c.agent, c.session, c.since = r.Agent, r.Session, call.id
 		// ponytail: the last maxChats only; an older chat still open is digested as anyone's.
 		s.st.Chats = append(s.st.Chats, r.Agent+"\x00"+r.Session)
 		s.st.Chats = s.st.Chats[max(0, len(s.st.Chats)-maxChats):]
@@ -257,30 +256,29 @@ func (s *server) answered(call pendingCall, m message) {
 // chatRead takes a probe (the call has text) or the read of the turn's items.
 func (s *server) chatRead(call pendingCall, m message, failed bool) {
 	c := &s.chat
-	var r struct {
-		Items []struct{ Kind, Text string }
-		Total int
-	}
+	var r struct{ Items []struct{ Kind, Text string } }
 	json.Unmarshal(m.Result, &r)
+	var e struct{ Message string }
+	json.Unmarshal(m.Error, &e)
 	switch {
-	case call.text != "" && failed:
+	// A restored chat wai has not loaded yet is alive: a prompt loads it.
+	case call.text != "" && failed && !strings.Contains(e.Message, "is not loaded yet"):
 		c.agent, c.session = "", ""
 		s.chatOut(call.text)
 	case call.text != "":
-		c.from = r.Total
 		s.request("sessions/prompt", node{"agent": c.agent, "session": c.session, "text": call.text}, pendingCall{})
 	case failed:
 		s.chatFailed()
 	default:
-		s.chatAnswer(r.Items, r.Total-len(r.Items))
+		s.chatAnswer(r.Items)
 	}
 }
 
-// chatAnswer says the last agent text of this turn; items is the end of the transcript and first its first index.
-func (s *server) chatAnswer(items []struct{ Kind, Text string }, first int) {
+// chatAnswer says the last agent text of this turn: after the last user item of items, the end of the transcript.
+func (s *server) chatAnswer(items []struct{ Kind, Text string }) {
 	s.talk.drop(func(l line) bool { return l.Kind == "chat_wait" })
 	now := s.now()
-	for i := len(items) - 1; i >= 0 && first+i >= s.chat.from; i-- {
+	for i := len(items) - 1; i >= 0 && items[i].Kind != "user"; i-- {
 		if items[i].Kind == "agent" && items[i].Text != "" {
 			s.chat.last.A = items[i].Text
 			text, rest := firstLine(items[i].Text)

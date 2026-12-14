@@ -179,9 +179,6 @@ func TestBusyQueuesUpToFive(t *testing.T) {
 	if p := paramsOf(prompt); prompt == nil || p["text"] != "m0" {
 		t.Fatalf("prompt: %v", prompt)
 	}
-	if h.s.chat.from != 4 {
-		t.Errorf("noted total: %d", h.s.chat.from)
-	}
 }
 
 func TestClosedSessionOpensANewOne(t *testing.T) {
@@ -303,8 +300,8 @@ func TestAnswerAfterALongTurn(t *testing.T) {
 	}
 
 	h = opened(t)
-	h.s.chat.from = 448
 	read = find(h.ended("s1", "end_turn"), "sessions/read")
+	items = `[{"kind":"agent","text":"Velha."},{"kind":"user","text":"oi"},{"kind":"tool","text":"x"}]`
 	if _, text, _ := bubbleOf(h.reply(read, `{"items":`+items+`,"total":450}`)); text != fallback["chat_done"][0] {
 		t.Errorf("an answer from before the turn: %q", text)
 	}
@@ -368,5 +365,19 @@ func TestRestartResumesTheLastChat(t *testing.T) {
 	}
 	if p := paramsOf(find(msgs, "sessions/read")); p["agent"] != "claude" || p["session"] != "c" || p["limit"] != 1.0 {
 		t.Errorf("probe %v", p)
+	}
+}
+
+func TestUnloadedChatIsPrompted(t *testing.T) {
+	h := opened(t)
+	h.answer(`[{"kind":"agent","text":"ok"}]`)
+	probe := find(h.mention("de novo"), "sessions/read")
+	msgs := h.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%v,"error":{"code":-32000,"message":"Session claude s1 is not loaded yet: it loads when shown or prompted"}}`, probe["id"]))
+	if find(msgs, "sessions/open") != nil {
+		t.Fatalf("an unloaded chat opens a new one: %v", msgs)
+	}
+	p := paramsOf(find(msgs, "sessions/prompt"))
+	if text, _ := p["text"].(string); p["session"] != "s1" || !strings.HasSuffix(text, "de novo") {
+		t.Errorf("prompt %v", p)
 	}
 }
