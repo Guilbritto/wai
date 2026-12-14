@@ -201,6 +201,11 @@ pub struct ChatSession {
     settling: usize,
     /// A history resume or restore is replaying: not a turn, whatever the state says.
     loading: bool,
+    /// Restored from the last run and not loaded yet: it loads when shown or prompted (each load
+    /// runs an agent process, too many for every saved session at once).
+    pub(crate) unloaded: bool,
+    /// An extension's prompt to an unloaded session: it goes out once the load ends.
+    pub(super) after_load: Option<String>,
     /// Runs with a 1M context window: loads carry `context_meta`.
     pub(crate) long_context: bool,
     /// The Context chip's 200k/1M picker: Claude sessions only.
@@ -333,6 +338,8 @@ impl ChatSession {
             first: None,
             settling: 0,
             loading: false,
+            unloaded: false,
+            after_load: None,
             long_context: false,
             context_picker: None,
             retake: false,
@@ -1158,6 +1165,13 @@ impl ChatSession {
     /// empty list: Restart after a crash, a history row, and with `restore` a session of the last
     /// run. The replay arrives as events while `load_session` is pending, so the session must
     /// already be routed.
+    /// Loads a session `unloaded` by the restore, once.
+    pub fn load_restored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.unloaded) {
+            self.load(true, window, cx);
+        }
+    }
+
     pub fn load(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
         let agent = self.agent.clone();
         let started = self
@@ -1201,12 +1215,16 @@ impl ChatSession {
                     this.follow(&dir, cx);
                 }
                 let agent = this.agent.clone();
+                let after = this.after_load.take();
                 match loaded {
                     Ok(started) => {
                         registry.update(cx, |r, cx| r.mark_ready(&agent, cx)).ok();
                         this.take_started(started, window, cx);
                         this.update_model(cx, |m| m.state = TurnState::Idle);
                         this.since = None;
+                        if let Some(text) = after {
+                            this.send_text(&text, cx);
+                        }
                     }
                     Err(AgentError::AuthRequired) => {
                         this.update_model(cx, |m| m.on_auth_required(&agent));

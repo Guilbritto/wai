@@ -1061,9 +1061,10 @@ impl Workspace {
                 self.opened.insert(session.entity_id(), opener.clone());
                 self.hidden.insert(session.entity_id(), opener);
             }
-            session.update(cx, |s, cx| {
+            // Loaded when it shows or an extension prompts it.
+            session.update(cx, |s, _| {
                 s.model.name = saved.name;
-                s.load(true, window, cx)
+                s.unloaded = true;
             });
         }
         let panes: Vec<_> = panes.into_iter().flatten().map(Pane::Session).collect();
@@ -1086,6 +1087,9 @@ impl Workspace {
         self.rail_order = state.rail_order;
         if let Some(ix) = state.shown_area.filter(|&ix| ix < self.work_areas.len()) {
             self.focused_pane = self.lay_out_area(ix, None, cx);
+        }
+        for session in self.panes.iter().filter_map(Pane::session) {
+            session.update(cx, |s, cx| s.load_restored(window, cx));
         }
         self.focus_pane(self.focused_pane, window, cx);
         self.unhide_orphans(cx);
@@ -2186,7 +2190,7 @@ impl Workspace {
                 text,
             } => {
                 let sent = (self.session(&agent, &session, cx))
-                    .is_some_and(|s| s.update(cx, |s, cx| s.send_text(&text, cx)));
+                    .is_some_and(|s| s.update(cx, |s, cx| s.prompt_text(&text, window, cx)));
                 if !sent {
                     eprintln!("wai: an extension's prompt for {agent} {session} was dropped");
                 }
@@ -2354,8 +2358,16 @@ impl Workspace {
         limit: Option<usize>,
         cx: &App,
     ) -> Result<serde_json::Value, String> {
-        let session = self.open_session(agent, session, cx)?;
-        let items = ext_sessions::transcript(&session.read(cx).model);
+        let session = self.open_session(agent, session, cx)?.read(cx);
+        // ponytail: no load on read, or a reader of every session (the Familiar's dream) would
+        // load them all; it keeps its place on an error.
+        if session.unloaded {
+            return Err(format!(
+                "Session {agent} {} is not loaded yet: it loads when shown or prompted",
+                session.id
+            ));
+        }
+        let items = ext_sessions::transcript(&session.model);
         Ok(ext_sessions::page(&items, from, limit))
     }
 
@@ -6988,6 +7000,90 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(notify::sent(), []);
+    }
+
+    /// A launch with `abc` in pane 0 and `def` in no pane, as `restore_reopens_sessions`.
+    fn launch_one_on_screen(
+        cx: &mut TestAppContext,
+    ) -> (Entity<Workspace>, &mut VisualTestContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let state = AppState {
+            open_sessions: vec![
+                saved("fake", "abc", 0),
+                saved("fake", "def", super::MAX_PANES),
+            ],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path));
+        launch(&workspace, cx);
+        (workspace, cx)
+    }
+
+    fn replayed(session: &Entity<ChatSession>, cx: &mut VisualTestContext) -> bool {
+        let previous = ChatItem::User {
+            text: "previous prompt".into(),
+        };
+        session.read_with(cx, |s, _| {
+            s.model.state == TurnState::Idle && s.model.items.contains(&previous)
+        })
+    }
+
+    /// Only the sessions on screen load at launch: one left in the sidebar starts nothing in the
+    /// agent until it shows (each load runs an agent process; 60 saved sessions froze a Mac).
+    #[gpui_kit::test]
+    fn restore_loads_only_sessions_on_screen(cx: &mut TestAppContext) {
+        let (workspace, cx) = launch_one_on_screen(cx);
+
+        let shown = pane_session(&workspace, 0, cx);
+        wait_until(cx, "the replay", |cx| replayed(&shown, cx));
+        let off = workspace.read_with(cx, |w, cx| w.session("fake", "def", cx).unwrap());
+        off.read_with(cx, |s, _| {
+            assert_eq!(s.model.state, TurnState::Idle);
+            assert!(s.model.items.is_empty(), "not loaded");
+        });
+
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.show(off.clone(), false, window, cx))
+        });
+        wait_until(cx, "the replay once shown", |cx| replayed(&off, cx));
+    }
+
+    /// An extension's prompt to a session not loaded yet loads it, then sends after the replay;
+    /// until then its transcript reads as an error (a reader keeps its place).
+    #[gpui_kit::test]
+    fn extension_prompt_loads_an_unloaded_session(cx: &mut TestAppContext) {
+        let (workspace, cx) = launch_one_on_screen(cx);
+        let read =
+            |w: &Workspace, cx: &gpui_kit::App| w.read_session("fake", "def", None, None, cx);
+        assert!(workspace.read_with(cx, read).is_err());
+
+        let prompt = wai_ext::ExtEvent::Prompt {
+            agent: "fake".into(),
+            session: "def".into(),
+            text: "hi".into(),
+        };
+        let pet = wai_ext::ExtId::new("pet").unwrap();
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.session_call(pet, prompt, window, cx))
+        });
+
+        let off = workspace.read_with(cx, |w, cx| w.session("fake", "def", cx).unwrap());
+        wait_until(cx, "the answer", |cx| {
+            off.read_with(cx, |s, _| matches!(s.model.items.last(), Some(ChatItem::Agent { text }) if text == "Hello from fake agent"))
+        });
+        let users: Vec<_> = off.read_with(cx, |s, _| {
+            (s.model.items.iter())
+                .filter_map(|i| match i {
+                    ChatItem::User { text } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        });
+        assert_eq!(users, ["previous prompt", "hi"]);
+        assert!(workspace.read_with(cx, read).is_ok());
     }
 
     /// API 1.20: a secret pasted in one window reaches the extension every window runs.

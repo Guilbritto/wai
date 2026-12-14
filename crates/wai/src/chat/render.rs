@@ -867,6 +867,9 @@ impl ChatSession {
 
 impl Render for ChatSession {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.unloaded {
+            cx.defer_in(window, |this, window, cx| this.load_restored(window, cx));
+        }
         self.sync_mode_select(window, cx);
         self.sync_pickers(window, cx);
         self.sync_unsent(window, cx);
