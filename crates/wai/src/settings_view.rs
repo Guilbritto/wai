@@ -34,10 +34,12 @@ use crate::path_field::{self, PathField};
 use crate::sidebar;
 use crate::update::UpdateStatus;
 
+pub(crate) mod account;
 pub(crate) mod claude;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Section {
+    Account,
     Ai,
     Appearance,
     Conversation,
@@ -59,6 +61,7 @@ pub enum Section {
 impl Section {
     fn title(self) -> &'static str {
         match self {
+            Section::Account => "Account",
             Section::Ai => "AI",
             Section::Appearance => "Appearance",
             Section::Conversation => "Conversation",
@@ -80,6 +83,7 @@ impl Section {
 
     pub(crate) fn key(self) -> &'static str {
         match self {
+            Section::Account => "account",
             Section::Ai => "ai",
             Section::Appearance => "appearance",
             Section::Conversation => "conversation",
@@ -101,6 +105,9 @@ impl Section {
 
     fn description(self) -> &'static str {
         match self {
+            Section::Account => {
+                "Your wai account, from GitHub. Signed in, your settings, extensions and the extension data they share follow you to every computer."
+            }
             Section::Ai => "Which AI starts new sessions, and how wai runs each one.",
             Section::Appearance => "Theme, colors and fonts. Changes apply right away.",
             Section::Conversation => {
@@ -150,6 +157,7 @@ impl Section {
     fn tile(self) -> (campo::Tile, Lucide) {
         use campo::Tile::*;
         match self {
+            Section::Account => (Blue, Lucide::CircleUser),
             Section::Ai => (Purple, Lucide::Sparkles),
             Section::Appearance => (Pink, Lucide::Palette),
             Section::Conversation => (Blue, Lucide::MessageSquare),
@@ -188,6 +196,7 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
     (
         "wai",
         &[
+            Section::Account,
             Section::Ai,
             Section::Appearance,
             Section::Conversation,
@@ -512,6 +521,8 @@ pub struct SettingsData {
     pub icon_themes: Vec<(String, String)>,
     /// API 1.20: a page per enabled extension that declares settings.
     pub ext_pages: Vec<ExtPage>,
+    /// Settings > Account's state; none in previews.
+    pub account: Option<Entity<crate::account::Account>>,
 }
 
 pub enum SettingsEvent {
@@ -740,6 +751,8 @@ pub struct SettingsView {
     ext_inputs: BTreeMap<(String, String), Entity<InputState>>,
     /// The text fields of `ext_inputs` that hold edits not committed yet.
     ext_editing: HashSet<(String, String)>,
+    /// Redraws when the account changes.
+    account_watch: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -870,8 +883,10 @@ impl SettingsView {
             ext_selects: BTreeMap::new(),
             ext_inputs: BTreeMap::new(),
             ext_editing: HashSet::new(),
+            account_watch: None,
             _subscriptions: subscriptions,
         };
+        this.watch_account(cx);
         this.sync(window, cx);
         this
     }
@@ -879,8 +894,14 @@ impl SettingsView {
     /// Shows `data` (a reload of the file): a field being edited keeps its text.
     pub fn set(&mut self, data: SettingsData, cx: &mut Context<Self>) {
         self.data = data;
+        self.watch_account(cx);
         self.stale = true;
         cx.notify();
+    }
+
+    fn watch_account(&mut self, cx: &mut Context<Self>) {
+        self.account_watch =
+            (self.data.account.as_ref()).map(|account| cx.observe(account, |_, _, cx| cx.notify()));
     }
 
     /// Shows `section`'s page with an empty search.
@@ -1934,6 +1955,11 @@ impl SettingsView {
                     .child(div().text_color(muted).child(soon_text(section)))
             }))
             .children(claude_page.then(|| self.claude_page(section, query, cx)))
+            .children(
+                (section == Section::Account && !searching)
+                    .then(|| self.account_page(cx))
+                    .flatten(),
+            )
             .children(advanced)
     }
 
@@ -2530,6 +2556,7 @@ mod tests {
             themes_dir: Default::default(),
             icon_themes: Vec::new(),
             ext_pages: Vec::new(),
+            account: None,
         }
     }
 
@@ -2890,6 +2917,7 @@ mod tests {
             (
                 "wai",
                 &[
+                    Account,
                     Ai,
                     Appearance,
                     Conversation,

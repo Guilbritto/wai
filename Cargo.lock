@@ -8604,12 +8604,34 @@ dependencies = [
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "unicode-properties",
+ "wai-account",
  "wai-agent",
  "wai-browser",
  "wai-ext",
  "wai-project",
  "wai-settings",
  "wai-terminal",
+]
+
+[[package]]
+name = "wai-account"
+version = "0.6.2"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "toml_edit 0.25.21+spec-1.1.0",
+ "wai-ext",
+ "wai-settings",
 ]
 
 [[package]]

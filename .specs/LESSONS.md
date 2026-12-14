@@ -110,6 +110,48 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: panel.rs scene optional fields (panels)
 - last seen: 2026-11-27T02:08:33Z
 
+### L-017 - Read a GitHub gist file from its raw_url when the API marks it truncated
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `github-api` · harmful: 0
+- features: wai-login
+- evidence: verification.md finding 1 (gist.rs) (github-api)
+- last seen: 2026-12-13T20:38:46Z
+
+### L-018 - Strip user credentials from URLs before they leave the computer
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `sync` · harmful: 0
+- features: wai-login
+- evidence: verification.md finding 2 (store.rs recorded) (sync)
+- last seen: 2026-12-13T20:38:46Z
+
+### L-019 - Prove a criterion through the code path the app calls, not a helper nothing uses
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
+- features: wai-login
+- evidence: C9, C10 (tests)
+- last seen: 2026-12-13T20:38:46Z
+
+### L-020 - A no-secrets-on-disk test must hand its folder to the code under test and scan for every secret
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
+- features: wai-login
+- evidence: C11 (tests)
+- last seen: 2026-12-13T20:38:46Z
+
+### L-021 - Assert a user-visible message where the screen reads it, not on an intermediate value
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
+- features: wai-login
+- evidence: C40 (tests)
+- last seen: 2026-12-13T20:38:46Z
+
+### L-022 - Fakes record every field the criterion fixes so the test can assert it
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
+- features: wai-login
+- evidence: C25 (tests)
+- last seen: 2026-12-13T20:38:47Z
+
+### L-023 - Give every state a design adds its own criterion before building it
+- signal: `spec_precision_gap` · recurrence: 1 feature(s) · scope: `spec` · harmful: 0
+- features: wai-login
+- evidence: verification.md finding 8 (SYNC-07) (spec)
+- last seen: 2026-12-13T20:38:47Z
+
 ## Quarantined (failed when applied - ignore)
 
 A confirmed lesson that recurred alongside failure. Kept for the maintainer to review.

@@ -82,6 +82,33 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
 
+  # The account server's store tests need Postgres. Service containers run only on Linux runners, so
+  # the go job above skips them (no WAI_ACCOUNT_TEST_DSN) and this job runs them.
+  account-server:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: go
+      - run: go test -count=1 ./...
+        working-directory: services/wai-account
+        env:
+          WAI_ACCOUNT_TEST_DSN: postgres://postgres:test@localhost:5432/postgres?sslmode=disable
+
   deny:
     timeout-minutes: 10
     runs-on: ubuntu-latest

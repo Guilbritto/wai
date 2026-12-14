@@ -1,6 +1,7 @@
 // Release builds are GUI apps on Windows: no console window that kills wai when closed.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod agents;
 mod agents_view;
 mod app;
@@ -124,6 +125,8 @@ fn main() -> anyhow::Result<()> {
         settings_error,
         state_path,
         update_notice,
+        // One sync owner per install: the wai that holds the lock.
+        _instance.is_some(),
     );
     Ok(())
 }

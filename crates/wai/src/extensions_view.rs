@@ -17,6 +17,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_
 use gpui_kit::*;
 // A manifest's text goes through `clamp`: a hostile one cannot push the permissions out of the
 // consent dialog.
+use wai_account::extensions::{Offer, missing};
 use wai_ext::index::{Listing, index_url};
 use wai_ext::panel::clamp;
 use wai_ext::{
@@ -142,6 +143,9 @@ pub struct ExtensionsView {
     list: ListTab,
     /// The rail keys (`<ext>/<panel>`) the workspace hides; see `ToggleRail`.
     hidden: BTreeSet<String>,
+    /// The wai account: its last download lists the extensions of the user's other computers.
+    account: Option<Entity<crate::account::Account>>,
+    _account_changed: Option<Subscription>,
     _host_changed: Subscription,
     _search_changed: Subscription,
 }
@@ -192,6 +196,52 @@ impl ExtensionsView {
             tab: DetailTab::Details,
             list: ListTab::Installed,
             hidden: BTreeSet::new(),
+            account: None,
+            _account_changed: None,
+        }
+    }
+
+    pub(crate) fn set_account(
+        &mut self,
+        account: Entity<crate::account::Account>,
+        cx: &mut Context<Self>,
+    ) {
+        self._account_changed = Some(cx.observe(&account, |_, _, cx| cx.notify()));
+        self.account = Some(account);
+        cx.notify();
+    }
+
+    /// The extensions of the user's other computers missing here (SYNC-07).
+    fn offers(&self, installed: &[Installed], cx: &App) -> Vec<Offer> {
+        let Some(account) = &self.account else {
+            return Vec::new();
+        };
+        let ids: Vec<&str> = installed.iter().map(|i| i.manifest.id.as_str()).collect();
+        let indexes: Vec<Listing> = self.entries().iter().map(|e| e.listing.clone()).collect();
+        missing(account.read(cx).remote_extensions(), &ids, &indexes)
+    }
+
+    /// Installs an offer through the normal review and consent: from the index that lists it,
+    /// else from the git URL the other computer installed it from.
+    fn install_offer(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let listed = (self.entries().iter())
+            .map(|e| &e.listing)
+            .find(|l| l.id.as_str() == id && l.package().is_some())
+            .cloned();
+        if let Some(listing) = listed {
+            return self.install_listing(&listing, window, cx);
+        }
+        let url = (self.account.as_ref())
+            .and_then(|a| {
+                let remote = a.read(cx).remote_extensions();
+                remote
+                    .iter()
+                    .find(|s| s.id == id)
+                    .and_then(|s| s.source.clone())
+            })
+            .filter(|url| wai_ext::check_git_source(url, None).is_ok());
+        if let (Some(url), Ok(expect)) = (url, ExtId::new(id)) {
+            self.review(Source::Git { url, rev: None }, Some(expect), window, cx);
         }
     }
 
@@ -1967,5 +2017,152 @@ pub(crate) mod tests {
         std::thread::sleep(Duration::from_millis(300));
         cx.run_until_parked();
         assert!(at_prompt(cx), "still waiting at the prompt");
+    }
+
+    /// A config whose index lists `wai-notes`, with `other` installed; the account's last
+    /// download lists both, and `from-folder` (installed from a folder on that computer).
+    fn other_computers<'a>(
+        tmp: &Path,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        Entity<ExtensionsView>,
+        &'a mut VisualTestContext,
+    ) {
+        use crate::marketplace::tests::{entry, index};
+        use wai_account::extensions::Synced;
+        let config = tmp.join("config");
+        let manifest = "id = \"wai-notes\"
+name = \"Notes\"
+version = \"1.0.0\"
+";
+        let (url, sha) = package(tmp, "notes", manifest);
+        let listed = index(tmp, "index.toml", &entry("wai-notes", "1.0.0", &url, &sha));
+        std::fs::create_dir_all(&config).unwrap();
+        let settings = format!(
+            "[extensions]
+indexes = ['{listed}']
+"
+        );
+        std::fs::write(config.join("settings.toml"), settings).unwrap();
+        install_all(&config, tmp, &[OTHER]);
+        let (workspace, view, cx) = shown(&config, cx);
+        let synced = |id: &str, source: Option<&str>| Synced {
+            id: id.into(),
+            version: "1.0.0".into(),
+            source: source.map(Into::into),
+        };
+        let remote = vec![
+            synced("wai-notes", Some("index")),
+            synced("other", Some("index")),
+            synced("from-folder", None),
+        ];
+        workspace.update(cx, |w, cx| {
+            w.account.update(cx, |a, cx| {
+                a.remote_extensions = remote;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        (workspace, view, cx)
+    }
+
+    #[gpui_kit::test]
+    fn account_other_computers_lists_missing(cx: &mut TestAppContext) {
+        use crate::settings_view::account::tests::shows as labelled;
+        let tmp = tempfile::tempdir().unwrap();
+        let (workspace, _view, cx) = other_computers(tmp.path(), cx);
+
+        assert!(labelled("From your other computers", cx));
+        // wai-notes: its index is here. `other` is installed: not offered.
+        assert!(has(("ext-offer", 0usize), cx));
+        assert!(has(("ext-offer-install", 0usize), cx));
+        assert!(!has(("ext-offer-not-listed", 0usize), cx));
+        // from-folder: nowhere to install it from.
+        assert!(has(("ext-offer", 1usize), cx));
+        assert!(!has(("ext-offer-install", 1usize), cx));
+        assert!(has(("ext-offer-not-listed", 1usize), cx));
+        assert!(labelled("Not in your extension indexes", cx));
+        assert!(!has(("ext-offer", 2usize), cx));
+
+        // Nothing downloaded (signed out): no section.
+        workspace.update(cx, |w, cx| {
+            w.account.update(cx, |a, cx| {
+                a.remote_extensions.clear();
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        assert!(!labelled("From your other computers", cx));
+        assert!(!has(("ext-offer", 0usize), cx));
+    }
+
+    #[gpui_kit::test]
+    fn account_other_computers_not_installable_has_no_install(cx: &mut TestAppContext) {
+        use crate::settings_view::account::tests::shows as labelled;
+        use wai_account::extensions::Synced;
+        let tmp = tempfile::tempdir().unwrap();
+        let (workspace, _view, cx) = other_computers(tmp.path(), cx);
+        let synced = |id: &str, source: Option<&str>| Synced {
+            id: id.into(),
+            version: "1.0.0".into(),
+            source: source.map(Into::into),
+        };
+        // Neither in this computer's indexes nor with a git source, then a git one.
+        let remote = vec![
+            synced("wai-gone", Some("index")),
+            synced("from-folder", None),
+            synced("wai-git", Some("https://github.com/o/wai-git.git")),
+        ];
+        workspace.update(cx, |w, cx| {
+            w.account.update(cx, |a, cx| {
+                a.remote_extensions = remote;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+
+        assert!(labelled("From your other computers", cx));
+        for ix in [0usize, 1] {
+            assert!(has(("ext-offer", ix), cx), "offer {ix} listed");
+            assert!(has(("ext-offer-not-listed", ix), cx), "offer {ix} says why");
+            assert!(
+                !has(("ext-offer-install", ix), cx),
+                "offer {ix} has no Install"
+            );
+        }
+        // Each of the two rows reads "Not in your extension indexes".
+        let says: Vec<Option<ElementId>> = cx.update(|w, cx| {
+            use gpui_kit::test::TestQueryExt as _;
+            w.render_frame(cx);
+            (w.find_all_by_label("Not in your extension indexes").iter())
+                .map(|e| e.path().last().cloned())
+                .collect()
+        });
+        let row = |ix: usize| Some(ElementId::from(("ext-offer-not-listed", ix)));
+        assert_eq!(says, [row(0), row(1)]);
+        // A git source can be installed from anywhere.
+        assert!(has(("ext-offer-install", 2usize), cx));
+        assert!(!has(("ext-offer-not-listed", 2usize), cx));
+    }
+
+    #[gpui_kit::test]
+    fn account_other_computers_install_opens_consent(cx: &mut TestAppContext) {
+        use crate::settings_view::account::tests::shows as labelled;
+        let tmp = tempfile::tempdir().unwrap();
+        let (_workspace, view, cx) = other_computers(tmp.path(), cx);
+
+        click(("ext-offer-install", 0usize), cx);
+        assert!(consent(cx), "Install opens the normal consent dialog");
+        assert_eq!(installed(&view, cx).len(), 1, "nothing before consent");
+        click("consent-install", cx);
+        let ids: Vec<_> = (installed(&view, cx).iter())
+            .map(|i| i.manifest.id.as_str().to_string())
+            .collect();
+        assert!(ids.contains(&"wai-notes".to_string()), "{ids:?}");
+        // Installed: it is no longer offered; from-folder still is.
+        assert!(labelled("From your other computers", cx));
+        assert!(has(("ext-offer-not-listed", 0usize), cx));
+        assert!(!has(("ext-offer", 1usize), cx));
     }
 }

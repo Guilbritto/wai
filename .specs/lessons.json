@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 17,
+  "next_id": 24,
   "lessons": [
     {
       "id": "L-001",
@@ -292,6 +292,132 @@
       ],
       "created": "2026-11-27T02:08:33Z",
       "last_seen": "2026-11-27T02:08:33Z"
+    },
+    {
+      "id": "L-017",
+      "key": "ac_gap::read a github gist file from its raw url when the api marks it truncated",
+      "text": "Read a GitHub gist file from its raw_url when the API marks it truncated",
+      "signal": "ac_gap",
+      "scope": "github-api",
+      "status": "candidate",
+      "features": [
+        "wai-login"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md finding 1 (gist.rs) (github-api)"
+      ],
+      "created": "2026-12-13T20:38:46Z",
+      "last_seen": "2026-12-13T20:38:46Z"
+    },
+    {
+      "id": "L-018",
+      "key": "ac_gap::strip user credentials from urls before they leave the computer",
+      "text": "Strip user credentials from URLs before they leave the computer",
+      "signal": "ac_gap",
+      "scope": "sync",
+      "status": "candidate",
+      "features": [
+        "wai-login"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md finding 2 (store.rs recorded) (sync)"
+      ],
+      "created": "2026-12-13T20:38:46Z",
+      "last_seen": "2026-12-13T20:38:46Z"
+    },
+    {
+      "id": "L-019",
+      "key": "weak_test::prove a criterion through the code path the app calls not a helper nothing uses",
+      "text": "Prove a criterion through the code path the app calls, not a helper nothing uses",
+      "signal": "weak_test",
+      "scope": "tests",
+      "status": "candidate",
+      "features": [
+        "wai-login"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "C9, C10 (tests)"
+      ],
+      "created": "2026-12-13T20:38:46Z",
+      "last_seen": "2026-12-13T20:38:46Z"
+    },
+    {
+      "id": "L-020",
+      "key": "weak_test::a no secrets on disk test must hand its folder to the code under test and scan for every secret",
+      "text": "A no-secrets-on-disk test must hand its folder to the code under test and scan for every secret",
+      "signal": "weak_test",
+      "scope": "tests",
+      "status": "candidate",
+      "features": [
+        "wai-login"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "C11 (tests)"
+      ],
+      "created": "2026-12-13T20:38:46Z",
+      "last_seen": "2026-12-13T20:38:46Z"
+    },
+    {
+      "id": "L-021",
+      "key": "weak_test::assert a user visible message where the screen reads it not on an intermediate value",
+      "text": "Assert a user-visible message where the screen reads it, not on an intermediate value",
+      "signal": "weak_test",
+      "scope": "tests",
+      "status": "candidate",
+      "features": [
+        "wai-login"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "C40 (tests)"
+      ],
+      "created": "2026-12-13T20:38:46Z",
+      "last_seen": "2026-12-13T20:38:46Z"
+    },
+    {
+      "id": "L-022",
+      "key": "weak_test::fakes record every field the criterion fixes so the test can assert it",
+      "text": "Fakes record every field the criterion fixes so the test can assert it",
+      "signal": "weak_test",
+      "scope": "tests",
+      "status": "candidate",
+      "features": [
+        "wai-login"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "C25 (tests)"
+      ],
+      "created": "2026-12-13T20:38:47Z",
+      "last_seen": "2026-12-13T20:38:47Z"
+    },
+    {
+      "id": "L-023",
+      "key": "spec_precision_gap::give every state a design adds its own criterion before building it",
+      "text": "Give every state a design adds its own criterion before building it",
+      "signal": "spec_precision_gap",
+      "scope": "spec",
+      "status": "candidate",
+      "features": [
+        "wai-login"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md finding 8 (SYNC-07) (spec)"
+      ],
+      "created": "2026-12-13T20:38:47Z",
+      "last_seen": "2026-12-13T20:38:47Z"
     }
   ]
 }

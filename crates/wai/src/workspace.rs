@@ -275,6 +275,12 @@ pub struct Workspace {
     pub(crate) extensions: Option<Entity<ExtensionsView>>,
     /// The enabled extensions' processes.
     pub(crate) ext_host: Entity<ExtHost>,
+    /// The wai account (Settings > Account).
+    pub(crate) account: Entity<crate::account::Account>,
+    /// This wai holds the instance lock: it alone runs the settings sync (one owner per install).
+    pub(crate) sync_owner: bool,
+    /// The sync's first download is out: extensions that declare synced files start after it.
+    sync_waiting: bool,
     /// The project's one watcher and the task that hands its changes out; `None` when the
     /// project cannot be watched.
     watch: Option<(ProjectWatcher, Task<()>)>,
@@ -453,6 +459,13 @@ impl Workspace {
         window.set_window_title(&title(&project));
         let project = canonical(&project);
         let ext_host = cx.new(|_| ExtHost::new(project.clone()));
+        let stored = wai_account::store::Stored::load(crate::ext_host::secrets(cx));
+        let backend: std::sync::Arc<dyn crate::account::Backend> =
+            std::sync::Arc::new(crate::account::Live);
+        let account = cx.new(|cx| crate::account::Account::new(backend, stored, cx));
+        let account_events = cx.subscribe(&account, |this: &mut Self, _, event, cx| {
+            this.account_event(event, cx)
+        });
         // A secret changed in any window: this window's extensions get it too.
         let secrets = cx.observe_global::<crate::ext_host::ExtSecrets>(|this: &mut Self, cx| {
             let values = this.settings.extensions.settings.clone();
@@ -609,8 +622,12 @@ impl Workspace {
             settings_error: None,
             update: UpdateStatus::Idle,
             update_blocker: None,
+            account,
+            sync_owner: false,
+            sync_waiting: false,
             focus,
             _subscriptions: vec![
+                account_events,
                 secrets,
                 appearance,
                 routing,
@@ -674,6 +691,9 @@ impl Workspace {
         let _ = std::fs::create_dir_all(&self.user_dir);
         let file = canonical(&self.user_dir).join("settings.toml");
         let themes = canonical(&self.user_dir).join("themes");
+        // The installed list and the extensions' data: synced, not reloaded.
+        let installed = canonical(&self.user_dir).join("extensions.json");
+        let data = canonical(&self.user_dir).join("extension-data");
         let (watcher, changes) = match ProjectWatcher::start(&canonical(&self.user_dir)) {
             Ok(started) => started,
             Err(e) => {
@@ -686,6 +706,14 @@ impl Workspace {
                 let mut batch = vec![change];
                 while let Ok(more) = changes.try_recv() {
                     batch.push(more);
+                }
+                if touches(&batch, &installed) || touches_under(&batch, &data) {
+                    let told = this.update(cx, |this, cx| {
+                        this.account.update(cx, |a, cx| a.local_change(cx))
+                    });
+                    if told.is_err() {
+                        break;
+                    }
                 }
                 if !touches(&batch, &file) && !touches_under(&batch, &themes) {
                     continue;
@@ -703,6 +731,7 @@ impl Workspace {
 
     /// Reads the layers again. A file that does not load keeps the settings in force.
     pub fn reload_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.account.update(cx, |a, cx| a.local_change(cx));
         match Settings::load(&self.user_dir, Some(&self.project)) {
             Ok((new, notices)) => self.apply_settings(new, notices, window, cx),
             Err(e) => {
@@ -3909,6 +3938,7 @@ impl Workspace {
             agents: self.agent_rows(cx),
             project_default: wai_settings::project_default_agent(&self.project)
                 .filter(|p| Some(p) == self.settings.default_agent.as_ref()),
+            account: Some(self.account.clone()),
         }
     }
 
@@ -4268,8 +4298,11 @@ impl Workspace {
             }
         })
         .detach();
-        let hidden = self.hidden_items.clone();
-        view.update(cx, |v, cx| v.set_hidden(hidden, cx));
+        let (hidden, account) = (self.hidden_items.clone(), self.account.clone());
+        view.update(cx, |v, cx| {
+            v.set_hidden(hidden, cx);
+            v.set_account(account, cx);
+        });
         self.extensions = Some(view.clone());
         view
     }
@@ -4277,10 +4310,14 @@ impl Workspace {
     /// Starts the enabled extensions' processes and takes their agents and MCP servers: once the
     /// window is open, like the agent, and before the last run's sessions load.
     pub fn start_extensions(&mut self, cx: &mut Context<Self>) {
-        let list = match &self.extensions {
+        let mut list = match &self.extensions {
             Some(view) => view.read(cx).store().list(),
             None => wai_ext::ExtStore::open(&self.user_dir).list(),
         };
+        // EXT-04: their downloaded data is written before they start.
+        if self.sync_waiting {
+            list.retain(|i| i.manifest.sync.is_empty());
+        }
         let values = self.settings.extensions.settings.clone();
         self.ext_host.update(cx, |host, cx| {
             host.set_ext_settings(values, cx);
@@ -4300,6 +4337,48 @@ impl Workspace {
                     })
                     .ok();
             });
+        }
+    }
+
+    /// Starts the settings sync when this wai holds the instance lock and is signed in. Call it
+    /// before `start_extensions`: the extensions that declare synced files wait for the download.
+    pub fn start_sync(&mut self, cx: &mut Context<Self>) {
+        self.begin_sync(true, cx);
+    }
+
+    /// `hold`: the extensions have not started yet and those with synced data wait for it. Once
+    /// they run (a later sign-in), the ones whose data is applied start again instead.
+    fn begin_sync(&mut self, hold: bool, cx: &mut Context<Self>) {
+        if !self.sync_owner || !self.account.read(cx).signed_in() {
+            return;
+        }
+        self.sync_waiting = hold;
+        let config = self.user_dir.clone();
+        self.account.update(cx, |a, cx| a.start_sync(config, cx));
+    }
+
+    fn account_event(&mut self, event: &crate::account::AccountEvent, cx: &mut Context<Self>) {
+        use crate::account::AccountEvent;
+        match event {
+            AccountEvent::SignedIn => self.begin_sync(false, cx),
+            AccountEvent::SignedOut => {
+                if std::mem::take(&mut self.sync_waiting) {
+                    self.start_extensions(cx);
+                }
+            }
+            AccountEvent::Synced { applied } => {
+                // A running extension whose data changed starts again to read it.
+                let running: Vec<ExtId> = (applied.iter())
+                    .filter_map(|id| ExtId::new(id).ok())
+                    .filter(|id| self.ext_host.read(cx).status(id).is_some())
+                    .collect();
+                for id in &running {
+                    self.ext_host.update(cx, |host, cx| host.stop(id, cx));
+                }
+                if std::mem::take(&mut self.sync_waiting) || !running.is_empty() {
+                    self.start_extensions(cx);
+                }
+            }
         }
     }
 
@@ -9612,6 +9691,555 @@ pub(crate) mod tests {
                 assert!(matches!(w.panes[0], Pane::Browser(_)));
                 assert!(matches!(w.panes[2], Pane::Session(_)));
             });
+        }
+    }
+
+    mod account_sync {
+        use std::collections::BTreeMap;
+        use std::path::Path;
+        use std::sync::{Arc, Mutex, PoisonError};
+
+        use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+        use wai_account::api::{self, Profile};
+        use wai_account::delete::Accounts;
+        use wai_account::engine::Sessions;
+        use wai_account::gist::{self, Gist, Gists};
+        use wai_account::signin::{DeviceCode, Poll};
+        use wai_account::store::Stored;
+        use wai_ext::{ExtId, ExtStore, Source};
+        use wai_settings::Settings;
+
+        use super::open;
+        use crate::account::Backend;
+        use crate::workspace::Workspace;
+
+        const KEY: [u8; 32] = [7; 32];
+
+        /// Every gist and session call, and the one gist.
+        #[derive(Clone, Default)]
+        pub(super) struct Remote {
+            calls: Arc<Mutex<Vec<String>>>,
+            gist: Arc<Mutex<Option<Gist>>>,
+            /// The account server answers `401` for the session.
+            ended: bool,
+        }
+
+        impl Remote {
+            pub(super) fn session_ended() -> Self {
+                Self {
+                    ended: true,
+                    ..Self::default()
+                }
+            }
+
+            pub(super) fn calls(&self) -> Vec<String> {
+                self.calls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+            }
+
+            fn log(&self, call: &str) {
+                let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+                calls.push(call.into());
+            }
+
+            fn gist(&self) -> std::sync::MutexGuard<'_, Option<Gist>> {
+                self.gist.lock().unwrap_or_else(PoisonError::into_inner)
+            }
+        }
+
+        impl Gists for Remote {
+            fn find(&self) -> Result<Option<Gist>, gist::Error> {
+                self.log("find");
+                Ok(self.gist().clone())
+            }
+
+            fn create(
+                &self,
+                files: &BTreeMap<String, String>,
+                _public: bool,
+            ) -> Result<Gist, gist::Error> {
+                self.log("create");
+                let made = Gist {
+                    id: "g1".into(),
+                    files: files.clone(),
+                };
+                *self.gist() = Some(made.clone());
+                Ok(made)
+            }
+
+            fn update(
+                &self,
+                _: &str,
+                files: &BTreeMap<String, Option<String>>,
+            ) -> Result<(), gist::Error> {
+                self.log("update");
+                if let Some(gist) = self.gist().as_mut() {
+                    for (name, content) in files {
+                        match content {
+                            Some(c) => gist.files.insert(name.clone(), c.clone()),
+                            None => gist.files.remove(name),
+                        };
+                    }
+                }
+                Ok(())
+            }
+
+            fn delete(&self, _: &str) -> Result<(), gist::Error> {
+                self.log("delete");
+                *self.gist() = None;
+                Ok(())
+            }
+        }
+
+        impl Accounts for Remote {
+            fn delete_account(&self, _: &str) -> Result<(), api::Error> {
+                self.log("delete account");
+                Ok(())
+            }
+        }
+
+        impl Sessions for Remote {
+            fn me(&self, _: &str) -> Result<Profile, api::Error> {
+                self.log("me");
+                if self.ended {
+                    return Err(api::Error::SessionEnded);
+                }
+                Ok(Profile {
+                    id: 1,
+                    login: "octocat".into(),
+                    avatar_url: "https://avatars.example/u/1".into(),
+                })
+            }
+        }
+
+        struct Synced(Remote);
+
+        impl Backend for Synced {
+            fn start(&self) -> anyhow::Result<DeviceCode> {
+                anyhow::bail!("no sign-in here")
+            }
+
+            fn poll(&self, _: &DeviceCode) -> anyhow::Result<Poll> {
+                Ok(Poll::Pending)
+            }
+
+            fn fetch(&self, _: &str) -> Result<Stored, api::Error> {
+                Err(api::Error::Status(500))
+            }
+
+            fn sign_out(&self, session: &str) {
+                self.0.log(&format!("sign out {session}"));
+            }
+
+            fn avatar(&self, _: &str) -> anyhow::Result<Vec<u8>> {
+                anyhow::bail!("no avatar here")
+            }
+
+            fn gists(&self, _: &str) -> Box<dyn Gists + Send> {
+                Box::new(self.0.clone())
+            }
+
+            fn sessions(&self) -> Box<dyn Sessions> {
+                Box::new(self.0.clone())
+            }
+
+            fn accounts(&self) -> Box<dyn Accounts + Send> {
+                Box::new(self.0.clone())
+            }
+        }
+
+        /// GitHub authorizes at the first poll and the server hands out `account` for its token.
+        pub(super) struct SignsIn(pub(super) Remote, pub(super) Stored);
+
+        impl Backend for SignsIn {
+            fn start(&self) -> anyhow::Result<DeviceCode> {
+                Ok(serde_json::from_str(
+                    crate::settings_view::account::tests::DEVICE,
+                )?)
+            }
+
+            fn poll(&self, _: &DeviceCode) -> anyhow::Result<Poll> {
+                Ok(Poll::Token(self.1.github_token.clone()))
+            }
+
+            fn fetch(&self, github_token: &str) -> Result<Stored, api::Error> {
+                self.0.log(&format!("fetch {github_token}"));
+                Ok(self.1.clone())
+            }
+
+            fn sign_out(&self, session: &str) {
+                self.0.log(&format!("sign out {session}"));
+            }
+
+            fn avatar(&self, _: &str) -> anyhow::Result<Vec<u8>> {
+                anyhow::bail!("no avatar here")
+            }
+
+            fn gists(&self, _: &str) -> Box<dyn Gists + Send> {
+                Box::new(self.0.clone())
+            }
+
+            fn sessions(&self) -> Box<dyn Sessions> {
+                Box::new(self.0.clone())
+            }
+
+            fn accounts(&self) -> Box<dyn Accounts + Send> {
+                Box::new(self.0.clone())
+            }
+        }
+
+        pub(super) fn stored() -> Stored {
+            Stored {
+                session: "s".into(),
+                github_token: "t".into(),
+                key: KEY,
+                login: "octocat".into(),
+                avatar_url: "https://avatars.example/u/1".into(),
+            }
+        }
+
+        /// Installs `id` (no process) into `config`; `sync` is its `[sync] files`.
+        fn install(config: &Path, id: &str, sync: &[&str]) {
+            let src = config.join(format!("src-{id}"));
+            std::fs::create_dir_all(&src).unwrap();
+            let files: Vec<_> = sync.iter().map(|f| format!("{f:?}")).collect();
+            let manifest = format!(
+                "api = \"1.23\"\nid = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\n[sync]\nfiles = [{}]\n",
+                files.join(", ")
+            );
+            std::fs::write(src.join("wai-extension.toml"), manifest).unwrap();
+            let mut store = ExtStore::open(config);
+            let staged = store.stage(&Source::Folder(src)).unwrap();
+            store.commit(staged, Vec::new()).unwrap();
+        }
+
+        /// A gist whose `ext.wai-notes` (newer than anything here) carries `config.json`.
+        fn seed(remote: &Remote) {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("config.json"), b"{\"from\":\"A\"}").unwrap();
+            let declared = vec!["config.json".to_string()];
+            let packed = wai_account::extdata::pack("wai-notes", dir.path(), &declared, &KEY);
+            let manifest = r#"{"version":1,"items":{"ext.wai-notes":{"changed_at":9000000000000,"hash":"remote"}}}"#;
+            let files = [
+                ("manifest.json".to_string(), manifest.to_string()),
+                ("ext.wai-notes.bin".to_string(), packed.unwrap().blob),
+            ];
+            *remote.gist() = Some(Gist {
+                id: "w1".into(),
+                files: files.into_iter().collect(),
+            });
+        }
+
+        /// A signed-in workspace whose config holds `wai-notes` (synced data) and `wai-plain`.
+        pub(super) fn install_into(config: &Path, id: &str, sync: &[&str]) {
+            install(config, id, sync);
+        }
+
+        pub(super) fn signed_in<'a>(
+            cx: &'a mut TestAppContext,
+            config: &Path,
+            remote: &Remote,
+        ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+            install(config, "wai-notes", &["config.json"]);
+            install(config, "wai-plain", &[]);
+            seed(remote);
+            let (workspace, cx) = open(cx, Settings::default());
+            let backend = Arc::new(Synced(remote.clone()));
+            workspace.update(cx, |w, cx| {
+                w.user_dir = config.to_path_buf();
+                w.account.update(cx, |a, cx| {
+                    a.backend = backend;
+                    a.signed_in_as(stored(), cx);
+                });
+            });
+            (workspace, cx)
+        }
+
+        pub(super) fn enabled(
+            workspace: &Entity<Workspace>,
+            id: &str,
+            cx: &mut VisualTestContext,
+        ) -> bool {
+            let id = ExtId::new(id).unwrap();
+            workspace.read_with(cx, |w, cx| w.ext_host.read(cx).is_enabled(&id))
+        }
+    }
+
+    use account_sync::{Remote, SignsIn, enabled, install_into, signed_in};
+
+    #[gpui_kit::test]
+    fn account_sync_runs_before_extensions_start(cx: &mut TestAppContext) {
+        let config = tempfile::tempdir().unwrap();
+        let remote = Remote::default();
+        let (workspace, cx) = signed_in(cx, config.path(), &remote);
+        let data = config.path().join("extension-data/wai-notes/config.json");
+
+        // As the app starts a window: the sync, then the extensions.
+        workspace.update(cx, |w, cx| {
+            w.sync_owner = true;
+            w.start_sync(cx);
+            w.start_extensions(cx);
+        });
+        assert!(
+            enabled(&workspace, "wai-plain", cx),
+            "no synced data: starts now"
+        );
+        assert!(!enabled(&workspace, "wai-notes", cx), "waits for its data");
+        assert!(!data.exists());
+
+        cx.run_until_parked();
+        assert_eq!(std::fs::read(&data).unwrap(), b"{\"from\":\"A\"}");
+        assert!(
+            enabled(&workspace, "wai-notes", cx),
+            "starts once its data is written"
+        );
+        assert!(enabled(&workspace, "wai-plain", cx));
+        assert_eq!(remote.calls().first().map(String::as_str), Some("me"));
+        assert!(remote.calls().contains(&"find".to_string()));
+    }
+
+    #[gpui_kit::test]
+    fn account_sync_starts_only_with_the_instance_lock(cx: &mut TestAppContext) {
+        let config = tempfile::tempdir().unwrap();
+        let remote = Remote::default();
+        let (workspace, cx) = signed_in(cx, config.path(), &remote);
+
+        // A second wai (no lock) is signed in to the same account: it never syncs.
+        workspace.update(cx, |w, cx| {
+            assert!(!w.sync_owner);
+            w.start_sync(cx);
+            w.start_extensions(cx);
+        });
+        assert!(enabled(&workspace, "wai-notes", cx), "nothing to wait for");
+        assert!(enabled(&workspace, "wai-plain", cx));
+        cx.run_until_parked();
+        workspace.update(cx, |w, cx| w.account.update(cx, |a, cx| a.local_change(cx)));
+        cx.run_until_parked();
+        assert!(remote.calls().is_empty(), "{:?}", remote.calls());
+        assert!(
+            !config
+                .path()
+                .join("extension-data/wai-notes/config.json")
+                .exists()
+        );
+        assert!(!config.path().join("sync.json").exists());
+    }
+
+    #[gpui_kit::test]
+    fn account_delete_confirms_then_signs_out(cx: &mut TestAppContext) {
+        use crate::settings_view::Section;
+        use crate::settings_view::account::tests::shows;
+
+        let config = tempfile::tempdir().unwrap();
+        let remote = Remote::default();
+        let (workspace, cx) = signed_in(cx, config.path(), &remote);
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Account, None, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(shows("octocat", cx));
+
+        // Cancel asks nothing of anyone.
+        click("settings-account-delete", cx);
+        assert!(shows(wai_account::delete::CONFIRM_TITLE, cx));
+        assert!(shows(wai_account::delete::CONFIRM_BODY, cx));
+        click("settings-account-delete-cancel", cx);
+        cx.run_until_parked();
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert!(remote.calls().is_empty());
+        assert!(shows("octocat", cx));
+
+        click("settings-account-delete", cx);
+        click("settings-account-delete-confirm", cx);
+        cx.run_until_parked();
+        assert_eq!(remote.calls(), ["delete account", "find", "delete"]);
+        assert!(shows("Sign in with GitHub", cx));
+        assert!(!shows("octocat", cx));
+        assert!(config.path().exists(), "files on this computer stay");
+    }
+
+    /// Every file under `dir`, recursively, with its bytes.
+    fn files_under(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(files_under(&path));
+            } else {
+                found.push((path.clone(), std::fs::read(&path).unwrap()));
+            }
+        }
+        found
+    }
+
+    #[gpui_kit::test]
+    fn account_sign_out_revokes_and_clears_both_tokens(cx: &mut TestAppContext) {
+        use crate::settings_view::Section;
+        use crate::settings_view::account::tests::shows;
+        use wai_account::store::Stored;
+
+        let config = tempfile::tempdir().unwrap();
+        let settings = config.path().join("settings.toml");
+        std::fs::write(&settings, "[appearance]\ntheme = \"dark\"\n").unwrap();
+        let remote = Remote::default();
+        let (workspace, cx) = signed_in(cx, config.path(), &remote);
+        cx.update(|_, cx| account_sync::stored().save(crate::ext_host::secrets(cx)))
+            .unwrap();
+        workspace.update(cx, |w, cx| {
+            w.sync_owner = true;
+            w.start_sync(cx);
+        });
+        cx.run_until_parked();
+        let before = std::fs::read(&settings).unwrap();
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Account, None, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(shows("octocat", cx));
+
+        click("settings-account-sign-out", cx);
+        cx.run_until_parked();
+
+        // Revoked on the server with the stored session.
+        assert_eq!(
+            remote.calls().last().map(String::as_str),
+            Some("sign out s")
+        );
+        cx.update(|_, cx| {
+            let secrets = crate::ext_host::secrets(cx);
+            assert_eq!(Stored::load(secrets), None);
+            for entry in ["session", "github", "key", "profile"] {
+                assert_eq!(secrets.get("account", entry), None, "{entry}");
+            }
+        });
+        assert!(shows("Sign in with GitHub", cx));
+        assert!(!shows("octocat", cx));
+        assert_eq!(std::fs::read(&settings).unwrap(), before);
+    }
+
+    #[gpui_kit::test]
+    fn account_session_ended_signs_out_with_message(cx: &mut TestAppContext) {
+        use crate::settings_view::Section;
+        use crate::settings_view::account::tests::shows;
+        use wai_account::store::Stored;
+
+        let config = tempfile::tempdir().unwrap();
+        let remote = Remote::session_ended();
+        let (workspace, cx) = signed_in(cx, config.path(), &remote);
+        cx.update(|_, cx| account_sync::stored().save(crate::ext_host::secrets(cx)))
+            .unwrap();
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Account, None, window, cx)
+        });
+        cx.run_until_parked();
+        assert!(shows("octocat", cx));
+
+        // The sync asks the server first; it answers 401.
+        workspace.update(cx, |w, cx| {
+            w.sync_owner = true;
+            w.start_sync(cx);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(remote.calls(), ["me"], "nothing synced after the 401");
+        assert!(shows("Your session ended. Sign in again.", cx));
+        assert!(shows("Sign in with GitHub", cx));
+        assert!(!shows("octocat", cx));
+        cx.update(|_, cx| {
+            let secrets = crate::ext_host::secrets(cx);
+            assert_eq!(Stored::load(secrets), None);
+            assert_eq!(secrets.get("account", "session"), None);
+            assert_eq!(secrets.get("account", "github"), None);
+        });
+        workspace.read_with(cx, |w, cx| assert!(!w.account.read(cx).signed_in()));
+    }
+
+    #[gpui_kit::test]
+    fn account_sign_in_writes_no_secret_under_config(cx: &mut TestAppContext) {
+        use crate::settings_view::Section;
+        use crate::settings_view::account::tests::shows;
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
+        use wai_account::store::Stored;
+        use wai_settings::Settings;
+
+        let config = tempfile::tempdir().unwrap();
+        std::fs::write(
+            config.path().join("settings.toml"),
+            "[appearance]\ntheme = \"dark\"\n",
+        )
+        .unwrap();
+        install_into(config.path(), "wai-notes", &["config.json"]);
+        let data = config.path().join("extension-data/wai-notes");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("config.json"), b"{\"a\":1}").unwrap();
+        let account = Stored {
+            session: "wai-session-scan-me".into(),
+            github_token: "gho_github-scan-me".into(),
+            key: std::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11)),
+            login: "octocat".into(),
+            avatar_url: "https://avatars.example/u/1".into(),
+        };
+        let remote = Remote::default();
+        let (workspace, cx) = open(cx, Settings::default());
+        let backend = std::sync::Arc::new(SignsIn(remote.clone(), account.clone()));
+        workspace.update(cx, |w, cx| {
+            // The folder the app reads and writes its config in.
+            w.user_dir = config.path().to_path_buf();
+            w.sync_owner = true;
+            w.account.update(cx, |a, _| a.backend = backend);
+        });
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Account, None, window, cx)
+        });
+        cx.run_until_parked();
+
+        // The whole sign-in: device page, GitHub's poll, the server's session and key.
+        click("settings-account-sign-in", cx);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(6));
+        cx.run_until_parked();
+        assert!(shows("octocat", cx));
+        assert!(
+            remote
+                .calls()
+                .contains(&"fetch gho_github-scan-me".to_string())
+        );
+        cx.update(|_, cx| {
+            let stored = Stored::load(crate::ext_host::secrets(cx));
+            assert_eq!(
+                stored.as_ref(),
+                Some(&account),
+                "kept in the credential store"
+            );
+        });
+        // The sign-in started the sync, which wrote into the config folder.
+        assert!(
+            remote.calls().contains(&"create".to_string()),
+            "{:?}",
+            remote.calls()
+        );
+        assert!(config.path().join("sync.json").exists());
+
+        let key_b64 = STANDARD.encode(account.key);
+        let secrets: [(&str, &[u8]); 4] = [
+            ("session", account.session.as_bytes()),
+            ("GitHub token", account.github_token.as_bytes()),
+            ("key (base64)", key_b64.as_bytes()),
+            ("key (raw)", &account.key),
+        ];
+        let files = files_under(config.path());
+        assert!(files.len() > 3, "{} files", files.len());
+        for (path, bytes) in files {
+            for (what, secret) in secrets {
+                assert!(
+                    !bytes.windows(secret.len()).any(|w| w == secret),
+                    "{} holds the {what}",
+                    path.display()
+                );
+            }
         }
     }
 }
