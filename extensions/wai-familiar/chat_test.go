@@ -340,3 +340,33 @@ func TestMentionKnowsTheBubbleItAnswers(t *testing.T) {
 		t.Errorf("the bubble is told again: %q", p["text"])
 	}
 }
+
+func TestRestartResumesTheLastChat(t *testing.T) {
+	dir := t.TempDir()
+	h := start(t, dir)
+	h.action("hatch")
+	h.s.st.Chats = []string{"claude\x00a", "claude\x00b", "claude\x00c"}
+	h.s.save()
+
+	h = start(t, dir)
+	var closed []string
+	for _, m := range h.init {
+		if m["method"] == "sessions/close" {
+			p := paramsOf(m)
+			closed = append(closed, fmt.Sprint(p["agent"], " ", p["session"]))
+		}
+	}
+	if strings.Join(closed, ",") != "claude a,claude b" {
+		t.Errorf("closed %v", closed)
+	}
+	if strings.Join(h.s.st.Chats, ",") != "claude\x00c" {
+		t.Errorf("chats %q", h.s.st.Chats)
+	}
+	msgs := h.mention("oi")
+	if find(msgs, "sessions/open") != nil {
+		t.Fatalf("a restart opens a new chat: %v", msgs)
+	}
+	if p := paramsOf(find(msgs, "sessions/read")); p["agent"] != "claude" || p["session"] != "c" || p["limit"] != 1.0 {
+		t.Errorf("probe %v", p)
+	}
+}

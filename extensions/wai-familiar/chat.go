@@ -150,6 +150,22 @@ func (s *server) chatSend(text string) {
 	s.chatOut(text)
 }
 
+// chatResume takes the last chat back after a restart and closes the older ones still open;
+// wai closes only the hidden, idle ones the pet opened, so one the owner showed stays.
+func (s *server) chatResume() {
+	if len(s.st.Chats) == 0 {
+		return
+	}
+	last := s.st.Chats[len(s.st.Chats)-1]
+	for _, k := range s.st.Chats[:len(s.st.Chats)-1] {
+		agent, session, _ := strings.Cut(k, "\x00")
+		s.request("sessions/close", node{"agent": agent, "session": session}, pendingCall{})
+	}
+	s.chat.agent, s.chat.session, _ = strings.Cut(last, "\x00")
+	s.st.Chats = []string{last}
+	s.save()
+}
+
 // chatOut sends text to the pet's session, opening one with the brief when there is none.
 func (s *server) chatOut(text string) {
 	c := &s.chat

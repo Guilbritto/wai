@@ -554,6 +554,7 @@ func (s *server) handle(m message) {
 		}
 		migrate(dir)
 		s.load()
+		s.chatResume()
 		s.lastEvent = s.now()
 		s.ready = true
 		s.request("sessions/list", nil, pendingCall{})
