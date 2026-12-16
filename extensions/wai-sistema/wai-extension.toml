@@ -1,0 +1,19 @@
+id = "wai-sistema"
+name = "Sistema"
+version = "0.1.0"
+description = "Your computer's CPU and memory use in the bottom bar"
+api = "1.3"
+permissions = ["process", "bar"]
+
+[process]
+command = "bin/wai-sistema"
+
+[[contributes.items]]
+id = "cpu"
+bar = "bottom"
+title = "CPU"
+
+[[contributes.items]]
+id = "memory"
+bar = "bottom"
+title = "Memory"
