@@ -231,3 +231,34 @@ repository = "https://github.com/Guilbritto/wai"
 [extensions.packages.any]
 url = "https://github.com/Guilbritto/wai/releases/download/wai-material-icons-v0.1.0/wai-material-icons-0.1.0-any.tar.gz"
 sha256 = "3c46b35efbf44ba863ace1c7a97abb2b6ae1188a56e7134d57f2756c3ce1dbe4"
+
+[[extensions]]
+id = "wai-sistema"
+name = "Sistema"
+version = "0.1.0"
+description = "Your computer's CPU and memory use in the bottom bar"
+repository = "https://github.com/Guilbritto/wai"
+
+[extensions.packages.darwin-arm64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.1.0/wai-sistema-0.1.0-darwin-arm64.tar.gz"
+sha256 = "77c65b39d95300dfcad4f9666092551844191dc2913d792dbf9c42ccf02f7dc5"
+
+[extensions.packages.darwin-x64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.1.0/wai-sistema-0.1.0-darwin-x64.tar.gz"
+sha256 = "84e37fd479e9a4e402cd6dc32a58c18a854bb7df2f8f58bb0ab33d4b229e32da"
+
+[extensions.packages.linux-arm64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.1.0/wai-sistema-0.1.0-linux-arm64.tar.gz"
+sha256 = "7e20126ccfee96fbe2a2751bcc913ed372b7602eaf1e776fac0379832b190dc9"
+
+[extensions.packages.linux-x64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.1.0/wai-sistema-0.1.0-linux-x64.tar.gz"
+sha256 = "c7316ee002776af838680011aebd84747dd14e75d1661a5bfd8e9bd6446c89c6"
+
+[extensions.packages.windows-arm64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.1.0/wai-sistema-0.1.0-windows-arm64.tar.gz"
+sha256 = "d8e6995b8d117645e1b16c0aa5f6bb3d8510209ca70dd8aecbb8a5c294e01ff8"
+
+[extensions.packages.windows-x64]
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.1.0/wai-sistema-0.1.0-windows-x64.tar.gz"
+sha256 = "06a151c0941cac372236d520c71a003ef88b316d793963b7bffb802b8b6b8818"
