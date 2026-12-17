@@ -1,6 +1,6 @@
 id = "wai-material-icons"
 name = "Material Icon Theme"
-version = "0.2.0"
+version = "0.2.1"
 description = "Material Icon Theme file and folder icons in Files and Search"
 api = "1.24"
 icon = "icon.png"

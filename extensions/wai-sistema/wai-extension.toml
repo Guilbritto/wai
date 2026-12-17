@@ -1,6 +1,6 @@
 id = "wai-sistema"
 name = "Sistema"
-version = "0.2.0"
+version = "0.2.1"
 description = "Your computer's CPU and memory use in the bottom bar"
 api = "1.24"
 icon = "icon.png"

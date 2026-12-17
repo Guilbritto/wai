@@ -1,6 +1,6 @@
 id = "wai-remoto"
 name = "Remoto"
-version = "0.2.0"
+version = "0.2.1"
 description = "Follow and drive your sessions from your phone, through a Tailscale tunnel"
 icon = "icon.png"
 api = "1.24"

@@ -1,6 +1,6 @@
 id = "wai-navegador"
 name = "Navegador"
-version = "0.3.0"
+version = "0.3.1"
 description = "Gives agents a browser: Playwright's MCP server, started with npx"
 # `network`: npx downloads the server and the browser goes online (informational in v1).
 permissions = ["process", "network"]
