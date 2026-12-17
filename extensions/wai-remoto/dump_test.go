@@ -32,8 +32,8 @@ func TestDumpTrees(t *testing.T) {
 	dump("off")
 
 	s.srv, s.addr = &http.Server{}, "127.0.0.1:7717"
-	_, a, _ := st.add("Guilherme's iPhone")
-	st.add("Guilherme's iPad")
+	_, a, _ := st.add("Alex's iPhone")
+	st.add("Alex's iPad")
 	st.st.Devices[1].LastUsed = now.AddDate(0, 0, -6)
 	s.hub.streams[&stream{device: a.ID}] = true
 	s.guard.notified = now
