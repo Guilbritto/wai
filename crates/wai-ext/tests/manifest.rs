@@ -337,6 +337,112 @@ fn first_party_manifests_validate() {
     );
 }
 
+/// Every relative image target in a README: Markdown `![..](target)` and HTML `<img src="target"`.
+fn readme_image_targets(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for (open, close) in [("![", ")"), ("<img", "")] {
+        let mut rest = text;
+        while let Some(i) = rest.find(open) {
+            rest = &rest[i + open.len()..];
+            let target = if open == "![" {
+                rest.find("](").map(|j| &rest[j + 2..])
+            } else {
+                let tag = &rest[..rest.find('>').unwrap_or(rest.len())];
+                tag.find("src=\"").map(|j| &tag[j + 5..])
+            };
+            let end = if open == "![" { close } else { "\"" };
+            if let Some(t) = target.and_then(|t| t.find(end).map(|k| &t[..k])) {
+                out.push(t.split_whitespace().next().unwrap_or(""));
+            }
+        }
+    }
+    out.retain(|t| {
+        !t.is_empty()
+            && !t.starts_with("http://")
+            && !t.starts_with("https://")
+            && !t.starts_with('#')
+            && !t.starts_with('/')
+    });
+    out
+}
+
+/// Each `extensions/wai-*` folder keeps the icon and README the official index asks for.
+#[test]
+fn first_party_extensions_have_their_docs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
+    let mut dirs: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("wai-"))
+        })
+        .collect();
+    dirs.sort();
+
+    let mut lines: Vec<String> = Vec::new();
+    for dir in dirs {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let mut say = |p: String| lines.push(format!("{name}: {p}"));
+        let m = match std::fs::read_to_string(dir.join(MANIFEST_FILE))
+            .map_err(|e| e.to_string())
+            .and_then(|t| parse_manifest(&t, &dir).map_err(|e| e.to_string()))
+        {
+            Ok(m) => m,
+            Err(e) => {
+                say(format!("manifest does not parse: {e}"));
+                continue;
+            }
+        };
+        if let Some(p) = wai_ext::icon::docs_problem(&dir, &m) {
+            say(p);
+        }
+        if let Some(icon) = &m.icon {
+            let size = std::fs::read(dir.join(icon))
+                .ok()
+                .and_then(|b| wai_ext::icon::png_size(&b));
+            if size.is_some_and(|s| s != (256, 256)) {
+                say(format!("its icon {icon} is not 256x256"));
+            }
+        }
+        let Ok(readme) = std::fs::read_to_string(dir.join("README.md")) else {
+            continue;
+        };
+        if !readme
+            .lines()
+            .next()
+            .is_some_and(|l| l.starts_with("# <img src=\"icon.png\""))
+        {
+            say("README.md line 1 must start with `# <img src=\"icon.png\"`".into());
+        }
+        let pos = |h: &str| readme.lines().position(|l| l.trim_end() == h);
+        let has_settings = !m.contributes.settings.is_empty();
+        let mut order = vec!["## What it does", "## How to use it"];
+        if has_settings {
+            order.push("## Settings");
+        }
+        order.extend(["## Requirements", "## Permissions"]);
+        let found: Vec<_> = order.iter().map(|h| pos(h)).collect();
+        if let Some(h) = order.iter().zip(&found).find(|(_, p)| p.is_none()) {
+            say(format!("README.md is missing `{}`", h.0));
+        } else if !found.windows(2).all(|w| w[0] < w[1]) {
+            say(format!("README.md headings must be in the order {order:?}"));
+        }
+        if !has_settings && pos("## Settings").is_some() {
+            say("README.md has `## Settings` but the extension contributes no settings".into());
+        }
+        for t in readme_image_targets(&readme) {
+            let t = t.split(['#', '?']).next().unwrap_or(t);
+            if !dir.join(t).exists() {
+                say(format!("README.md image {t} does not exist"));
+            }
+        }
+    }
+    lines.sort();
+    assert!(lines.is_empty(), "\n{}\n", lines.join("\n"));
+}
+
 #[test]
 fn panel_icon_and_location() {
     let h = "id=\"a\"\nname=\"n\"\nversion=\"1\"\npermissions=[\"panels\"]\n";
