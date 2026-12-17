@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const version = "0.2.1"
+const version = "0.3.0"
 
 var errNoToken = errors.New("No token yet: paste a service account token in Settings > 1Password")
 
