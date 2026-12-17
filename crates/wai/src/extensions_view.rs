@@ -135,6 +135,8 @@ pub struct ExtensionsView {
     /// The stage in progress: a copy or a clone, off the main thread. A new one replaces it.
     staging: Option<Task<()>>,
     available: Available,
+    /// Downloads the listings' icons after they show; a new refresh drops it.
+    _icons: Option<Task<()>>,
     search: Entity<InputState>,
     /// The extension whose page shows; `current` falls back when it is gone.
     selected: Option<ExtId>,
@@ -190,6 +192,7 @@ impl ExtensionsView {
             index,
             staging: None,
             available: Available::NotFetched,
+            _icons: None,
             _search_changed: cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             search,
             selected: None,
@@ -535,11 +538,30 @@ impl ExtensionsView {
         let fetch = cx.spawn(async move |this, cx| {
             let listings = listings.await;
             this.update(cx, |this, cx| {
+                let entries = listings.entries.clone();
                 this.available = Available::Loaded(listings);
                 cx.notify();
+                let icons = cx.background_spawn(async move { marketplace::fetch_icons(&entries) });
+                this._icons = Some(cx.spawn(async move |this, cx| {
+                    let icons = icons.await;
+                    this.update(cx, |this, cx| {
+                        if let Available::Loaded(l) = &mut this.available {
+                            for (id, version, image) in icons {
+                                let found = (l.entries.iter_mut())
+                                    .find(|e| e.listing.id == id && e.listing.version == version);
+                                if let Some(entry) = found {
+                                    entry.icon = Some(image);
+                                }
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }));
             })
             .ok();
         });
+        self._icons = None;
         self.available = Available::Loading { _fetch: fetch };
     }
 

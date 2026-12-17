@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui_kit::gpui::{Image, ImageFormat};
+use wai_ext::ExtId;
 use wai_ext::icon::png_size;
 use wai_ext::index::{Listing, https_host, parse_index};
 
@@ -61,19 +62,39 @@ pub fn fetch_all(user: &[String]) -> Listings {
             }
         }
     }
+    out
+}
+
+/// Downloads the icons of `entries` that list one, as (id, version, image); one that fails or is
+/// not a PNG within the size limit is left out. Blocks: run it off the main thread, after the
+/// listings show.
+pub fn fetch_icons(entries: &[Entry]) -> Vec<(ExtId, String, Arc<Image>)> {
     // ponytail: one thread per listing, re-fetched on refresh; a pool and a cache if indexes grow
     // past a few dozen
     std::thread::scope(|scope| {
-        for entry in out.entries.iter_mut().filter(|e| e.listing.icon.is_some()) {
-            scope.spawn(move || {
-                let bytes = net::get_icon(entry.listing.icon.as_deref()?).ok()?;
-                png_size(&bytes)?;
-                entry.icon = Some(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)));
-                Some(())
-            });
-        }
-    });
-    out
+        let threads: Vec<_> = (entries.iter())
+            .filter_map(|e| Some((&e.listing, e.listing.icon.as_deref()?)))
+            .map(|(l, url)| {
+                scope.spawn(move || {
+                    let bytes = net::get_icon(url)
+                        .map_err(|e| format!("{e:#}"))
+                        .and_then(|b| png_size(&b).map(|_| b).ok_or("not a PNG".into()));
+                    match bytes {
+                        Ok(bytes) => Some((
+                            l.id.clone(),
+                            l.version.clone(),
+                            Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
+                        )),
+                        Err(e) => {
+                            eprintln!("wai: icon {url}: {e}");
+                            None
+                        }
+                    }
+                })
+            })
+            .collect();
+        threads.into_iter().filter_map(|t| t.join().ok()?).collect()
+    })
 }
 
 #[cfg(not(test))]
