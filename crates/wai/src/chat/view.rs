@@ -718,6 +718,8 @@ impl ChatSession {
             cx.emit(ChatEvent::ContinueInChat)
         });
         self.terminal = Some((terminal, exited));
+        // The terminal takes over a restored session never shown: "Continue in chat" loads it.
+        self.unloaded = false;
         cx.notify();
     }
 
