@@ -22,7 +22,7 @@ Click **Enter office** to open the map pane. Closing the pane keeps you in the o
 
 ### Walk and see who is around
 
-Walk with the arrow keys or W A S D. The map follows your avatar.
+Click the map once so it has keyboard focus, then walk with the arrow keys or W A S D. The map follows your avatar.
 
 ![The Office panel in the sidebar: three people, one marked Nearby](docs/people.png)
 
