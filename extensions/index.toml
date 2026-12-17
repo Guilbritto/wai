@@ -8,6 +8,7 @@
 # version = "0.1.0"
 # description = "One line"
 # repository = "https://github.com/me/my-extension"
+# icon = "https://github.com/me/my-extension/releases/download/v0.1.0/my-extension-0.1.0-icon.png"
 #
 # [extensions.packages.darwin-arm64]
 # url = "https://github.com/me/my-extension/releases/download/v0.1.0/my-extension-0.1.0-darwin-arm64.tar.gz"
