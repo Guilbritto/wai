@@ -1,5 +1,7 @@
 //! The Extensions page: the list on the left, the selected extension's page on the right.
 
+use std::path::PathBuf;
+
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -10,6 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_account::extensions::{FROM_OTHER_COMPUTERS, NOT_LISTED, Offer};
+use wai_ext::icon::MAX_ICON_BYTES;
 use wai_ext::index::Listing;
 use wai_ext::panel::{Tone, clamp};
 use wai_ext::{ExtId, Installed, Manifest};
@@ -144,28 +147,68 @@ const TILES: [Tile; 6] = [
     Tile::Grey,
 ];
 
-/// A rounded square in the extension's tile colour with its panel's icon, else its initial.
-fn monogram(id: &ExtId, name: &str, icon: Option<Lucide>, size: f32, cx: &App) -> Div {
+/// The extension's icon image, else a rounded square in its tile colour with its panel's icon,
+/// else its initial.
+fn monogram(
+    id: &ExtId,
+    name: &str,
+    icon: Option<Lucide>,
+    image: Option<ImageSource>,
+    size: f32,
+    cx: &App,
+) -> Div {
     let ink = Palette::global(cx).noite;
-    let tile = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(size))
-        .rounded(px(if size > 40. { 14. } else { 8. }))
-        .bg(TILES[tint(id.as_str())].color(cx))
-        .text_color(ink);
-    match icon {
-        Some(icon) => tile.child(Icon::new(icon).with_size(px(size * 0.55)).text_color(ink)),
-        None => {
-            let letter = (name.chars().find(|c| c.is_alphanumeric()))
-                .map_or("?".into(), |c| c.to_uppercase().to_string());
-            tile.text_size(fonts::ui(cx, size * 0.45))
+    let color = TILES[tint(id.as_str())].color(cx);
+    let radius = px(if size > 40. { 14. } else { 8. });
+    let letter = (name.chars().find(|c| c.is_alphanumeric()))
+        .map_or("?".into(), |c| c.to_uppercase().to_string());
+    let text = fonts::ui(cx, size * 0.45);
+    let tile = move || {
+        let tile = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(size))
+            .rounded(radius)
+            .bg(color)
+            .text_color(ink);
+        match icon.clone() {
+            Some(icon) => tile.child(Icon::new(icon).with_size(px(size * 0.55)).text_color(ink)),
+            None => tile
+                .text_size(text)
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(letter)
+                .child(letter.clone()),
         }
+    };
+    match image {
+        Some(image) => div().flex_none().size(px(size)).child(
+            img(image)
+                .size(px(size))
+                .rounded(radius)
+                .debug_selector(|| format!("ext-icon: {}", id.as_str()))
+                .with_fallback(move || tile().into_any_element()),
+        ),
+        None => tile(),
     }
+}
+
+/// The extension's icon file when it can be drawn: a regular file (not a symlink) within
+/// `MAX_ICON_BYTES` that starts like a PNG. Reads 24 bytes, not the file.
+pub(super) fn installed_icon(ext: &Installed) -> Option<PathBuf> {
+    use std::io::Read as _;
+    let path = ext.dir.join(ext.manifest.icon.as_ref()?);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_ICON_BYTES as u64 {
+        return None;
+    }
+    let mut head = [0u8; 24];
+    std::fs::File::open(&path)
+        .ok()?
+        .read_exact(&mut head)
+        .ok()?;
+    // png_size also wants the file's length; the first 24 bytes are all it reads.
+    (head.starts_with(b"\x89PNG\r\n\x1a\n") && &head[12..16] == b"IHDR").then_some(path)
 }
 
 /// The icon of the extension's first panel, when it is a bundled Lucide one.
@@ -584,7 +627,13 @@ impl ExtensionsView {
         &self,
         id: ElementId,
         selected: bool,
-        (ext, name, description, icon): (&ExtId, &str, Option<&str>, Option<Lucide>),
+        (ext, name, description, icon, image): (
+            &ExtId,
+            &str,
+            Option<&str>,
+            Option<Lucide>,
+            Option<ImageSource>,
+        ),
         trail: Div,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -599,7 +648,7 @@ impl ExtensionsView {
             .py_1()
             .rounded(px(8.))
             .items_center()
-            .child(monogram(ext, name, icon, 32., cx))
+            .child(monogram(ext, name, icon, image, 32., cx))
             .child(
                 v_flex()
                     .flex_1()
@@ -668,7 +717,14 @@ impl ExtensionsView {
             .child(status_line(&status, cx))
             .children(update)
             .child(manage);
-        let fields = (&m.id, &*m.name, m.description.as_deref(), panel_icon(m));
+        let image = installed_icon(ext).map(ImageSource::from);
+        let fields = (
+            &m.id,
+            &*m.name,
+            m.description.as_deref(),
+            panel_icon(m),
+            image,
+        );
         self.row(("ext-row", ix).into(), selected, fields, trail, cx)
     }
 
@@ -683,7 +739,9 @@ impl ExtensionsView {
         let entries = self.entries();
         let rows = offers.iter().enumerate().filter_map(|(ix, offer)| {
             let id = ExtId::new(&offer.id).ok()?;
-            let listing = listing_for(&id, entries).map(|e| &e.listing);
+            let entry = listing_for(&id, entries);
+            let listing = entry.map(|e| &e.listing);
+            let image = entry.and_then(|e| e.icon.clone()).map(ImageSource::from);
             let name = listing.map_or(offer.id.as_str(), |l| l.name.as_str());
             let description = listing.and_then(|l| l.description.as_deref());
             let trail = h_flex().flex_none().gap_2().items_center();
@@ -708,7 +766,7 @@ impl ExtensionsView {
                 ),
             };
             let selected = current == Some(&id);
-            let fields = (&id, name, description, None);
+            let fields = (&id, name, description, None, image);
             Some(self.row(("ext-offer", ix).into(), selected, fields, trail, cx))
         });
         v_flex()
@@ -760,7 +818,8 @@ impl ExtensionsView {
                     .child("Not on this platform"),
             ),
         };
-        let fields = (&l.id, &*l.name, l.description.as_deref(), None);
+        let image = entry.icon.clone().map(ImageSource::from);
+        let fields = (&l.id, &*l.name, l.description.as_deref(), None, image);
         self.row(("ext-listing", ix).into(), selected, fields, trail, cx)
     }
 
@@ -926,14 +985,22 @@ impl ExtensionsView {
     fn hero(&self, subject: &Subject, cx: &Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let entries = self.entries();
-        let (id, name, description, icon) = match subject {
+        let (id, name, description, icon, image) = match subject {
             Subject::Installed(_, ext) => {
                 let m = &ext.manifest;
-                (&m.id, &m.name, m.description.as_deref(), panel_icon(m))
+                let image = installed_icon(ext).map(ImageSource::from);
+                (
+                    &m.id,
+                    &m.name,
+                    m.description.as_deref(),
+                    panel_icon(m),
+                    image,
+                )
             }
             Subject::Listed(entry) => {
                 let l = &entry.listing;
-                (&l.id, &l.name, l.description.as_deref(), None)
+                let image = entry.icon.clone().map(ImageSource::from);
+                (&l.id, &l.name, l.description.as_deref(), None, image)
             }
         };
         let update = match subject {
@@ -1017,7 +1084,7 @@ impl ExtensionsView {
         h_flex()
             .gap_4()
             .items_center()
-            .child(monogram(id, name, icon, 64., cx))
+            .child(monogram(id, name, icon, image, 64., cx))
             .child(
                 v_flex()
                     .flex_1()
@@ -1358,6 +1425,7 @@ mod tests {
                 packages: packages.collect::<BTreeMap<_, _>>(),
             },
             from: None,
+            icon: None,
         }
     }
 
