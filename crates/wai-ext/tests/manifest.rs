@@ -435,17 +435,18 @@ fn api_versions() {
     assert!(with_api("\"1.21\"", "").is_ok());
     assert!(with_api("\"1.22\"", "").is_ok());
     assert!(with_api("\"1.23\"", "").is_ok());
-    let newer = with_api("\"1.24\"", "").unwrap_err();
+    assert!(with_api("\"1.24\"", "").is_ok());
+    let newer = with_api("\"1.25\"", "").unwrap_err();
     assert_eq!(
         newer.to_string(),
-        "Go Tools needs a newer wai (extension API 1.24; this wai has 1.23)"
+        "Go Tools needs a newer wai (extension API 1.25; this wai has 1.24)"
     );
     // Even when the newer API's fields would fail the strict parse.
     assert_eq!(
         with_api("\"2.0\"", "\nfuture = true\n")
             .unwrap_err()
             .to_string(),
-        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.23)"
+        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.24)"
     );
     // Numeric, not lexical: 1.100 is newer than 1.20, and 1.9 older.
     assert!(matches!(
@@ -682,13 +683,13 @@ fn mentions_permission_parses() {
 }
 
 #[test]
-fn api_is_1_23() {
-    assert_eq!(API, "1.23");
+fn api_is_1_24() {
+    assert_eq!(API, "1.24");
     let with_api = |api: &str| parse(&format!("api = \"{api}\"\n{FULL}"));
-    assert!(with_api("1.23").is_ok());
+    assert!(with_api("1.24").is_ok());
     assert_eq!(
-        with_api("1.24").unwrap_err().to_string(),
-        "Go Tools needs a newer wai (extension API 1.24; this wai has 1.23)"
+        with_api("1.25").unwrap_err().to_string(),
+        "Go Tools needs a newer wai (extension API 1.25; this wai has 1.24)"
     );
 }
 
@@ -715,7 +716,7 @@ fn sync_files_need_api_1_23() {
     }
     // Newer than this wai: refused as too new, like any newer manifest.
     assert!(matches!(
-        synced(Some("1.24"), r#"["config.json"]"#),
+        synced(Some("1.25"), r#"["config.json"]"#),
         Err(ManifestError::TooOld { .. })
     ));
     // No [sync]: nothing synced.
@@ -912,4 +913,45 @@ fn requirement_probe_finds_a_command_and_an_app() {
         };
         assert!(requires.probe()[0].found.is_some());
     }
+}
+
+fn iconed(api: Option<&str>, icon: &str) -> Result<Manifest, ManifestError> {
+    let api = api.map(|a| format!("api = \"{a}\"\n")).unwrap_or_default();
+    parse(&format!(
+        "{api}id = \"x\"\nname = \"X\"\nversion = \"1\"\nicon = {icon:?}\n"
+    ))
+}
+
+#[test]
+fn icon_needs_api_1_24() {
+    assert_eq!(
+        iconed(Some("1.24"), "icon.png").unwrap().icon.as_deref(),
+        Some("icon.png")
+    );
+    for api in [None, Some("1.0"), Some("1.23")] {
+        assert_eq!(
+            iconed(api, "icon.png").unwrap_err(),
+            ManifestError::Unknown("icon needs api = \"1.24\" or later".into()),
+            "{api:?}"
+        );
+    }
+    assert!(matches!(
+        iconed(Some("1.25"), "icon.png"),
+        Err(ManifestError::TooOld { .. })
+    ));
+    assert_eq!(parse(FULL).unwrap().icon, None);
+}
+
+#[test]
+fn icon_must_be_a_png_inside() {
+    for bad in ["../icon.png", "/abs/icon.png", "icon.svg", "icon", ""] {
+        assert_eq!(
+            iconed(Some("1.24"), bad).unwrap_err(),
+            ManifestError::Unknown(format!(
+                "icon {bad:?} must be a relative path to a .png inside the extension"
+            )),
+            "{bad}"
+        );
+    }
+    assert!(iconed(Some("1.24"), "assets/icon.png").is_ok());
 }
