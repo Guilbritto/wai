@@ -1348,7 +1348,7 @@ mod tests {
     use super::{tick_period, until_next_tick};
     use crate::chat::PromptTyping;
     use gpui_kit::component::WindowExt as _;
-    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         ElementId, Entity, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
         TestAppContext, VisualTestContext, point, px, size,
@@ -5094,6 +5094,8 @@ mod tests {
     #[cfg(unix)] // `cat` is the shell
     #[gpui_kit::test]
     fn the_terminal_takes_the_chats_place(cx: &mut TestAppContext) {
+        use gpui_kit::test::TestQueryExt as _;
+
         cx.executor().allow_parking(); // the fake agent and the shell are real processes
         let (workspace, cx) = open(cx, fake_settings(""));
         let session = start_session(&workspace, cx);
