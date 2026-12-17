@@ -1,7 +1,8 @@
 <!--
-  Folder shape from the Material Icon Theme logo (logo.svg)
+  Folder shape from the Material Icon Theme logo (logo.svg) by Philipp Kief,
+  publisher Material Extensions, licensed CC BY 4.0:
+  https://creativecommons.org/licenses/by/4.0/
   https://github.com/PKief/vscode-material-icon-theme
-  MIT License, Copyright (c) 2025 Material Extensions
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
 <defs><linearGradient id="t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#22c0b0"/><stop offset="1" stop-color="#0a7a88"/></linearGradient></defs>
