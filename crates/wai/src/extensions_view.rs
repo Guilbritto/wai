@@ -1752,6 +1752,20 @@ pub(crate) mod tests {
         assert!(list[0].enabled && !list[1].enabled);
     }
 
+    /// Details shows the README when the folder has one, else the description.
+    #[gpui_kit::test]
+    fn details_show_the_readme(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN, OTHER]);
+        let readme = "# Sample\n\nWhat it does\n\n![Panel](docs/panel.png)\n";
+        std::fs::write(config.join("extensions/sample/README.md"), readme).unwrap();
+        let (_, _, cx) = shown(&config, cx);
+        assert!(shows("ext-readme", cx));
+        click(("ext-row", 1usize), cx);
+        assert!(!shows("ext-readme", cx), "no README, the description");
+    }
+
     /// Review Focus 4: the search keeps the matching rows, each with its store index.
     #[gpui_kit::test]
     fn search_filters_rows(cx: &mut TestAppContext) {

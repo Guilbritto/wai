@@ -1,6 +1,6 @@
 //! The Extensions page: the list on the left, the selected extension's page on the right.
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -8,6 +8,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -209,6 +210,55 @@ pub(super) fn installed_icon(ext: &Installed) -> Option<PathBuf> {
         .ok()?;
     // png_size also wants the file's length; the first 24 bytes are all it reads.
     (head.starts_with(b"\x89PNG\r\n\x1a\n") && &head[12..16] == b"IHDR").then_some(path)
+}
+
+/// A larger README is not shown.
+const MAX_README_BYTES: u64 = 256 * 1024;
+
+/// The extension's README.md without its title line, when it is a regular file (not a symlink)
+/// within `MAX_README_BYTES`.
+// ponytail: read on every render, like the icon and requirements; cache if the page gets heavy.
+fn installed_readme(ext: &Installed) -> Option<String> {
+    let path = ext.dir.join("README.md");
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_README_BYTES {
+        return None;
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    Some(readme_body(&text).to_string())
+}
+
+/// The README after its leading `# ` title, which the hero already shows with the icon.
+fn readme_body(text: &str) -> &str {
+    let text = text.trim_start();
+    match text.strip_prefix("# ") {
+        Some(title) => title.split_once('\n').map_or("", |(_, body)| body),
+        None => text,
+    }
+}
+
+/// A README image inside the extension's folder: a relative path without `..`. A URL or an
+/// absolute path is not loaded, so a README never makes wai fetch or read anything else.
+fn readme_image(dir: &Path, uri: &str) -> Option<PathBuf> {
+    let rel = Path::new(uri);
+    let inside = (rel.components()).all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    (!uri.is_empty() && !uri.contains(':') && inside).then(|| dir.join(rel))
+}
+
+/// The README as Markdown, its images from the extension's folder; links open only on the web.
+fn readme_view(ext: &Installed, text: String) -> TextView {
+    let dir = ext.dir.clone();
+    TextView::markdown(
+        SharedString::from(format!("ext-readme: {}", ext.manifest.id.as_str())),
+        text,
+    )
+    .text_sm()
+    .image_source(move |uri| ImageSource::from(readme_image(&dir, uri).unwrap_or_default()))
+    .on_link_click(|url, _, _, cx| {
+        if wai_ext::panel::web_url(url) {
+            cx.open_url(url);
+        }
+    })
 }
 
 /// The icon of the extension's first panel, when it is a bundled Lucide one.
@@ -1270,13 +1320,22 @@ impl ExtensionsView {
             .unwrap_or_default();
         let requirements = ext.map(|ext| self.requirement_rows(ext, cx));
         let requirements = requirements.unwrap_or_default();
+        let about = match ext.and_then(|ext| Some((ext, installed_readme(ext)?))) {
+            Some((ext, readme)) => div()
+                .debug_selector(|| "ext-readme".into())
+                .child(readme_view(ext, readme))
+                .into_any_element(),
+            None => div()
+                .text_sm()
+                .text_color(theme.foreground)
+                .child(
+                    description.map_or("No description.".into(), |d| clamp(d, DESCRIPTION_CHARS)),
+                )
+                .into_any_element(),
+        };
         v_flex()
             .gap_4()
-            .child(v_flex().gap_1().child(heading("About", cx)).child(
-                div().text_sm().text_color(theme.foreground).child(
-                    description.map_or("No description.".into(), |d| clamp(d, DESCRIPTION_CHARS)),
-                ),
-            ))
+            .child(v_flex().gap_1().child(heading("About", cx)).child(about))
             .when(!plugins.is_empty(), |el| {
                 el.child(
                     v_flex()
@@ -1507,5 +1566,32 @@ mod tests {
             listing_for(&ext.manifest.id, &newer).map(|e| e.listing.version.as_str()),
             Some("1.1.0")
         );
+    }
+
+    #[test]
+    fn readme_body_drops_the_title() {
+        let text = "\n# <img src=\"icon.png\" width=\"32\"> S\r\n\nWhat it is\n";
+        assert_eq!(readme_body(text), "\nWhat it is\n");
+        assert_eq!(readme_body("Intro\n# Later\n"), "Intro\n# Later\n");
+        assert_eq!(readme_body("# Only a title"), "");
+    }
+
+    #[test]
+    fn readme_images_stay_in_the_folder() {
+        let dir = Path::new("/x/s");
+        let at = |uri| readme_image(dir, uri);
+        assert_eq!(at("docs/panel.png"), Some(dir.join("docs/panel.png")));
+        assert_eq!(at("./icon.png"), Some(dir.join("icon.png")));
+        for uri in [
+            "",
+            "../y/a.png",
+            "docs/../../a.png",
+            "/etc/a.png",
+            "https://e.com/a.png",
+            "data:image/png;base64,AA",
+            "file:///a.png",
+        ] {
+            assert_eq!(at(uri), None, "{uri}");
+        }
     }
 }

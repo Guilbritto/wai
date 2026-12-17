@@ -882,7 +882,7 @@ A package is a `.tar.gz` with `wai-extension.toml` at its root (a leading `./` i
 
 The official index requires both; a release without them still publishes, with a warning.
 - **Icon:** `icon = "icon.png"` in the manifest (API 1.24), a PNG of 256×256, at most 256 KB.
-- **README.md:** starts with `# <img src="icon.png" width="32"> <name>`, then the description and a hero screenshot, then the sections `## What it does`, `## How to use it`, `## Settings` (only with `contributes.settings`), `## Requirements` and `## Permissions`. It needs at least one image. Keep the screenshots in `docs/`: the package does not carry that folder.
+- **README.md:** starts with `# <img src="icon.png" width="32"> <name>`, then the description and a hero screenshot, then the sections `## What it does`, `## How to use it`, `## Settings` (only with `contributes.settings`), `## Requirements` and `## Permissions`. It needs at least one image. Keep the screenshots in `docs/` as `.png`, linked by a relative path. wai shows the README on the extension's Details, its images read from the installed folder only (never a URL), so the package carries the images it names.
 
 ### Releasing with the shared workflow
 
@@ -911,7 +911,7 @@ git tag v0.2.0 && git push origin v0.2.0
 The workflow:
 - fails unless the tag ends in `v<version>`, the manifest's version;
 - when `process.command` is a path (`bin/x`), builds the Go program in the extension's folder (its `go.mod` there) for the six platforms with `CGO_ENABLED=0`, one package each; otherwise it makes one `any` package;
-- packs the manifest, `README*`, `LICENSE*`, the program, the panels' `.svg` icons, the `contributes.themes` files, and the `contributes.icon_themes` files with the icons they name. Anything else the extension reads at run time must be embedded in the program (Go's `embed`), or you build the packages yourself (below);
+- packs the manifest, `README*`, `LICENSE*`, the program, the panels' `.svg` icons, the `contributes.themes` files, the `contributes.icon_themes` files with the icons they name, and the `.png`/`.svg` images the README names by a relative path. Anything else the extension reads at run time must be embedded in the program (Go's `embed`), or you build the packages yourself (below);
 - publishes a GitHub release with the packages, the icon as `<id>-<version>-icon.png`, `SHA256SUMS.txt` and `index-entry.toml`, the entry to paste into an index (it has the `icon =` line pointing at that asset);
 - warns, without failing, when the manifest has no icon or the README is missing or has no image.
 
@@ -919,7 +919,7 @@ The workflow:
 
 ```sh
 mkdir -p stage/bin
-cp wai-extension.toml README.md LICENSE stage/
+cp -R wai-extension.toml README.md LICENSE icon.png docs stage/
 cp target/aarch64-apple-darwin/release/my-extension stage/bin/
 tar -czf my-extension-0.2.0-darwin-arm64.tar.gz -C stage .
 shasum -a 256 my-extension-0.2.0-darwin-arm64.tar.gz
