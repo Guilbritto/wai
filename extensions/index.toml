@@ -7,227 +7,227 @@
 [[extensions]]
 id = "wai-usage"
 name = "Usage"
-version = "0.3.0"
+version = "0.3.1"
 description = "Your Claude plan's usage limits in the bottom bar"
 repository = "https://github.com/Guilbritto/wai-usage"
-icon = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.0/wai-usage-0.3.0-icon.png"
+icon = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.1/wai-usage-0.3.1-icon.png"
 
 [extensions.packages.darwin-arm64]
-url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.0/wai-usage-0.3.0-darwin-arm64.tar.gz"
-sha256 = "43dc90e8afabbb9abcf7be05f3bc5907fe90caa579f85a950c22a3d6ac34c1e2"
+url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.1/wai-usage-0.3.1-darwin-arm64.tar.gz"
+sha256 = "4334597420148018e9ab2e3f5451b315139beb87d05508a401486649960cf838"
 
 [extensions.packages.darwin-x64]
-url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.0/wai-usage-0.3.0-darwin-x64.tar.gz"
-sha256 = "47ededff2f05af86fb90f82491d13d575836c25ba71b140b365d7924f878d7c0"
+url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.1/wai-usage-0.3.1-darwin-x64.tar.gz"
+sha256 = "342e8948b55d2ab52dd258d5672b414d895442782334b3f34f51cbd570857075"
 
 [extensions.packages.linux-arm64]
-url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.0/wai-usage-0.3.0-linux-arm64.tar.gz"
-sha256 = "7878f881f5ceaac022000259defad6492bb502ccdc38f3672c5ead1d74773452"
+url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.1/wai-usage-0.3.1-linux-arm64.tar.gz"
+sha256 = "066e0a5c54a596add2304af665cc89fd180c005495af6cb9458ac948097aa1e4"
 
 [extensions.packages.linux-x64]
-url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.0/wai-usage-0.3.0-linux-x64.tar.gz"
-sha256 = "c0ca0d2fd6517e3878bd58953c5dea523a3fe64662864a2535b7be28db6de95e"
+url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.1/wai-usage-0.3.1-linux-x64.tar.gz"
+sha256 = "1483a72d6b537a86b5380867a69173aea0d088dfd39ef057dbc57f303816c4a0"
 
 [extensions.packages.windows-arm64]
-url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.0/wai-usage-0.3.0-windows-arm64.tar.gz"
-sha256 = "23be81d7db394f3ff8d63d6709861acb61ebc5881cd0b6a55b5099b4d05423d7"
+url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.1/wai-usage-0.3.1-windows-arm64.tar.gz"
+sha256 = "d6aafff479cb6c45315790b94f86146f4e5b60cf44860c90e1f0e8c3865b2870"
 
 [extensions.packages.windows-x64]
-url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.0/wai-usage-0.3.0-windows-x64.tar.gz"
-sha256 = "12bed02b34adf364c1f8e9385fb4da57acc0df7c925571089f8be712035e8881"
+url = "https://github.com/Guilbritto/wai-usage/releases/download/v0.3.1/wai-usage-0.3.1-windows-x64.tar.gz"
+sha256 = "a21debef03c667a0d0389d46dbbc2e56d8817bdfbc9b3b0fa41173670bc601e3"
 
 [[extensions]]
 id = "wai-rotinas"
 name = "Rotinas"
-version = "0.3.0"
+version = "0.3.1"
 description = "Runs your own scripts on a schedule from rotinas.toml and tells you when their output changes"
 repository = "https://github.com/Guilbritto/wai"
-icon = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.0/wai-rotinas-0.3.0-icon.png"
+icon = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.1/wai-rotinas-0.3.1-icon.png"
 
 [extensions.packages.darwin-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.0/wai-rotinas-0.3.0-darwin-arm64.tar.gz"
-sha256 = "5984a004897acb1e3800e1435ec9c1aedc89db9918de20cf4d8496ac4dbb0169"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.1/wai-rotinas-0.3.1-darwin-arm64.tar.gz"
+sha256 = "a388a4f7b79f4e70cc15d5ccfd2ecef48431bee1726ce31e5fb9a57373a2ccaa"
 
 [extensions.packages.darwin-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.0/wai-rotinas-0.3.0-darwin-x64.tar.gz"
-sha256 = "a8786bdb5247249c22aee6f5b231a4bb97acad1164cfc86bcda0a1d591f62c68"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.1/wai-rotinas-0.3.1-darwin-x64.tar.gz"
+sha256 = "5e0fe68ed2e0908ed6ca2b5b89c330e723154201d2fe61e681436dff68b31231"
 
 [extensions.packages.linux-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.0/wai-rotinas-0.3.0-linux-arm64.tar.gz"
-sha256 = "b39c6465415ef11e9c13bd59baec84407821348fa4164bc91eaf5e42509d8bc0"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.1/wai-rotinas-0.3.1-linux-arm64.tar.gz"
+sha256 = "ddc3e7f08049c89ab7e27ca1c7d140b54d07098cbd28bba9290ccbbe030daf5f"
 
 [extensions.packages.linux-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.0/wai-rotinas-0.3.0-linux-x64.tar.gz"
-sha256 = "6a1466070fda48dbd57001a8911cfa5a0095298513f164f9d8c61783c2bd149e"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.1/wai-rotinas-0.3.1-linux-x64.tar.gz"
+sha256 = "1fdf6b6669933a6126111cfd87976d4c72baf6b077d0a2a284a9e63afe061d6a"
 
 [extensions.packages.windows-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.0/wai-rotinas-0.3.0-windows-arm64.tar.gz"
-sha256 = "9d46efd7ef3e41be92b3fbdad27cb0620fe0a44e548c26e6f245416670a79f48"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.1/wai-rotinas-0.3.1-windows-arm64.tar.gz"
+sha256 = "722c74a629c61a77951166bc55c6185132e07865d4e63cbf114bc79231561ce1"
 
 [extensions.packages.windows-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.0/wai-rotinas-0.3.0-windows-x64.tar.gz"
-sha256 = "78af8593f97e2936019aeb3b4ba8798b6552fa289c464cd13fa226c290b4dfde"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-rotinas-v0.3.1/wai-rotinas-0.3.1-windows-x64.tar.gz"
+sha256 = "9827fb0d0a733f9fbea6133bc133e50fc99acadca5d4558ce5fcad9af49838d5"
 
 [[extensions]]
 id = "wai-familiar"
 name = "Familiar"
-version = "0.17.0"
+version = "0.17.1"
 description = "A small pet that walks in a dock at the foot of the sidebar, grows with your agents' finished turns, evolves, talks in a personality Claude writes from its stats, and answers @<name> in a background session, acting in wai through tools of its own"
 repository = "https://github.com/Guilbritto/wai"
-icon = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.0/wai-familiar-0.17.0-icon.png"
+icon = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.1/wai-familiar-0.17.1-icon.png"
 
 [extensions.packages.darwin-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.0/wai-familiar-0.17.0-darwin-arm64.tar.gz"
-sha256 = "cca75339b3b6c9ee088a5b6757d0e95604137be1eb531b4650f1fbdc16137efe"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.1/wai-familiar-0.17.1-darwin-arm64.tar.gz"
+sha256 = "ce7df72bd05548cef7921659da0c19b140df7af3b4608bc499a5ceaa01c8a24f"
 
 [extensions.packages.darwin-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.0/wai-familiar-0.17.0-darwin-x64.tar.gz"
-sha256 = "9a18accc792cd7440c469acb741c6ec0c5c7de6a04a77089a2a2701fd31cea3f"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.1/wai-familiar-0.17.1-darwin-x64.tar.gz"
+sha256 = "453269ec3eed284ea6cb3ed89abd9bb77b2b2df19cf2daf67694e2f7dd81140a"
 
 [extensions.packages.linux-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.0/wai-familiar-0.17.0-linux-arm64.tar.gz"
-sha256 = "fe01b6d22a09267ef4132bf5d309a89f76081451a7ba77f426945d21a1a8ebeb"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.1/wai-familiar-0.17.1-linux-arm64.tar.gz"
+sha256 = "8409ef4369977d11fb4ad613031348357bb50f57253c1979177ebed0cca3c117"
 
 [extensions.packages.linux-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.0/wai-familiar-0.17.0-linux-x64.tar.gz"
-sha256 = "6fe25ddd931755335e8f9f8a44df7966ff272906922b7e7c1389b74d83bc7960"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.1/wai-familiar-0.17.1-linux-x64.tar.gz"
+sha256 = "20ceecb5d2b683591646205c0833da09022c07909526a26bf9d729cd68f2de5f"
 
 [extensions.packages.windows-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.0/wai-familiar-0.17.0-windows-arm64.tar.gz"
-sha256 = "75fdc14cd07e2bc237971a2d7523f0aeee94bebb94857834639b59fc1304e4f3"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.1/wai-familiar-0.17.1-windows-arm64.tar.gz"
+sha256 = "d7099ee380eb62e3506db9d0e2b9fa83b41ee87144d09693be2d8b28f508e10a"
 
 [extensions.packages.windows-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.0/wai-familiar-0.17.0-windows-x64.tar.gz"
-sha256 = "d3f80b66e3235dbb593abd247772fc788e2a1675324d05284ff740584ccc61c7"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-familiar-v0.17.1/wai-familiar-0.17.1-windows-x64.tar.gz"
+sha256 = "71617ce25bdab2e61d35a79f9af8dc2b539d3d320458a8643a0670a084123292"
 
 [[extensions]]
 id = "wai-navegador"
 name = "Navegador"
-version = "0.3.0"
+version = "0.3.1"
 description = "Gives agents a browser: Playwright's MCP server, started with npx"
 repository = "https://github.com/Guilbritto/wai"
-icon = "https://github.com/Guilbritto/wai/releases/download/wai-navegador-v0.3.0/wai-navegador-0.3.0-icon.png"
+icon = "https://github.com/Guilbritto/wai/releases/download/wai-navegador-v0.3.1/wai-navegador-0.3.1-icon.png"
 
 [extensions.packages.any]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-navegador-v0.3.0/wai-navegador-0.3.0-any.tar.gz"
-sha256 = "c184aae3fbfe507009682b000920bed67babbbcda2597cf22cb7a594a8015ee1"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-navegador-v0.3.1/wai-navegador-0.3.1-any.tar.gz"
+sha256 = "d7d0bae5924334f30d72e09cffb4346000c72f1865a164425c323ae0d0423245"
 
 [[extensions]]
 id = "wai-1password"
 name = "1Password"
-version = "0.3.0"
+version = "0.3.1"
 description = "Gives agents your 1Password Environments (names, never values) and a vault of their own for disposable dev and staging logins"
 repository = "https://github.com/Guilbritto/wai"
-icon = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.0/wai-1password-0.3.0-icon.png"
+icon = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.1/wai-1password-0.3.1-icon.png"
 
 [extensions.packages.darwin-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.0/wai-1password-0.3.0-darwin-arm64.tar.gz"
-sha256 = "a1fab69eb3c036c3329df54e0237ab28d86b11ad3b22222d827bc9df1dcd8624"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.1/wai-1password-0.3.1-darwin-arm64.tar.gz"
+sha256 = "8925a427c8a26de52499dc07c964b6a536b449d88391b86e3356127e844e8e67"
 
 [extensions.packages.darwin-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.0/wai-1password-0.3.0-darwin-x64.tar.gz"
-sha256 = "3b3c1c78bc6c86f53886537679f1db06d6efd1a662e242a5575f0cf7895127d2"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.1/wai-1password-0.3.1-darwin-x64.tar.gz"
+sha256 = "ca2102f1193f87d306ff3f8d30a71908368d2f5b81e834e32b248a5aaa25bd07"
 
 [extensions.packages.linux-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.0/wai-1password-0.3.0-linux-arm64.tar.gz"
-sha256 = "5926329d8a6745a4623b210c28c8ec339907c553d73b96e17e2d281fcd2d92fc"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.1/wai-1password-0.3.1-linux-arm64.tar.gz"
+sha256 = "67802b4b67cfde2f2171f56245b128ce6f8b12cd130574bc29c262312b95706c"
 
 [extensions.packages.linux-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.0/wai-1password-0.3.0-linux-x64.tar.gz"
-sha256 = "b58da4a2de419f2c1ff0036eb389653f8a708427e82c7f19aa9468ddb9fdad22"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.1/wai-1password-0.3.1-linux-x64.tar.gz"
+sha256 = "da90bc5029e0a42ecae8da9d74bf6d735773c036c3f20efeb670cb866b8cf6ab"
 
 [extensions.packages.windows-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.0/wai-1password-0.3.0-windows-arm64.tar.gz"
-sha256 = "0263ec2598cf7a4d68eaa01c6f438978059345386971f11014644d5d0441e4e1"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.1/wai-1password-0.3.1-windows-arm64.tar.gz"
+sha256 = "f9ce3915124a25b2122fbfa7c23e854816f9621b7a0498cec310cab48f2337d6"
 
 [extensions.packages.windows-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.0/wai-1password-0.3.0-windows-x64.tar.gz"
-sha256 = "e62f83026e06bcdd3dcdc10faf3c0b1fda4475b09a664976a3a120aa5dd48d2a"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-1password-v0.3.1/wai-1password-0.3.1-windows-x64.tar.gz"
+sha256 = "1d496282bbb348c96e2b99c9a6704eb22e4d11478568f89f5324ad7b331a4998"
 
 [[extensions]]
 id = "wai-remoto"
 name = "Remoto"
-version = "0.2.0"
+version = "0.2.1"
 description = "Follow and drive your sessions from your phone, through a Tailscale tunnel"
 repository = "https://github.com/Guilbritto/wai"
-icon = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.0/wai-remoto-0.2.0-icon.png"
+icon = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.1/wai-remoto-0.2.1-icon.png"
 
 [extensions.packages.darwin-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.0/wai-remoto-0.2.0-darwin-arm64.tar.gz"
-sha256 = "b794162bfd95f94fb2ede7cf00358f5a4aad0dd3bbccdb65df1214910979f0f0"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.1/wai-remoto-0.2.1-darwin-arm64.tar.gz"
+sha256 = "5168434a0f2c2fb91e048142ce15c49796f315d6ed733c6bf696103ce7fd8f7b"
 
 [extensions.packages.darwin-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.0/wai-remoto-0.2.0-darwin-x64.tar.gz"
-sha256 = "0dc44a725edbedb9e980f245336779ae06bc8b6aa61a72aad3dfc5962bf8f982"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.1/wai-remoto-0.2.1-darwin-x64.tar.gz"
+sha256 = "193e769862ec11308487e8f3df2ecd6a25a1e3e8bd6d4534c68342e96cda7e30"
 
 [extensions.packages.linux-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.0/wai-remoto-0.2.0-linux-arm64.tar.gz"
-sha256 = "fbd979646a0275fe7a5b547861f4c59b9e1950b18621837020a742d4dedf60cd"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.1/wai-remoto-0.2.1-linux-arm64.tar.gz"
+sha256 = "d4acc9e38e69793b27a103934d5d3d4ccfbd34490731aeab7371e302c7eb2160"
 
 [extensions.packages.linux-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.0/wai-remoto-0.2.0-linux-x64.tar.gz"
-sha256 = "b91d67d1cd322e1bd0907c72ed014eaaf6fcf240f3dac669e1527a2a29aa9d40"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.1/wai-remoto-0.2.1-linux-x64.tar.gz"
+sha256 = "316c04697d5c06d1a1bd046dcbef15f52c75fb0cdbc70aadaa0df01d1529a6f2"
 
 [extensions.packages.windows-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.0/wai-remoto-0.2.0-windows-arm64.tar.gz"
-sha256 = "99462a8dde6dd5785ef9f77c772e434c9fe7b5bc4b749202e89684f94ed430bb"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.1/wai-remoto-0.2.1-windows-arm64.tar.gz"
+sha256 = "79949514ef6ab769790394c3b20002319bf019419a06efeea0de8bb9c348d9f7"
 
 [extensions.packages.windows-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.0/wai-remoto-0.2.0-windows-x64.tar.gz"
-sha256 = "4d2bafc720b13819e4d006ed7a329039937c31a7eaf7d63c0ff1234cfa51ef83"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-remoto-v0.2.1/wai-remoto-0.2.1-windows-x64.tar.gz"
+sha256 = "3c490530136cbd07869c4d851484e78c406acc9c38a67d45688e50c1da83e582"
 
 [[extensions]]
 id = "wai-catppuccin"
 name = "Catppuccin"
-version = "0.2.0"
+version = "0.2.1"
 description = "The Catppuccin themes: Latte, Frapp\u00e9, Macchiato and Mocha"
 repository = "https://github.com/Guilbritto/wai"
-icon = "https://github.com/Guilbritto/wai/releases/download/wai-catppuccin-v0.2.0/wai-catppuccin-0.2.0-icon.png"
+icon = "https://github.com/Guilbritto/wai/releases/download/wai-catppuccin-v0.2.1/wai-catppuccin-0.2.1-icon.png"
 
 [extensions.packages.any]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-catppuccin-v0.2.0/wai-catppuccin-0.2.0-any.tar.gz"
-sha256 = "7a37dce8223d48dbb749e6c28806402257127e3b47da274d956414dff8345d0f"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-catppuccin-v0.2.1/wai-catppuccin-0.2.1-any.tar.gz"
+sha256 = "549dc6e0f76acb672e2059cf7fc6781855b6daae4bb33d8560e0d46c8ba48a14"
 
 [[extensions]]
 id = "wai-material-icons"
 name = "Material Icon Theme"
-version = "0.2.0"
+version = "0.2.1"
 description = "Material Icon Theme file and folder icons in Files and Search"
 repository = "https://github.com/Guilbritto/wai"
-icon = "https://github.com/Guilbritto/wai/releases/download/wai-material-icons-v0.2.0/wai-material-icons-0.2.0-icon.png"
+icon = "https://github.com/Guilbritto/wai/releases/download/wai-material-icons-v0.2.1/wai-material-icons-0.2.1-icon.png"
 
 [extensions.packages.any]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-material-icons-v0.2.0/wai-material-icons-0.2.0-any.tar.gz"
-sha256 = "338c185dc2fe30d9e81161fd994ed4894f8e5431e2cd2d2fc6db72fd5e8f7da5"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-material-icons-v0.2.1/wai-material-icons-0.2.1-any.tar.gz"
+sha256 = "b44973091e492c64c74dc630ce6cd4d737095e99a12cffc43366525fe162f215"
 
 [[extensions]]
 id = "wai-sistema"
 name = "Sistema"
-version = "0.2.0"
+version = "0.2.1"
 description = "Your computer's CPU and memory use in the bottom bar"
 repository = "https://github.com/Guilbritto/wai"
-icon = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.0/wai-sistema-0.2.0-icon.png"
+icon = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.1/wai-sistema-0.2.1-icon.png"
 
 [extensions.packages.darwin-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.0/wai-sistema-0.2.0-darwin-arm64.tar.gz"
-sha256 = "f9ffb0ff356309488fe97ebe074daa00ca79868b0fee88de92747e428d08de84"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.1/wai-sistema-0.2.1-darwin-arm64.tar.gz"
+sha256 = "3581ec07e1d27b18cd6794766faaeb1d6d71f8ce490f6696fb96d17f7af47442"
 
 [extensions.packages.darwin-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.0/wai-sistema-0.2.0-darwin-x64.tar.gz"
-sha256 = "bf721094a63b2e6adc4155acc9e6f475cea5044d694c25316f8f99f426f82400"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.1/wai-sistema-0.2.1-darwin-x64.tar.gz"
+sha256 = "115564fdbd28bbe3d157ce7c024d5be505368e1f8a1f5f9a977cef5200c90a55"
 
 [extensions.packages.linux-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.0/wai-sistema-0.2.0-linux-arm64.tar.gz"
-sha256 = "e60cdc20c272fafa8201f79d0f561eefdb4e7d430190295edeb61aaad2c1e143"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.1/wai-sistema-0.2.1-linux-arm64.tar.gz"
+sha256 = "32553e51d726bf3ef058351407711634dbff902b6598fa85f0490ed1962afaa8"
 
 [extensions.packages.linux-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.0/wai-sistema-0.2.0-linux-x64.tar.gz"
-sha256 = "cda55a0c9cee519d0c818e38449fc0b7fe83232701bb5c6dbc03172fce7bc571"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.1/wai-sistema-0.2.1-linux-x64.tar.gz"
+sha256 = "af64b3f9e9926fc11459a1ffd107c300a8b53c6df0d53954709b762462cf43f3"
 
 [extensions.packages.windows-arm64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.0/wai-sistema-0.2.0-windows-arm64.tar.gz"
-sha256 = "3e300249267d91b008a576e5909cfcf16dca430859aabba929376ec07f065ded"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.1/wai-sistema-0.2.1-windows-arm64.tar.gz"
+sha256 = "8d46a5af5df3ae4047b577f728acd9d75b5fc558c1bffd9dc2d6ecedb256d6a1"
 
 [extensions.packages.windows-x64]
-url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.0/wai-sistema-0.2.0-windows-x64.tar.gz"
-sha256 = "424626ba0bbdf93dfe54c4f3029c6b2df540fb4e1ad10d62da1fc827b7b93b8b"
+url = "https://github.com/Guilbritto/wai/releases/download/wai-sistema-v0.2.1/wai-sistema-0.2.1-windows-x64.tar.gz"
+sha256 = "5e997663bd1aebd133452c958614dcbf6fa24b7d6bed6a038dc51940c2c3165e"
