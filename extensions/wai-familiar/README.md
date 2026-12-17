@@ -1,21 +1,33 @@
-# wai-familiar (formerly Bichinho)
+# <img src="icon.png" width="32"> Familiar
 
-A small pet that walks in a dock at the foot of the sidebar. It hatches from an egg, grows with your agents' finished turns, reacts to the focused session, and talks like an assistant with a temperament rolled from its stats.
+A small pet that walks in a dock at the foot of the sidebar, grows with your agents' finished turns, evolves, talks in a personality Claude writes from its stats, and answers @<name> in a background session, acting in wai through tools of its own
 
-## Build and install
+![The dock at the foot of the sidebar, with the pet and a bubble](docs/dock.png)
+
+## What it does
+
+A small pet that walks in a dock at the foot of the sidebar (formerly Bichinho). It hatches from an egg, grows with your agents' finished turns, reacts to the focused session, and talks like an assistant with a temperament rolled from its stats. The pet walks in the dock at the foot of the sidebar, so it only shows while the sidebar is open. **Open card** (or the paw in the activity bar) opens its card in the sidebar: your pending commitments, PR fixes, stats, memories, renaming, the collection and your pets.
+
+State lives in `pet.json` in the extension's data folder (`<config>/extension-data/wai-familiar/`).
+
+## How to use it
+
+### Install
 
 ```sh
 cd extensions/wai-familiar
 go build -o bin/wai-familiar .
 ```
 
-Then in wai: Extensions, install from folder, pick this folder, and review the consent (`process`, `panels`, `sessions:read`, `sessions:content`, `sessions:control`, `mentions`, `events:wai-waycarbon`). It needs a wai with extension API 1.16.
+Then in wai: Extensions, install from folder, pick this folder, and review the consent (the nine permissions listed below).
 
-## Moving over from Bichinho
+### Moving over from Bichinho
 
 Install Familiar, then remove Bichinho. On its first start Familiar copies `pet.json` from Bichinho's data folder (`<config>/extension-data/wai-bichinho/`) when it has none of its own; the old file is left in place. Bichinho's hidden sessions reappear in the sidebar once it is removed.
 
-## Playing
+Pets from 0.3.x keep working: their old species become the closest line of the new dex (Tatu to Gotinha, Sapo to Larvinha, and so on). Pets of the lines 0.5.0 replaced become their successors: Monstro da ferrugem to Kobold, Verme púrpura to Beholder, Sleipnir to Fada, Tarrasque to Tiamat and Singularidade to Goblin.
+
+### Playing
 
 - **The egg.** The first one is free: pick **Hatch** in the pet's ⋯ menu. You get another egg every 25 finished turns, up to 3. Hatching a new one moves the current pet to **Your pets**; nothing is ever deleted.
 - **Rarity.** An egg is Common (60%), Uncommon (25%), Rare (10%), Epic (4%) or Legendary (1%), shown by the level badge's colour, and one in 40 is shiny (✦). Rarer pets roll higher stats.
@@ -32,24 +44,52 @@ Install Familiar, then remove Bichinho. On its first start Familiar copies `pet.
 - **Memories.** It keeps how you work, in pt-BR sentences. Teach it with `@<name> lembra que …` (or `lembra pra sempre que …` to pin it), make it drop one with `@<name> esquece …`, and ask `@<name> o que você sabe de mim?`. It also learns while it sleeps (see below). An unpinned memory nobody used or confirmed in 60 days is forgotten, and above 200 unpinned the least used go first; pinned ones stay until you forget them. The card's **Memories** lists them, most used first, with **Pin** and **Forget**.
 - **Talking.** It speaks in a small speech bubble with a tail, in Brazilian Portuguese. It speaks when it hatches, finds an egg, levels up, when a session needs you or hits an error, when a PR is approved or needs a fix, and now and then (as often as its Chaos allows) when a turn ends or it wakes up. The bubble waits while the mouse is over it, dims while the prompt box has text, and closes on a click. The `needs_you` line sticks until you deal with it and shrinks to a bouncing "!" after a few seconds.
 
-## Talk to it
+The speech bubble sits above the pet:
+
+![The speech bubble above the pet](docs/bubble.png)
+
+### Talk to it
 
 Type `@<name> <message>` in any prompt box (a pet called Bolota Jr answers to `@BolotaJr`). The bubble shows "…" while it thinks, then the answer's first sentence; a click says the next part of the answer, and closes the bubble after the last. Its sessions stay in the background: it shows one only when you ask (`@<name> abre a sessão`), or when you click its bubble asking for you because the session needs a permission or an answer. It answers up to 5 waiting messages one at a time.
 
 In its session it has wai tools (MCP server `familiar`): it lists, reads, opens, prompts, shows and cancels sessions, knows your PRs from wai-waycarbon, keeps its memories with `recall`, `remember`, `forget` and `list_memories`, your commitments with `list_commitments` and `resolve_commitment` (only on your word), fixes one of your PRs with `fix_pr`, only when you ask, and saves AWS env vars through wai-waycarbon with `save_env_vars`, only on your order (prod lands as a draft you confirm in the Variáveis AWS tab). For other long work it opens a new session. It never answers another session's permissions or questions, and it cannot prompt or cancel its own. Only the pet's session gets these tools, never yours. They need a wai with extension API 1.16 and an agent that takes MCP servers, such as Claude Code or Codex.
 
-**Agent and privacy.** What you send with `@` goes to your default agent, in a background session the pet opens and reuses; the session runs with your agent's rights and asks for permissions as your own sessions do. It also gets the pet's name, form, level and mood, and the URLs and states of your open PRs when wai-waycarbon is installed. Your next `@` message after a bubble about a PR or a pending item also carries that bubble's text and link. Its tools reach the running pet over a port on 127.0.0.1, guarded by a random token in a file in its data folder that only you can read. The values you ask it to save go to wai-waycarbon in an event, and any extension you grant `events:wai-familiar` sees them.
+The card has an "Ask" box too, above its Now and Memory tabs:
+
+![The card: the ask box, what needs you, and the pet's level](docs/card.png)
+
+#### Agent and privacy
+
+What you send with `@` goes to your default agent, in a background session the pet opens and reuses; the session runs with your agent's rights and asks for permissions as your own sessions do. It also gets the pet's name, form, level and mood, and the URLs and states of your open PRs when wai-waycarbon is installed. Your next `@` message after a bubble about a PR or a pending item also carries that bubble's text and link. Its tools reach the running pet over a port on 127.0.0.1, guarded by a random token in a file in its data folder that only you can read. The values you ask it to save go to wai-waycarbon in an event, and any extension you grant `events:wai-familiar` sees them.
 
 It talks like an assistant, never in baby talk, and the same temperament from its stats shapes both its lines and its `@` answers. The lines come from fixed pt-BR pools. When the `claude` CLI is installed, it also asks Claude (Haiku 5.5) to write fresh pools in that temperament, using `claude -p --safe-mode` with no tools and no saved session. It sends only the pet's name, species, stats, level, mood and its diary (the last 15 of its 30 notes, with dates); it never sends your sessions, prompts, files or PR URLs. Claude Code itself adds your account details (such as your email) to the model's context, so the persona tells the model never to mention your email, account or personal data. Pools refresh at most every 6 hours, with a 30 minute backoff after a failure: about 4 small calls a day, plus one when a new pet hatches or the pet levels up, each capped at $0.10. A pet you switch to uses its fixed lines until the 6 hours are up, so it gets new lines within a few hours. Pools written before 0.9.0 are dropped and written again. Without `claude`, or when it fails, the pet keeps its fixed lines.
 
-**What it learns while it sleeps.** When it falls asleep, it reads what changed in your open sessions since last time: your messages, the permissions and questions you answered, and the agents' replies cut to 160 characters. From its own chat it reads only your messages. It sends that, with its memories, to Claude (Sonnet 5.5) through `claude -p --safe-mode` with no tools, at most 6 times a day, each capped at $0.10, and keeps the habits Claude finds. Claude is told never to keep secrets, tokens, passwords, email addresses or other personal data, and the pet drops anything that looks like an email address or a token. Memories live in `pet.json` and every pet shares them. Without `claude` it only learns what you teach it.
+#### What it learns while it sleeps
 
-**What it reads in your Teams.** It reads Teams through your claude.ai Microsoft 365 connector, with `claude -p` on Sonnet 5.5 and only the connector's Teams read tools (`get_me`, `chat_message_search`, `teams_list_chats`, `teams_list_teams`, `teams_list_channels`, `teams_list_channel_messages`); never email, calendar or files, and it never writes, sends or reacts. It reads only your own messages since its last round (at most the last 7 days) and keeps only a short line of what, the person, the due date and the message's link, never the message itself. A round costs about $0.10, capped at $0.50, at most 5 a day. Commitments live in `pet.json`, every pet shares them, and closed ones go 30 days after you close them. With the connector off it says so once a day; without `claude` it never reads Teams.
+When it falls asleep, it reads what changed in your open sessions since last time: your messages, the permissions and questions you answered, and the agents' replies cut to 160 characters. From its own chat it reads only your messages. It sends that, with its memories, to Claude (Sonnet 5.5) through `claude -p --safe-mode` with no tools, at most 6 times a day, each capped at $0.10, and keeps the habits Claude finds. Claude is told never to keep secrets, tokens, passwords, email addresses or other personal data, and the pet drops anything that looks like an email address or a token. Memories live in `pet.json` and every pet shares them. Without `claude` it only learns what you teach it.
 
-**What a fix may do.** A fix runs in your default agent, in a new background session with your agent's rights. It checks the PR's branch out in a new git worktree of your local clone (or of a temporary clone when you have none), never touching your checkouts or uncommitted work; fixes only what the PR needs (the failing checks, the conflict by merging the base branch in, never rebasing, or the requested changes); runs the tests; then commits and pushes to the PR's own branch only. It never merges, deploys, force-pushes, deletes a branch or removes a feature: when one seems needed, or the fix is unclear, it stops and explains. Your agent's permission prompts still apply, and the pet tells you when the fix waits for you. The pet does not read fix sessions while it sleeps.
+#### What it reads in your Teams
 
-The pet walks in the dock at the foot of the sidebar, so it only shows while the sidebar is open. **Open card** (or the paw in the activity bar) opens its card in the sidebar: your pending commitments, PR fixes, stats, memories, renaming, the collection and your pets.
+It reads Teams through your claude.ai Microsoft 365 connector, with `claude -p` on Sonnet 5.5 and only the connector's Teams read tools (`get_me`, `chat_message_search`, `teams_list_chats`, `teams_list_teams`, `teams_list_channels`, `teams_list_channel_messages`); never email, calendar or files, and it never writes, sends or reacts. It reads only your own messages since its last round (at most the last 7 days) and keeps only a short line of what, the person, the due date and the message's link, never the message itself. A round costs about $0.10, capped at $0.50, at most 5 a day. Commitments live in `pet.json`, every pet shares them, and closed ones go 30 days after you close them. With the connector off it says so once a day; without `claude` it never reads Teams.
 
-Pets from 0.3.x keep working: their old species become the closest line of the new dex (Tatu to Gotinha, Sapo to Larvinha, and so on). Pets of the lines 0.5.0 replaced become their successors: Monstro da ferrugem to Kobold, Verme púrpura to Beholder, Sleipnir to Fada, Tarrasque to Tiamat and Singularidade to Goblin.
+#### What a fix may do
 
-State lives in `pet.json` in the extension's data folder (`<config>/extension-data/wai-familiar/`).
+A fix runs in your default agent, in a new background session with your agent's rights. It checks the PR's branch out in a new git worktree of your local clone (or of a temporary clone when you have none), never touching your checkouts or uncommitted work; fixes only what the PR needs (the failing checks, the conflict by merging the base branch in, never rebasing, or the requested changes); runs the tests; then commits and pushes to the PR's own branch only. It never merges, deploys, force-pushes, deletes a branch or removes a feature: when one seems needed, or the fix is unclear, it stops and explains. Your agent's permission prompts still apply, and the pet tells you when the fix waits for you. The pet does not read fix sessions while it sleeps.
+
+## Requirements
+
+- A wai with extension API 1.24. The pet's tools need API 1.16 or later and an agent that takes MCP servers, such as Claude Code or Codex.
+- Go, to build `bin/wai-familiar`.
+- Optional: the `claude` CLI (fresh lines, sleep learning and the Teams reading; without it the pet keeps its fixed lines and only learns what you teach it), and wai-waycarbon (PR events, fixes and `save_env_vars`).
+
+## Permissions
+
+- `process`: runs the extension's own program, `bin/wai-familiar`, which also serves the `familiar` MCP tools.
+- `panels`: draws the dock at the foot of the sidebar and its card.
+- `bar`: shows "<name> N need you" in the bottom bar when something waits for you.
+- `sessions:read`: sees your sessions and their states (working, needs you, error), and when a turn ends, to react and grow.
+- `sessions:content`: reads what changed in your sessions while it sleeps, and answers to its tools that read a session.
+- `sessions:control`: opens, prompts, shows and cancels sessions, for its own chat, its fixes and the tools it uses on your word.
+- `mentions`: lets you address it with `@<name>` in any prompt box.
+- `events:wai-waycarbon`: hears wai-waycarbon's `prs.mine` (your PRs and why they need you) and its env var save results.
+- `extensions`: lists extensions and, only when you ask, shows an install page, turns one on or opens its panel.
