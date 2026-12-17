@@ -11,7 +11,7 @@ use wai_agent::{
     QuestionAnswer, SessionEvent, StopReason, SubagentState, ToolContent,
 };
 
-const COMMAND: &str = "npx -y @agentclientprotocol/claude-agent-acp@0.103.0";
+const COMMAND: &str = "npx -y @agentclientprotocol/claude-agent-acp@0.118.1";
 
 fn run(test: impl Future<Output = ()>) {
     smol::block_on(smol::future::or(test, async {

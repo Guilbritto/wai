@@ -26,7 +26,7 @@ pub const BUILTIN_AGENTS: [BuiltinAgent; 4] = [
     BuiltinAgent {
         id: "claude",
         name: "Claude",
-        command: "npx -y @agentclientprotocol/claude-agent-acp@0.103.0",
+        command: "npx -y @agentclientprotocol/claude-agent-acp@0.118.1",
         install: "Install Node.js (it provides npx)",
         login: "claude /login",
     },
@@ -781,7 +781,7 @@ mod tests {
         assert_eq!(ids, ["antigravity", "claude", "codex", "copilot"]);
         assert_eq!(
             s.agents["claude"].command,
-            "npx -y @agentclientprotocol/claude-agent-acp@0.103.0"
+            "npx -y @agentclientprotocol/claude-agent-acp@0.118.1"
         );
         assert_eq!(
             s.agents["codex"].command,

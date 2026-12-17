@@ -83,7 +83,6 @@ impl Subagents {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
 
     use super::*;
 
@@ -252,9 +251,9 @@ mod tests {
     #[test]
     fn states_and_replies_map() {
         use acp::IdleStopReason as R;
-        let other_reason = R::Other(acp::OtherStopReason::new("_x", BTreeMap::new()));
+        let other_reason = R::Other(acp::OtherStopReason::new("_x", Default::default()));
         let other_state =
-            acp::StateUpdate::Other(acp::OtherStateUpdate::new("_y", BTreeMap::new()));
+            acp::StateUpdate::Other(acp::OtherStateUpdate::new("_y", Default::default()));
         let rows = [
             (running(), SubagentState::Running),
             (

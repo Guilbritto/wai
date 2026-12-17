@@ -470,7 +470,7 @@ default_agent = "claude"
 mode = "dark"
 
 [agents.claude]
-command = "npx -y @agentclientprotocol/claude-agent-acp@0.103.0"
+command = "npx -y @agentclientprotocol/claude-agent-acp@0.118.1"
 
 [agents.my-agent]
 command = "MY_AGENT_LOG=debug /opt/my-agent/bin/my-agent --acp"
@@ -492,7 +492,7 @@ The `command` is one of two forms:
 
 | Id | Name | Command | If the CLI is missing | If signed out |
 |---|---|---|---|---|
-| `claude` | Claude | `npx -y @agentclientprotocol/claude-agent-acp@0.103.0` | Install Node.js (it provides npx) | `claude /login` |
+| `claude` | Claude | `npx -y @agentclientprotocol/claude-agent-acp@0.118.1` | Install Node.js (it provides npx) | `claude /login` |
 | `codex` | Codex | `npx -y @agentclientprotocol/codex-acp@2.6.0` | Install Node.js (it provides npx) | `npx @openai/codex login` |
 | `antigravity` | Antigravity | `agy acp` | https://antigravity.google/docs/cli | `agy login` |
 | `copilot` | Copilot | `copilot --acp --stdio` | `npm install -g @github/copilot` | `copilot`, then `/login` |
@@ -533,7 +533,7 @@ If an agent is still not found, for example because your shell gave no `PATH` in
 
   ```toml
   [agents.claude]
-  command = "PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/npx -y @agentclientprotocol/claude-agent-acp@0.103.0"
+  command = "PATH=/usr/local/bin:/usr/bin:/bin /usr/local/bin/npx -y @agentclientprotocol/claude-agent-acp@0.118.1"
   ```
 
   With Homebrew on Apple silicon, use `/opt/homebrew/bin` in both places.
