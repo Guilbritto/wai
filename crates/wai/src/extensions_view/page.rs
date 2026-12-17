@@ -1354,6 +1354,7 @@ mod tests {
                 version: version.into(),
                 description: None,
                 repository: None,
+                icon: None,
                 packages: packages.collect::<BTreeMap<_, _>>(),
             },
             from: None,

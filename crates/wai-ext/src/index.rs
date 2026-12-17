@@ -56,6 +56,8 @@ pub struct Listing {
     pub description: Option<String>,
     /// Where its source is: `https://` only, else dropped.
     pub repository: Option<String>,
+    /// Its icon PNG: `https://` only, else dropped.
+    pub icon: Option<String>,
     /// By platform, only those in `PLATFORMS`.
     pub packages: BTreeMap<String, Package>,
 }
@@ -84,6 +86,7 @@ struct RawListing {
     version: String,
     description: Option<String>,
     repository: Option<String>,
+    icon: Option<String>,
     #[serde(default)]
     packages: BTreeMap<String, toml::Value>,
 }
@@ -167,6 +170,7 @@ fn listing(value: toml::Value) -> Result<Listing, String> {
         version: raw.version,
         description: raw.description,
         repository: raw.repository.filter(|r| https_url(r)),
+        icon: raw.icon.filter(|i| https_url(i)),
         packages,
     })
 }
@@ -199,6 +203,21 @@ mod tests {
 
     fn package(platform: &str, url: &str, sha: &str) -> String {
         format!("[extensions.packages.{platform}]\nurl = \"{url}\"\nsha256 = \"{sha}\"\n")
+    }
+
+    #[test]
+    fn icon_is_kept_only_over_https() {
+        let icon = |url: &str| {
+            let text = entry("a", &package("any", "https://e.com/a.zip", SHA))
+                .replace("future = 1", &format!("icon = \"{url}\""));
+            parse_index(&text).unwrap().0.remove(0).icon
+        };
+        assert_eq!(
+            icon("https://e.com/i.png").as_deref(),
+            Some("https://e.com/i.png")
+        );
+        assert_eq!(icon("http://e.com/i.png"), None);
+        assert_eq!(icon("file:///i.png"), None);
     }
 
     #[test]
