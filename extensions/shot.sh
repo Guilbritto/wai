@@ -52,7 +52,12 @@ printf '# demo-app\n' > "$proj/README.md"
 printf 'fn main() {\n    println!("hello");\n}\n' > "$proj/src/main.rs"
 printf '[package]\nname = "demo-app"\nversion = "0.1.0"\n' > "$proj/Cargo.toml"
 
-env "$@" HOME="$fake" TERM=xterm-256color WAI_STATE_PATH="$fake/state.json" WAI_SHOT="$out" \
+# A fixed prompt, so the terminal never shows the real user@host; ZDOTDIR/XDG point at the scratch HOME.
+printf "PROMPT='demo@wai %%1~ %%# '\n" > "$fake/.zshrc"
+printf "PS1='demo@wai \\W \\$ '\n" > "$fake/.bashrc"
+unset ZDOTDIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
+
+env "$@" HOME="$fake" ZDOTDIR="$fake" TERM=xterm-256color WAI_STATE_PATH="$fake/state.json" WAI_SHOT="$out" \
   "$root/target/debug/wai" "$proj" &
 pid=$!
 wait "$pid" || true
