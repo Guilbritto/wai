@@ -1,8 +1,9 @@
 id = "wai-rotinas"
 name = "Rotinas"
-version = "0.2.0"
+version = "0.3.0"
 description = "Runs your own scripts on a schedule from rotinas.toml and tells you when their output changes"
-api = "1.19"
+api = "1.24"
+icon = "icon.png"
 permissions = ["process", "notify", "panels", "bar"]
 
 [process]

@@ -1,17 +1,20 @@
-# wai-rotinas
+# <img src="icon.png" width="32"> Rotinas
 
-Runs your own scripts on a schedule and tells you when their output changes. The **Routines** panel (a wide one, it takes the main area) lists each routine with its status and a **Run now** button; pick one to see its schedule, script, last and next run, the output of its last run (up to 1 MB, the last 100,000 characters shown) and its last 20 runs. **New**, **Edit** and **Delete** write `rotinas.toml` for you.
+Runs your own scripts on a schedule from rotinas.toml and tells you when their output changes
 
-## Build and install
+![The Routines panel: three routines, and the selected one with its schedule, output and run history](docs/panel.png)
 
-```sh
-cd extensions/wai-rotinas
-go build -o bin/wai-rotinas .
-```
+## What it does
 
-Then in wai: Extensions, install from folder, pick this folder, and review the consent (`process`, `notify`, `panels`).
+Runs your own scripts on a schedule and notifies you when their output changes. The **Routines** panel (a wide one, it takes the main area) lists each routine with its status and a **Run now** button. **New**, **Edit** and **Delete** write `rotinas.toml` for you. The bottom bar shows how many routines ran today (`2 of 3 routines today`), or how many failed, in red.
 
-## rotinas.toml
+## How to use it
+
+Pick a routine to see its schedule, script, last and next run, the output of its last run (up to 1 MB, the last 100,000 characters shown) and its last 20 runs.
+
+![A routine's detail: schedule, script, last output and run history](docs/detail.png)
+
+### rotinas.toml
 
 wai-rotinas runs only what you list in `rotinas.toml`, in wai's config dir (`~/.config/wai/rotinas.toml` on macOS and Linux). Edit it by hand and click **Reload**, or use the panel: it writes the file itself, with a safe swap (the same checks as reading, the file's mode kept), keeps the previous content as `rotinas.toml.bak` (comments are not carried over) and refuses a script that fails the safety rules below.
 
@@ -29,7 +32,7 @@ at = "09:30"                           # every day at this local time (HH:MM)
 
 Each routine has a `name`, a `script`, and exactly one of `every` or `at`. Values are quoted strings (`"…"` or `'…'`); `#` starts a comment.
 
-## Safety rules
+### Safety rules
 
 wai-rotinas refuses to run, and says why in the panel:
 
@@ -44,7 +47,7 @@ Scripts run directly with no arguments and no shell, with empty stdin, from wai'
 
 On Windows wai-rotinas cannot check who may change a file, so it refuses every script.
 
-## How runs work
+### How runs work
 
 - **At most one run at a time.** A routine that comes due, or that you Run now, while another runs waits its turn (`Queued`).
 - **Schedule.** `every` counts from the start of the last run; `at` is the next such time of day. A run missed while wai was closed happens once, as soon as wai starts. A routine that has never run runs as soon as it is loaded (at start, or on Reload after you add it), so you see at once whether it works or is refused. Between runs the extension sleeps until the next run is due, but looks at the clock at least once a minute: a routine whose time passes while the computer sleeps runs once, within a minute of waking, however many slots it missed; the next run is counted from that run.
@@ -53,10 +56,32 @@ On Windows wai-rotinas cannot check who may change a file, so it refuses every s
 - **Memory.** The last run of each routine (time, status and a hash of its result) and its last 20 runs are kept in `rotinas-state.json` next to `rotinas.toml`, and the last output in `rotinas-output/`, so a restart does not notify again for the same output. It is saved after the notification: quitting in between repeats that notification once after a restart, but never loses it.
 - **Stopping.** Scripts run in the extension's process group (a job on Windows). When wai stops the extension, they stop with it; when only its input closes, it kills the running script before it exits.
 
-## Tests
+### Build and install
+
+```sh
+cd extensions/wai-rotinas
+go build -o bin/wai-rotinas .
+```
+
+Then in wai: Extensions, install from folder, pick this folder, and review the consent (`process`, `notify`, `panels`, `bar`).
+
+### Tests
 
 ```sh
 go vet ./... && go test ./...
 ```
 
 They use temporary folders and `/bin/sh` scripts, never your config or real routines.
+
+## Requirements
+
+None.
+
+## Permissions
+
+- `process`: runs the extension's program, and through it the scripts you list in `rotinas.toml`.
+- `notify`: sends a notification when a routine's result changed.
+- `panels`: shows the Routines panel.
+- `bar`: shows the routines-today count in the bottom bar.
+
+Icon: glyph adapted from Lucide, ISC licence, © Lucide Icons and Contributors
