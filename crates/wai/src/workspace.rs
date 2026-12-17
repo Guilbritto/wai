@@ -8510,6 +8510,8 @@ pub(crate) mod tests {
         cx.executor().allow_parking(); // the fake agent and the shell are real processes
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
+        // A state from before approvals: with none, `claude` is not the fake but Claude Code.
+        AppState::default().save(&path).unwrap();
         let (workspace, cx) = fake_claude_at(cx, "", Some(path.clone()));
         let session = start_now(&workspace, cx);
         session.update(cx, |s, cx| s.send_text("hello there", cx));
