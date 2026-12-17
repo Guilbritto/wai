@@ -173,7 +173,7 @@ fn monogram(
             .rounded(radius)
             .bg(color)
             .text_color(ink);
-        match icon.clone() {
+        match icon {
             Some(icon) => tile.child(Icon::new(icon).with_size(px(size * 0.55)).text_color(ink)),
             None => tile
                 .text_size(text)
