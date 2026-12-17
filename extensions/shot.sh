@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Screenshots an extension in a scratch wai (fake HOME, fake project, nothing of the owner's).
 # usage: extensions/shot.sh <extension-dir> <out.png> [VAR=value ...]
+# SHOT_SETTINGS=<file>: its TOML is appended to the scratch settings.toml.
+# SHOT_SEED=<dir>: copied over the scratch HOME (e.g. .config/wai/..., project/demo-app/...).
 set -euo pipefail
 [ $# -ge 2 ] || { echo "usage: $0 <extension-dir> <out.png> [VAR=value ...]" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,12 +54,15 @@ printf '# demo-app\n' > "$proj/README.md"
 printf 'fn main() {\n    println!("hello");\n}\n' > "$proj/src/main.rs"
 printf '[package]\nname = "demo-app"\nversion = "0.1.0"\n' > "$proj/Cargo.toml"
 
+[ -z "${SHOT_SETTINGS:-}" ] || cat "$SHOT_SETTINGS" >> "$conf/settings.toml"
+[ -z "${SHOT_SEED:-}" ] || rsync -a "$SHOT_SEED/" "$fake/"
+
 # A fixed prompt, so the terminal never shows the real user@host; ZDOTDIR/XDG point at the scratch HOME.
 printf "PROMPT='demo@wai %%1~ %%# '\n" > "$fake/.zshrc"
 printf "PS1='demo@wai \\W \\$ '\n" > "$fake/.bashrc"
 unset ZDOTDIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
 
-env "$@" HOME="$fake" ZDOTDIR="$fake" TERM=xterm-256color WAI_STATE_PATH="$fake/state.json" WAI_SHOT="$out" \
+env "$@" USER=demo LOGNAME=demo HOME="$fake" ZDOTDIR="$fake" TERM=xterm-256color WAI_STATE_PATH="$fake/state.json" WAI_SHOT="$out" \
   "$root/target/debug/wai" "$proj" &
 pid=$!
 wait "$pid" || true
