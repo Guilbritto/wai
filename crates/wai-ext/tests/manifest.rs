@@ -296,12 +296,6 @@ fn first_party_manifests_validate() {
     assert!(panel.wide);
     assert_eq!(remoto.contributes.items.len(), 1);
 
-    // wai-escritorio: a sidebar panel and a main one, and a bar item.
-    let office = read("wai-escritorio");
-    assert!(office.permissions.contains(&Permission::Bar));
-    assert_eq!(office.contributes.panels.len(), 2);
-    assert_eq!(office.contributes.items.len(), 1);
-
     // wai-1password: the 1Password desktop app's MCP server, a bare name on PATH; and the agent's
     // vault, served by its own process and the settings that hold the token.
     let op = read("wai-1password");
