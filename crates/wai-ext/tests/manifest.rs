@@ -424,15 +424,23 @@ fn first_party_extensions_have_their_docs() {
         }
         order.extend(["## Requirements", "## Permissions"]);
         let found: Vec<_> = order.iter().map(|h| pos(h)).collect();
-        if let Some(h) = order.iter().zip(&found).find(|(_, p)| p.is_none()) {
-            say(format!("README.md is missing `{}`", h.0));
+        let missing: Vec<_> = (order.iter().zip(&found))
+            .filter(|(_, p)| p.is_none())
+            .map(|(h, _)| format!("`{h}`"))
+            .collect();
+        if !missing.is_empty() {
+            say(format!("README.md is missing {}", missing.join(", ")));
         } else if !found.windows(2).all(|w| w[0] < w[1]) {
             say(format!("README.md headings must be in the order {order:?}"));
         }
         if !has_settings && pos("## Settings").is_some() {
             say("README.md has `## Settings` but the extension contributes no settings".into());
         }
-        for t in readme_image_targets(&readme) {
+        let images = readme_image_targets(&readme);
+        if !images.iter().any(|t| *t != "icon.png") {
+            say("its README.md has no screenshot (an image other than icon.png)".into());
+        }
+        for t in images {
             let t = t.split(['#', '?']).next().unwrap_or(t);
             if !dir.join(t).exists() {
                 say(format!("README.md image {t} does not exist"));
