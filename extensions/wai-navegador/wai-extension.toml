@@ -1,10 +1,11 @@
 id = "wai-navegador"
 name = "Navegador"
-version = "0.2.0"
+version = "0.3.0"
 description = "Gives agents a browser: Playwright's MCP server, started with npx"
 # `network`: npx downloads the server and the browser goes online (informational in v1).
 permissions = ["process", "network"]
-api = "1.19"
+api = "1.24"
+icon = "icon.png"
 
 # wai shows Found (path) or Missing under Requirements on the extension's page.
 [requires]
