@@ -3,21 +3,27 @@
 //!
 //! Every entry must parse, ids must be unique, and every package must download (with `curl`),
 //! match its SHA-256, unpack under wai's rules and hold a manifest wai accepts, with the entry's
-//! id and version. It prints one line per package and exits 1 on any failure.
+//! id and version. Each entry needs an `icon` URL that serves a square PNG of at least 128 px and
+//! at most 256 KB, and each package's manifest must name an icon and ship a README with an image
+//! (`wai_ext::icon::docs_problem`). It prints one line per package and exits 1 on any failure.
 
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
+use wai_ext::icon::{docs_problem, png_size};
 use wai_ext::index::parse_index;
 use wai_ext::{ExtStore, Staged};
 
 /// wai downloads at most this much (the unpacked limit is the same).
 const MAX_BYTES: &str = "104857600";
 
-fn download(url: &str, to: &Path) -> Result<(), String> {
+/// An icon is at most this much.
+const MAX_ICON: &str = "262144";
+
+fn download(url: &str, to: &Path, max: &str) -> Result<(), String> {
     let out = Command::new("curl")
         .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https"])
-        .args(["--max-redirs", "5", "--max-filesize", MAX_BYTES, "-o"])
+        .args(["--max-redirs", "5", "--max-filesize", max, "-o"])
         .arg(to)
         .arg("--")
         .arg(url)
@@ -76,8 +82,31 @@ fn main() -> ExitCode {
             failed = true;
         }
         seen.push(id);
+        let icon = match &listing.icon {
+            None => Err("no icon URL".to_string()),
+            Some(url) => {
+                std::fs::create_dir_all(&work).ok();
+                let file = work.join(format!("icon-{id}.png"));
+                let square = download(url, &file, MAX_ICON).is_ok()
+                    && std::fs::read(&file)
+                        .ok()
+                        .and_then(|b| png_size(&b))
+                        .is_some_and(|(w, h)| w == h && w >= 128);
+                match square {
+                    true => Ok(()),
+                    false => Err(
+                        "its icon URL is not a square PNG of 128 px or more, at most 256 KB"
+                            .to_string(),
+                    ),
+                }
+            }
+        };
+        if let Err(e) = icon {
+            println!("FAIL {id}: {e}");
+            failed = true;
+        }
         for (platform, package) in &listing.packages {
-            let fetch = |to: &Path| download(&package.url, to);
+            let fetch = |to: &Path| download(&package.url, to, MAX_BYTES);
             let checked = (store.stage_package(&package.url, &package.sha256, fetch))
                 .map_err(|e| e.to_string())
                 .and_then(|staged| {
@@ -88,6 +117,8 @@ fn main() -> ExitCode {
                         Err(format!("its manifest's version is {}", m.version))
                     } else if let Some(missing) = missing_program(&staged, platform) {
                         Err(format!("it does not hold its program {missing}"))
+                    } else if let Some(p) = docs_problem(&staged.dir(), m) {
+                        Err(p)
                     } else {
                         Ok(())
                     }

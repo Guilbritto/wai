@@ -4,7 +4,7 @@ An extension is a folder with a `wai-extension.toml` manifest. It can be manifes
 
 Users install an extension from a folder, from a git URL, or from the Extensions page's **Available** list, which downloads a prebuilt package from an index. Anyone can publish one: see [Publishing](#publishing).
 
-This guide describes API version 1.23 (protocol 1), as implemented by the latest wai release. The [first-party extensions](../extensions) are working references:
+This guide describes API version 1.24 (protocol 1), as implemented by the latest wai release. The [first-party extensions](../extensions) are working references:
 - `wai-navegador` is manifest-only;
 - `wai-rotinas` and `wai-familiar` are written in Go; `wai-familiar` shows a pet in a dock at the sidebar's foot (API 1.9) and speaks in a `bubble` (API 1.8) that opens the PR it talks about (API 1.12).
 
@@ -17,6 +17,7 @@ id = "hello-go"                 # required
 name = "Hello (Go)"             # required
 version = "0.1.0"               # required
 description = "A minimal wai extension"
+icon = "icon.png"               # optional (API 1.24): a PNG, 256×256, shown on the Extensions page
 api = "1.4"                     # optional: the oldest extension API it works with
 permissions = ["process", "panels", "bar", "notify"]
 
@@ -45,7 +46,8 @@ title = "Pull requests"
 | `name` | string | Shown in the extension list and the consent dialog |
 | `version` | string | Free form. wai shows it; it does not compare versions |
 | `description` | string, optional | Shown last in the consent dialog, cut to fit |
-| `api` | string, optional | The oldest extension API the extension needs, `major.minor` (`"1.4"`). Absent means 1.0. A wai with an older API refuses the extension: `<name> needs a newer wai (extension API <api>; this wai has 1.23)`. Set it to `"1.23"` when you use `[sync]`, to `"1.22"` when you use `sessions/hide` or the `extensions` permission, to `"1.21"` when you use `contributes.icon_themes`, to `"1.20"` when you use `contributes.settings`, to `"1.18"` when you use `pixels` `palette`, `pixels` in a `table` cell, a `progress` `tone` or a `scene` pattern larger than 32, to `"1.17"` when you use the `drawer` node, to `"1.16"` when you use `sessions/close` or rely on hidden background sessions, to `"1.15"` when you use an MCP server's `own_sessions`, to `"1.14"` when you use the `scene` node or the `panel/key` notification, to `"1.13"` when you use the `mentions` permission, to `"1.12"` when you use a `bubble` `url`, to `"1.11"` when you use `sessions/open` `background`, `sessions/show`, `tabs` `end` or the `switch` node, to `"1.10"` when you use the `listen` or `sessions:content` permission, `sessions/read`, `sessions/cancel`, `permission/answer` or `question/answer`, to `"1.9"` when you use a `sidebar-foot` panel or the `pixels` node, to `"1.8"` when you use a `plain` list, list item `icon`, `tone`, `selected`, `lead`, `note` or `indent`, a `text` `style`, a `column` `framed`, `title`, `badge`, `tone` or `collapsed`, `tabs` `style` or a tab `tone`, `select` `segmented`, `input` `icon`, `submit` or `clear`, `button` `icon_only`, `link` `icon` or `icon_only`, or the `bubble` node, to `"1.7"` when you use `events/emit`, an `events:<id>` permission or a panel's `frame`, to `"1.6"` when you use a `prompt` or `prompt-side` panel, `event/session_focused`, the `path` node, `wide`, `row.fill`, `column.width` or `card.selected`, to `"1.5"` when you use `tabs`, to `"1.4"` when you use `card`, and to `"1.3"` or later when you use `items` or the `bar` permission, so an older wai refuses the extension with that message instead of an unknown-field error. Anything not `major.minor` is an invalid manifest. wai 0.8 and older do not know the field and refuse the manifest |
+| `icon` | string, optional | API 1.24. A relative path to a `.png` inside the extension, at most 256 KB, square, 256×256 recommended. The Extensions page draws it instead of the coloured tile; a missing, oversized or unreadable file falls back to the tile. Required by the official index |
+| `api` | string, optional | The oldest extension API the extension needs, `major.minor` (`"1.4"`). Absent means 1.0. A wai with an older API refuses the extension: `<name> needs a newer wai (extension API <api>; this wai has 1.24)`. Set it to `"1.24"` when you use `icon`, to `"1.23"` when you use `[sync]`, to `"1.22"` when you use `sessions/hide` or the `extensions` permission, to `"1.21"` when you use `contributes.icon_themes`, to `"1.20"` when you use `contributes.settings`, to `"1.18"` when you use `pixels` `palette`, `pixels` in a `table` cell, a `progress` `tone` or a `scene` pattern larger than 32, to `"1.17"` when you use the `drawer` node, to `"1.16"` when you use `sessions/close` or rely on hidden background sessions, to `"1.15"` when you use an MCP server's `own_sessions`, to `"1.14"` when you use the `scene` node or the `panel/key` notification, to `"1.13"` when you use the `mentions` permission, to `"1.12"` when you use a `bubble` `url`, to `"1.11"` when you use `sessions/open` `background`, `sessions/show`, `tabs` `end` or the `switch` node, to `"1.10"` when you use the `listen` or `sessions:content` permission, `sessions/read`, `sessions/cancel`, `permission/answer` or `question/answer`, to `"1.9"` when you use a `sidebar-foot` panel or the `pixels` node, to `"1.8"` when you use a `plain` list, list item `icon`, `tone`, `selected`, `lead`, `note` or `indent`, a `text` `style`, a `column` `framed`, `title`, `badge`, `tone` or `collapsed`, `tabs` `style` or a tab `tone`, `select` `segmented`, `input` `icon`, `submit` or `clear`, `button` `icon_only`, `link` `icon` or `icon_only`, or the `bubble` node, to `"1.7"` when you use `events/emit`, an `events:<id>` permission or a panel's `frame`, to `"1.6"` when you use a `prompt` or `prompt-side` panel, `event/session_focused`, the `path` node, `wide`, `row.fill`, `column.width` or `card.selected`, to `"1.5"` when you use `tabs`, to `"1.4"` when you use `card`, and to `"1.3"` or later when you use `items` or the `bar` permission, so an older wai refuses the extension with that message instead of an unknown-field error. Anything not `major.minor` is an invalid manifest. wai 0.8 and older do not know the field and refuse the manifest |
 | `permissions` | array of strings | See [Permissions](#permissions). An unknown permission is refused |
 | `process.command` | string | See [Commands and paths](#commands-and-paths). Needs `process` |
 | `process.args` | array of strings, optional | Arguments, passed as given (no shell) |
@@ -206,7 +208,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 
 | Method | Kind | Params | Notes |
 |---|---|---|---|
-| `initialize` | request, id `0` | `{"protocol": 1, "api": "1.23", "wai_version": "1.2.3", "ext_id", "granted": [permissions], "project": "<folder>", "ext_dir": "<folder>", "data_dir": "<folder>", "settings": {"<key>": "<value>"}}` | Answer within **10 s** with any result (`{}` is fine), or the extension is marked `Failed`. An error answer also fails it (`initialize failed: <message>`). `settings` (API 1.20) holds the user's values for your `contributes.settings`, secrets included; unset keys are absent |
+| `initialize` | request, id `0` | `{"protocol": 1, "api": "1.24", "wai_version": "1.2.3", "ext_id", "granted": [permissions], "project": "<folder>", "ext_dir": "<folder>", "data_dir": "<folder>", "settings": {"<key>": "<value>"}}` | Answer within **10 s** with any result (`{}` is fine), or the extension is marked `Failed`. An error answer also fails it (`initialize failed: <message>`). `settings` (API 1.20) holds the user's values for your `contributes.settings`, secrets included; unset keys are absent |
 | `event/settings_changed` | notification | `{"settings": {"<key>": "<value>"}}` | API 1.20. The user changed one of your settings; `settings` is all of them, as in `initialize`. Needs no permission |
 | `command/run` | request | `{"id": "<command id>"}` | The user ran one of your commands without `prompt` from the palette. wai ignores the answer |
 | `panel/action` | request | `{"panel": "<panel id>", "action_id": "<id>", "values": {…}}` | A list item, card, table row, button or menu item was clicked (a button or menu item with a `confirm` only after the user confirms), or a `switch` changed. `action_id` is its `id`. `values` has every form field in the panel by id: inputs and paths as strings, selects as the chosen option (or `null`), checkboxes as booleans. Needs `panels`. A `bubble` sends one when it is gone: `action_id` is its `id`, and `values` is `{"bubble": "click"}` or `{"bubble": "timeout"}`. A `drawer` sends one when the user closes it: `action_id` is its `id` (API 1.17) |
@@ -225,7 +227,7 @@ When an enabled extension with `[process]` and the `process` permission starts (
 | `mention/message` | request | `{"id", "text", "agent", "session"}` | The user sent a prompt starting with your mention; `text` is the rest, trimmed, never empty; `agent`/`session` are the prompt box's session, `null` on a new-session draft; wai ignores the answer. Needs `mentions`. API 1.13 |
 
 - Paths are absolute, and on Windows they never carry the `\\?\` prefix.
-- Answer `initialize` before anything else. API 1.1 to 1.23 only add fields and methods; ignore the ones you do not know.
+- Answer `initialize` before anything else. API 1.1 to 1.24 only add fields and methods; ignore the ones you do not know.
 
 ### Extension → host
 
@@ -869,12 +871,18 @@ In short: put your extension in its own repository, release it with the shared w
 
 ### Packages
 
-A package is a `.tar.gz` with `wai-extension.toml` at its root (a leading `./` is fine) and everything the extension needs at run time: its program, a README, a LICENSE.
+A package is a `.tar.gz` with `wai-extension.toml` at its root (a leading `./` is fine) and everything the extension needs at run time: its program, a README, a LICENSE, its `icon`.
 - Regular files and folders only: no links, absolute paths, `..` or entry listed twice.
 - At most 100 MB downloaded, and 100 MB and 10,000 entries unpacked.
 - A file with any execute bit is installed as `0755`, any other as `0644`.
 - **One package per platform:** `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, `windows-arm64`. A package that runs everywhere (manifest-only, or a program found on `PATH` such as `npx`) is `any`. wai takes its own platform's package, else `any`, else shows `Not available for this platform`.
 - **Windows:** for `command = "bin/x"`, wai runs `bin/x.exe` on Windows. Keep one manifest for every platform and ship `bin/x.exe` in the Windows packages.
+
+### Icon and README
+
+The official index requires both; a release without them still publishes, with a warning.
+- **Icon:** `icon = "icon.png"` in the manifest (API 1.24), a PNG of 256×256, at most 256 KB.
+- **README.md:** starts with `# <img src="icon.png" width="32"> <name>`, then the description and a hero screenshot, then the sections `## What it does`, `## How to use it`, `## Settings` (only with `contributes.settings`), `## Requirements` and `## Permissions`. It needs at least one image. Keep the screenshots in `docs/`: the package does not carry that folder.
 
 ### Releasing with the shared workflow
 
@@ -904,7 +912,8 @@ The workflow:
 - fails unless the tag ends in `v<version>`, the manifest's version;
 - when `process.command` is a path (`bin/x`), builds the Go program in the extension's folder (its `go.mod` there) for the six platforms with `CGO_ENABLED=0`, one package each; otherwise it makes one `any` package;
 - packs the manifest, `README*`, `LICENSE*`, the program, the panels' `.svg` icons, the `contributes.themes` files, and the `contributes.icon_themes` files with the icons they name. Anything else the extension reads at run time must be embedded in the program (Go's `embed`), or you build the packages yourself (below);
-- publishes a GitHub release with the packages, `SHA256SUMS.txt` and `index-entry.toml`, the entry to paste into an index.
+- publishes a GitHub release with the packages, the icon as `<id>-<version>-icon.png`, `SHA256SUMS.txt` and `index-entry.toml`, the entry to paste into an index (it has the `icon =` line pointing at that asset);
+- warns, without failing, when the manifest has no icon or the README is missing or has no image.
 
 **Another language, or extra files.** Build each platform's program, pack it by the rules above, and write the entry by hand:
 
@@ -925,6 +934,7 @@ name = "My extension"
 version = "0.2.0"                                    # the manifest's version
 description = "One line"                             # optional
 repository = "https://github.com/me/my-extension"    # optional
+icon = "https://github.com/me/my-extension/releases/download/v0.2.0/my-extension-0.2.0-icon.png"   # optional, https; the official index requires it
 
 [extensions.packages.darwin-arm64]
 url = "https://github.com/me/my-extension/releases/download/v0.2.0/my-extension-0.2.0-darwin-arm64.tar.gz"
@@ -942,7 +952,7 @@ sha256 = "…"
 ### Listing it in the official index
 
 1. Open a pull request to this repository that changes only `extensions/index.toml`. To add your extension, append the release's `index-entry.toml`. To update it, replace your entry with the new release's.
-2. CI (the `index` check) runs `wai-index-check` on the proposed file. Every entry must parse and ids must be unique. Every package must download, match its SHA-256, unpack under wai's rules, and hold a manifest with the entry's id and version. A platform package must also hold its program.
+2. CI (the `index` check) runs `wai-index-check` on the proposed file. Every entry must parse and ids must be unique. Every entry needs an `icon` (a square PNG of at least 128 px, at most 256 KB), and its package a `README.md` with an image. Every package must download, match its SHA-256, unpack under wai's rules, and hold a manifest with the entry's id and version. A platform package must also hold its program.
 3. The owner reviews the extension and merges it. wai reads the index from `main`, so the listing shows in wai once the merge reaches `main`.
 
 Run the same check before you open the pull request (it needs `curl`):

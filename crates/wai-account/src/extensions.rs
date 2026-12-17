@@ -81,6 +81,7 @@ mod tests {
             version: "1.0.0".into(),
             description: None,
             repository: None,
+            icon: None,
             packages: BTreeMap::from([(
                 "any".to_string(),
                 Package {

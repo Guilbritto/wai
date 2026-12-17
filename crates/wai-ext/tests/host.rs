@@ -26,6 +26,7 @@ fn installed(dir: &Path, args: &[&str], granted: Vec<Permission>) -> Installed {
         description: None,
         requires: Requires::default(),
         sync: Vec::new(),
+        icon: None,
         contributes: Contributes {
             panels: vec![PanelSpec {
                 id: "main".into(),
@@ -141,7 +142,7 @@ fn initialize_roundtrip() {
             init["params"],
             json!({
                 "protocol": 1,
-                "api": "1.23",
+                "api": "1.24",
                 "wai_version": env!("CARGO_PKG_VERSION"),
                 "ext_id": "fake",
                 "granted": ["process", "notify", "panels"],

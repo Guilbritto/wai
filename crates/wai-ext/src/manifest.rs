@@ -42,6 +42,8 @@ pub struct Manifest {
     /// API 1.23 `[sync] files`: paths in the data folder that follow a signed-in user to their
     /// other computers.
     pub sync: Vec<String>,
+    /// API 1.24 `icon`: a `.png` inside the extension, drawn on the Extensions page.
+    pub icon: Option<String>,
 }
 
 impl Manifest {
@@ -175,7 +177,7 @@ pub struct McpServerSpec {
 
 /// The extension API this wai speaks: `initialize` sends it, and a manifest's `api` may not be
 /// newer.
-pub const API: &str = "1.23";
+pub const API: &str = "1.24";
 
 pub const MAX_ITEMS: usize = 3;
 
@@ -384,6 +386,8 @@ struct RawManifest {
     requires: RawRequires,
     #[serde(default)]
     sync: Option<RawSync>,
+    #[serde(default)]
+    icon: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -394,6 +398,9 @@ struct RawSync {
 
 /// The API that added `[sync]`.
 const SYNC_API: (u32, u32) = (1, 23);
+
+/// The API that added `icon`.
+const ICON_API: (u32, u32) = (1, 24);
 
 /// A relative path that names something inside the data folder: no root, no drive, no `..`.
 fn sync_path_ok(p: &str) -> bool {
@@ -677,6 +684,18 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
             "sync file {p:?} must be a relative path inside the data folder"
         )));
     }
+    if let Some(icon) = &raw.icon {
+        if declared_api < Some(ICON_API) {
+            return Err(ManifestError::Unknown(
+                "icon needs api = \"1.24\" or later".into(),
+            ));
+        }
+        if !(icon.ends_with(".png") && relative_inside(icon)) {
+            return Err(ManifestError::Unknown(format!(
+                "icon {icon:?} must be a relative path to a .png inside the extension"
+            )));
+        }
+    }
     let c = raw.contributes;
     if !c.panels.is_empty() {
         need(Permission::Panels)?;
@@ -774,6 +793,7 @@ pub fn parse_manifest(text: &str, _ext_dir: &Path) -> Result<Manifest, ManifestE
     Ok(Manifest {
         api: declared_api,
         sync,
+        icon: raw.icon,
         id,
         name: raw.name,
         version: raw.version,

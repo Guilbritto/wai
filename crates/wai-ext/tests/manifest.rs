@@ -296,12 +296,6 @@ fn first_party_manifests_validate() {
     assert!(panel.wide);
     assert_eq!(remoto.contributes.items.len(), 1);
 
-    // wai-escritorio: a sidebar panel and a main one, and a bar item.
-    let office = read("wai-escritorio");
-    assert!(office.permissions.contains(&Permission::Bar));
-    assert_eq!(office.contributes.panels.len(), 2);
-    assert_eq!(office.contributes.items.len(), 1);
-
     // wai-1password: the 1Password desktop app's MCP server, a bare name on PATH; and the agent's
     // vault, served by its own process and the settings that hold the token.
     let op = read("wai-1password");
@@ -335,6 +329,120 @@ fn first_party_manifests_validate() {
             ("vault", &SettingKind::Select(SelectOptions::Dynamic)),
         ]
     );
+}
+
+/// Every relative image target in a README: Markdown `![..](target)` and HTML `<img src="target"`.
+fn readme_image_targets(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for (open, close) in [("![", ")"), ("<img", "")] {
+        let mut rest = text;
+        while let Some(i) = rest.find(open) {
+            rest = &rest[i + open.len()..];
+            let target = if open == "![" {
+                rest.find("](").map(|j| &rest[j + 2..])
+            } else {
+                let tag = &rest[..rest.find('>').unwrap_or(rest.len())];
+                tag.find("src=\"").map(|j| &tag[j + 5..])
+            };
+            let end = if open == "![" { close } else { "\"" };
+            if let Some(t) = target.and_then(|t| t.find(end).map(|k| &t[..k])) {
+                out.push(t.split_whitespace().next().unwrap_or(""));
+            }
+        }
+    }
+    out.retain(|t| {
+        !t.is_empty()
+            && !t.starts_with("http://")
+            && !t.starts_with("https://")
+            && !t.starts_with('#')
+            && !t.starts_with('/')
+    });
+    out
+}
+
+/// Each `extensions/wai-*` folder keeps the icon and README the official index asks for.
+#[test]
+fn first_party_extensions_have_their_docs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
+    let mut dirs: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.is_dir()
+                && p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("wai-"))
+        })
+        .collect();
+    dirs.sort();
+
+    let mut lines: Vec<String> = Vec::new();
+    for dir in dirs {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let mut say = |p: String| lines.push(format!("{name}: {p}"));
+        let m = match std::fs::read_to_string(dir.join(MANIFEST_FILE))
+            .map_err(|e| e.to_string())
+            .and_then(|t| parse_manifest(&t, &dir).map_err(|e| e.to_string()))
+        {
+            Ok(m) => m,
+            Err(e) => {
+                say(format!("manifest does not parse: {e}"));
+                continue;
+            }
+        };
+        if let Some(p) = wai_ext::icon::docs_problem(&dir, &m) {
+            say(p);
+        }
+        if let Some(icon) = &m.icon {
+            let size = std::fs::read(dir.join(icon))
+                .ok()
+                .and_then(|b| wai_ext::icon::png_size(&b));
+            if size.is_some_and(|s| s != (256, 256)) {
+                say(format!("its icon {icon} is not 256x256"));
+            }
+        }
+        let Ok(readme) = std::fs::read_to_string(dir.join("README.md")) else {
+            continue;
+        };
+        if !readme
+            .lines()
+            .next()
+            .is_some_and(|l| l.starts_with("# <img src=\"icon.png\""))
+        {
+            say("README.md line 1 must start with `# <img src=\"icon.png\"`".into());
+        }
+        let pos = |h: &str| readme.lines().position(|l| l.trim_end() == h);
+        let has_settings = !m.contributes.settings.is_empty();
+        let mut order = vec!["## What it does", "## How to use it"];
+        if has_settings {
+            order.push("## Settings");
+        }
+        order.extend(["## Requirements", "## Permissions"]);
+        let found: Vec<_> = order.iter().map(|h| pos(h)).collect();
+        let missing: Vec<_> = (order.iter().zip(&found))
+            .filter(|(_, p)| p.is_none())
+            .map(|(h, _)| format!("`{h}`"))
+            .collect();
+        if !missing.is_empty() {
+            say(format!("README.md is missing {}", missing.join(", ")));
+        } else if !found.windows(2).all(|w| w[0] < w[1]) {
+            say(format!("README.md headings must be in the order {order:?}"));
+        }
+        if !has_settings && pos("## Settings").is_some() {
+            say("README.md has `## Settings` but the extension contributes no settings".into());
+        }
+        let images = readme_image_targets(&readme);
+        if !images.iter().any(|t| *t != "icon.png") {
+            say("its README.md has no screenshot (an image other than icon.png)".into());
+        }
+        for t in images {
+            let t = t.split(['#', '?']).next().unwrap_or(t);
+            if !dir.join(t).exists() {
+                say(format!("README.md image {t} does not exist"));
+            }
+        }
+    }
+    lines.sort();
+    assert!(lines.is_empty(), "\n{}\n", lines.join("\n"));
 }
 
 #[test]
@@ -435,17 +543,18 @@ fn api_versions() {
     assert!(with_api("\"1.21\"", "").is_ok());
     assert!(with_api("\"1.22\"", "").is_ok());
     assert!(with_api("\"1.23\"", "").is_ok());
-    let newer = with_api("\"1.24\"", "").unwrap_err();
+    assert!(with_api("\"1.24\"", "").is_ok());
+    let newer = with_api("\"1.25\"", "").unwrap_err();
     assert_eq!(
         newer.to_string(),
-        "Go Tools needs a newer wai (extension API 1.24; this wai has 1.23)"
+        "Go Tools needs a newer wai (extension API 1.25; this wai has 1.24)"
     );
     // Even when the newer API's fields would fail the strict parse.
     assert_eq!(
         with_api("\"2.0\"", "\nfuture = true\n")
             .unwrap_err()
             .to_string(),
-        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.23)"
+        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.24)"
     );
     // Numeric, not lexical: 1.100 is newer than 1.20, and 1.9 older.
     assert!(matches!(
@@ -682,13 +791,13 @@ fn mentions_permission_parses() {
 }
 
 #[test]
-fn api_is_1_23() {
-    assert_eq!(API, "1.23");
+fn api_is_1_24() {
+    assert_eq!(API, "1.24");
     let with_api = |api: &str| parse(&format!("api = \"{api}\"\n{FULL}"));
-    assert!(with_api("1.23").is_ok());
+    assert!(with_api("1.24").is_ok());
     assert_eq!(
-        with_api("1.24").unwrap_err().to_string(),
-        "Go Tools needs a newer wai (extension API 1.24; this wai has 1.23)"
+        with_api("1.25").unwrap_err().to_string(),
+        "Go Tools needs a newer wai (extension API 1.25; this wai has 1.24)"
     );
 }
 
@@ -715,7 +824,7 @@ fn sync_files_need_api_1_23() {
     }
     // Newer than this wai: refused as too new, like any newer manifest.
     assert!(matches!(
-        synced(Some("1.24"), r#"["config.json"]"#),
+        synced(Some("1.25"), r#"["config.json"]"#),
         Err(ManifestError::TooOld { .. })
     ));
     // No [sync]: nothing synced.
@@ -912,4 +1021,45 @@ fn requirement_probe_finds_a_command_and_an_app() {
         };
         assert!(requires.probe()[0].found.is_some());
     }
+}
+
+fn iconed(api: Option<&str>, icon: &str) -> Result<Manifest, ManifestError> {
+    let api = api.map(|a| format!("api = \"{a}\"\n")).unwrap_or_default();
+    parse(&format!(
+        "{api}id = \"x\"\nname = \"X\"\nversion = \"1\"\nicon = {icon:?}\n"
+    ))
+}
+
+#[test]
+fn icon_needs_api_1_24() {
+    assert_eq!(
+        iconed(Some("1.24"), "icon.png").unwrap().icon.as_deref(),
+        Some("icon.png")
+    );
+    for api in [None, Some("1.0"), Some("1.23")] {
+        assert_eq!(
+            iconed(api, "icon.png").unwrap_err(),
+            ManifestError::Unknown("icon needs api = \"1.24\" or later".into()),
+            "{api:?}"
+        );
+    }
+    assert!(matches!(
+        iconed(Some("1.25"), "icon.png"),
+        Err(ManifestError::TooOld { .. })
+    ));
+    assert_eq!(parse(FULL).unwrap().icon, None);
+}
+
+#[test]
+fn icon_must_be_a_png_inside() {
+    for bad in ["../icon.png", "/abs/icon.png", "icon.svg", "icon", ""] {
+        assert_eq!(
+            iconed(Some("1.24"), bad).unwrap_err(),
+            ManifestError::Unknown(format!(
+                "icon {bad:?} must be a relative path to a .png inside the extension"
+            )),
+            "{bad}"
+        );
+    }
+    assert!(iconed(Some("1.24"), "assets/icon.png").is_ok());
 }

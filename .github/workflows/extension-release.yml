@@ -42,24 +42,39 @@ jobs:
         id: manifest
         working-directory: ${{ inputs.path }}
         run: |
-          python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+          python3 <<'EOF'
           import json, os, re, tomllib
           m = tomllib.load(open("wai-extension.toml", "rb"))
+          out = open(os.environ["GITHUB_OUTPUT"], "a")  # stdout carries the ::warning:: lines
           command = (m.get("process") or {}).get("command", "")
-          print(f"id={m['id']}")
-          print(f"version={m['version']}")
-          print(f"command={command if '/' in command else ''}")
+          print(f"id={m['id']}", file=out)
+          print(f"version={m['version']}", file=out)
+          print(f"command={command if '/' in command else ''}", file=out)
           c = m.get("contributes") or {}
-          safe = lambda f: isinstance(f, str) and re.fullmatch(r"[A-Za-z0-9._/-]+", f) and f.endswith((".svg", ".json")) and ".." not in f.split("/") and f[0] not in "/-"
+          safe = lambda f: isinstance(f, str) and re.fullmatch(r"[A-Za-z0-9._/-]+", f) and f.endswith((".svg", ".json", ".png")) and ".." not in f.split("/") and f[0] not in "/-"
           # The files wai reads from the folder: panel icons, theme sets, icon themes and their icons.
-          files = [p.get("icon") for p in c.get("panels", [])] + c.get("themes", []) + c.get("icon_themes", [])
+          icon = m.get("icon")
+          files = [p.get("icon") for p in c.get("panels", [])] + c.get("themes", []) + c.get("icon_themes", []) + [icon]
           for t in filter(safe, c.get("icon_themes", [])):
               try:
                   defs = json.load(open(t))["iconDefinitions"].values()
                   files += [os.path.normpath(os.path.join(os.path.dirname(t), d["iconPath"])) for d in defs]
               except Exception:
                   continue  # wai skips an unreadable icon theme
-          print(f"files={' '.join(sorted(set(filter(safe, files))))}")
+          print(f"files={' '.join(sorted(set(filter(safe, files))))}", file=out)
+          print(f"icon={icon if safe(icon) else ''}", file=out)
+          # The same rule as wai_ext::icon::readme_has_image. A warning never fails the release:
+          # a private extension may skip the icon and screenshots.
+          if not icon:
+              print("::warning::the manifest has no icon; the official index requires one")
+          elif not safe(icon) or not os.path.isfile(icon):
+              print(f"::warning::the icon {icon!r} is not a .png file inside the extension")
+          try:
+              readme = open("README.md", encoding="utf-8", errors="replace").read()
+              if "<img" not in readme and not any("](" in l[l.index("!["):] for l in readme.splitlines() if "![" in l):
+                  print("::warning::README.md has no image; the official index requires one")
+          except OSError:
+              print("::warning::the extension has no README.md; the official index requires one")
           EOF
       - name: Check the tag
         env:
@@ -81,6 +96,7 @@ jobs:
           VERSION: ${{ steps.manifest.outputs.version }}
           COMMAND: ${{ steps.manifest.outputs.command }}
           FILES: ${{ steps.manifest.outputs.files }}
+          ICON: ${{ steps.manifest.outputs.icon }}
         run: |
           set -euo pipefail
           dist="$RUNNER_TEMP/dist"
@@ -105,6 +121,8 @@ jobs:
             fi
             tar -czf "$dist/$ID-$VERSION-$1.tar.gz" -C "$stage" .
           }
+          # The index entry's icon: one copy beside the packages, not in SHA256SUMS.txt.
+          if [ -n "$ICON" ] && [ ! -L "$ICON" ] && [ -f "$ICON" ]; then cp -- "$ICON" "$dist/$ID-$VERSION-icon.png"; fi
           if [ -z "$COMMAND" ]; then
             pack any
           else
@@ -141,6 +159,8 @@ jobs:
               print(f"description = {q(m['description'])}")
           print(f"repository = {q('https://github.com/' + os.environ['GITHUB_REPOSITORY'])}")
           prefix = f"{m['id']}-{m['version']}-"
+          if os.path.exists(os.path.join(dist, prefix + "icon.png")):
+              print(f"icon = {q(base + '/' + prefix + 'icon.png')}")
           for line in open(os.path.join(dist, "SHA256SUMS.txt")):
               sha, name = line.split()
               platform = name[len(prefix):-len(".tar.gz")]

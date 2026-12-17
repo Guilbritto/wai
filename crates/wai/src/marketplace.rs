@@ -2,7 +2,11 @@
 //! (`extensions.indexes`), merged. Packages download with the updater's GET.
 
 use std::path::Path;
+use std::sync::Arc;
 
+use gpui_kit::gpui::{Image, ImageFormat};
+use wai_ext::ExtId;
+use wai_ext::icon::png_size;
 use wai_ext::index::{Listing, https_host, parse_index};
 
 mod github;
@@ -16,6 +20,8 @@ pub const OFFICIAL_INDEX: &str =
 pub struct Entry {
     pub listing: Listing,
     pub from: Option<String>,
+    /// The listing's icon, when it downloaded and is a PNG within the size limit.
+    pub icon: Option<Arc<Image>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -48,11 +54,47 @@ pub fn fetch_all(user: &[String]) -> Listings {
         for listing in listings {
             if !out.entries.iter().any(|e| e.listing.id == listing.id) {
                 let from = from.clone();
-                out.entries.push(Entry { listing, from });
+                out.entries.push(Entry {
+                    listing,
+                    from,
+                    icon: None,
+                });
             }
         }
     }
     out
+}
+
+/// Downloads the icons of `entries` that list one, as (id, version, image); one that fails or is
+/// not a PNG within the size limit is left out. Blocks: run it off the main thread, after the
+/// listings show.
+pub fn fetch_icons(entries: &[Entry]) -> Vec<(ExtId, String, Arc<Image>)> {
+    // ponytail: one thread per listing, re-fetched on refresh; a pool and a cache if indexes grow
+    // past a few dozen
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (entries.iter())
+            .filter_map(|e| Some((&e.listing, e.listing.icon.as_deref()?)))
+            .map(|(l, url)| {
+                scope.spawn(move || {
+                    let bytes = net::get_icon(url)
+                        .map_err(|e| format!("{e:#}"))
+                        .and_then(|b| png_size(&b).map(|_| b).ok_or("not a PNG".into()));
+                    match bytes {
+                        Ok(bytes) => Some((
+                            l.id.clone(),
+                            l.version.clone(),
+                            Arc::new(Image::from_bytes(ImageFormat::Png, bytes)),
+                        )),
+                        Err(e) => {
+                            eprintln!("wai: icon {url}: {e}");
+                            None
+                        }
+                    }
+                })
+            })
+            .collect();
+        threads.into_iter().filter_map(|t| t.join().ok()?).collect()
+    })
 }
 
 #[cfg(not(test))]
@@ -61,6 +103,8 @@ mod net {
     use std::time::Duration;
 
     use super::*;
+    use wai_ext::icon::MAX_ICON_BYTES;
+
     use crate::update::download::{HttpStatus, Limits, get_into};
 
     fn https(url: &str) -> bool {
@@ -91,6 +135,18 @@ mod net {
         };
         get(url, &mut body, limits)?;
         Ok(String::from_utf8(body)?)
+    }
+
+    pub(super) fn get_icon(url: &str) -> anyhow::Result<Vec<u8>> {
+        anyhow::ensure!(https(url), "not an https:// URL");
+        let mut body = Vec::new();
+        let limits = Limits {
+            allowed: https,
+            max: MAX_ICON_BYTES as u64,
+            timeout: Duration::from_secs(5),
+        };
+        get(url, &mut body, limits)?;
+        Ok(body)
     }
 
     /// Into `to` (created, or truncated); on any error `to` is removed.
@@ -124,6 +180,10 @@ mod net {
 
     pub(super) fn get_index(url: &str) -> anyhow::Result<String> {
         Ok(std::fs::read_to_string(file(url)?)?)
+    }
+
+    pub(super) fn get_icon(url: &str) -> anyhow::Result<Vec<u8>> {
+        Ok(std::fs::read(file(url)?)?)
     }
 
     pub(super) fn get_package(url: &str, to: &Path) -> anyhow::Result<()> {

@@ -1,0 +1,10 @@
+<!--
+  Glyph adapted from Lucide (globe), https://lucide.dev
+  ISC License, Copyright (c) 2026 Lucide Icons and Contributors
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs><linearGradient id="t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#44d070"/><stop offset="1" stop-color="#1c8f4a"/></linearGradient></defs>
+<rect width="256" height="256" rx="56" fill="url(#t)"/>
+<g transform="translate(48 48) scale(6.6667)"><g stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></g>
+<path d="M13.2 13.2 22 16.6l-3.8 1.6-1.6 3.8z" fill="#fff" stroke="#1c8f4a" stroke-width="1.6" stroke-linejoin="round"/></g>
+</svg>

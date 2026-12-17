@@ -1,8 +1,9 @@
 id = "wai-remoto"
 name = "Remoto"
-version = "0.1.0"
+version = "0.2.0"
 description = "Follow and drive your sessions from your phone, through a Tailscale tunnel"
-api = "1.19"
+icon = "icon.png"
+api = "1.24"
 permissions = ["process", "panels", "sessions:read", "sessions:content", "sessions:control", "notify", "listen", "bar"]
 
 [process]

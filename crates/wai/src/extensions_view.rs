@@ -135,6 +135,8 @@ pub struct ExtensionsView {
     /// The stage in progress: a copy or a clone, off the main thread. A new one replaces it.
     staging: Option<Task<()>>,
     available: Available,
+    /// Downloads the listings' icons after they show; a new refresh drops it.
+    _icons: Option<Task<()>>,
     search: Entity<InputState>,
     /// The extension whose page shows; `current` falls back when it is gone.
     selected: Option<ExtId>,
@@ -190,6 +192,7 @@ impl ExtensionsView {
             index,
             staging: None,
             available: Available::NotFetched,
+            _icons: None,
             _search_changed: cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             search,
             selected: None,
@@ -535,11 +538,30 @@ impl ExtensionsView {
         let fetch = cx.spawn(async move |this, cx| {
             let listings = listings.await;
             this.update(cx, |this, cx| {
+                let entries = listings.entries.clone();
                 this.available = Available::Loaded(listings);
                 cx.notify();
+                let icons = cx.background_spawn(async move { marketplace::fetch_icons(&entries) });
+                this._icons = Some(cx.spawn(async move |this, cx| {
+                    let icons = icons.await;
+                    this.update(cx, |this, cx| {
+                        if let Available::Loaded(l) = &mut this.available {
+                            for (id, version, image) in icons {
+                                let found = (l.entries.iter_mut())
+                                    .find(|e| e.listing.id == id && e.listing.version == version);
+                                if let Some(entry) = found {
+                                    entry.icon = Some(image);
+                                }
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }));
             })
             .ok();
         });
+        self._icons = None;
         self.available = Available::Loading { _fetch: fetch };
     }
 
@@ -1296,6 +1318,101 @@ pub(crate) mod tests {
         assert!(packed.unwrap().success());
         let url = crate::marketplace::tests::url(&archive);
         (url, wai_ext::sha256_file(&archive).unwrap())
+    }
+
+    const ICON_PNG: &[u8] = include_bytes!("../assets/icon/icon.png");
+
+    /// An index icon that is a PNG becomes the entry's image; one that is missing, HTML or over
+    /// 256 KB leaves it None, and the listing is still there.
+    #[gpui_kit::test]
+    fn listing_icon_bad_falls_back(cx: &mut TestAppContext) {
+        use crate::marketplace::tests::{entry, index, url};
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let manifest = "id = \"sample\"\nname = \"Sample\"\nversion = \"1.2.0\"\n";
+        let (pkg, sha) = package(tmp.path(), "v1", manifest);
+        let good = tmp.path().join("good.png");
+        std::fs::write(&good, ICON_PNG).unwrap();
+        let html = tmp.path().join("page.png");
+        std::fs::write(&html, "<html>not a png</html>").unwrap();
+        let big = tmp.path().join("big.png");
+        let mut bytes = ICON_PNG[..24].to_vec();
+        bytes.resize(300 * 1024, 0);
+        std::fs::write(&big, bytes).unwrap();
+        let icons = [
+            ("good", url(&good)),
+            ("missing", url(&tmp.path().join("none.png"))),
+            ("html", url(&html)),
+            ("big", url(&big)),
+        ];
+        let listed: String = (icons.iter())
+            .map(|(id, icon)| {
+                entry(id, "1.0.0", &pkg, &sha).replace(
+                    &format!("name = \"{id}\"\n"),
+                    &format!("name = \"{id}\"\nicon = '{icon}'\n"),
+                )
+            })
+            .collect();
+        let listed = index(tmp.path(), "index.toml", &listed);
+        std::fs::create_dir_all(&config).unwrap();
+        let settings = format!("[extensions]\nindexes = ['{listed}']\n");
+        std::fs::write(config.join("settings.toml"), settings).unwrap();
+        let (_workspace, view, cx) = shown(&config, cx);
+        let got = view.read_with(cx, |v, _| match &v.available {
+            super::Available::Loaded(l) => (l.entries.iter())
+                .map(|e| (e.listing.id.as_str().to_string(), e.icon.is_some()))
+                .collect::<Vec<_>>(),
+            _ => vec![],
+        });
+        let want = [
+            ("good", true),
+            ("missing", false),
+            ("html", false),
+            ("big", false),
+        ];
+        let want: Vec<_> = want.iter().map(|(i, b)| (i.to_string(), *b)).collect();
+        assert_eq!(got, want);
+        click("ext-list-available", cx);
+        assert!(shows("ext-icon: good", cx));
+        for id in ["missing", "html", "big"] {
+            assert!(!shows(&format!("ext-icon: {id}"), cx), "{id}");
+        }
+    }
+
+    /// An installed extension with `icon` draws it; a missing file, a symlink or a 2 MB file
+    /// draws the tile.
+    #[gpui_kit::test]
+    fn installed_icon_rejects(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let manifest = "id = \"sample\"\nname = \"Sample\"\nversion = \"1.2.0\"\n\
+            api = \"1.24\"\nicon = \"icon.png\"\n";
+        install_all(&config, tmp.path(), &[manifest]);
+        let (_workspace, view, cx) = shown(&config, cx);
+        let icon = installed(&view, cx)[0].dir.join("icon.png");
+        let redraw = |cx: &mut VisualTestContext| {
+            view.update(cx, |_, cx| cx.notify());
+            shows("ext-icon: sample", cx)
+        };
+        assert!(!redraw(cx), "no file yet");
+        std::fs::write(&icon, ICON_PNG).unwrap();
+        assert!(redraw(cx), "a PNG");
+        std::fs::remove_file(&icon).unwrap();
+        assert!(!redraw(cx), "removed");
+        let target = tmp.path().join("target.png");
+        std::fs::write(&target, ICON_PNG).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&target, &icon).unwrap();
+            assert!(!redraw(cx), "a symlink");
+            std::fs::remove_file(&icon).unwrap();
+        }
+        let mut big = ICON_PNG[..24].to_vec();
+        big.resize(2 * 1024 * 1024, 0);
+        std::fs::write(&icon, big).unwrap();
+        assert!(!redraw(cx), "2 MB");
+        std::fs::write(&icon, "<html></html>and more than 24 bytes of it").unwrap();
+        assert!(!redraw(cx), "not a PNG");
     }
 
     /// AVAILABLE lists the user's indexes once the page shows (the official one is offline in

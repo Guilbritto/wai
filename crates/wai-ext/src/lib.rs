@@ -1,4 +1,5 @@
 mod host;
+pub mod icon;
 pub mod index;
 mod install;
 mod manifest;
