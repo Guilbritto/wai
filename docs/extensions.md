@@ -871,12 +871,18 @@ In short: put your extension in its own repository, release it with the shared w
 
 ### Packages
 
-A package is a `.tar.gz` with `wai-extension.toml` at its root (a leading `./` is fine) and everything the extension needs at run time: its program, a README, a LICENSE.
+A package is a `.tar.gz` with `wai-extension.toml` at its root (a leading `./` is fine) and everything the extension needs at run time: its program, a README, a LICENSE, its `icon`.
 - Regular files and folders only: no links, absolute paths, `..` or entry listed twice.
 - At most 100 MB downloaded, and 100 MB and 10,000 entries unpacked.
 - A file with any execute bit is installed as `0755`, any other as `0644`.
 - **One package per platform:** `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `windows-x64`, `windows-arm64`. A package that runs everywhere (manifest-only, or a program found on `PATH` such as `npx`) is `any`. wai takes its own platform's package, else `any`, else shows `Not available for this platform`.
 - **Windows:** for `command = "bin/x"`, wai runs `bin/x.exe` on Windows. Keep one manifest for every platform and ship `bin/x.exe` in the Windows packages.
+
+### Icon and README
+
+The official index requires both; a release without them still publishes, with a warning.
+- **Icon:** `icon = "icon.png"` in the manifest (API 1.24), a PNG of 256×256, at most 256 KB.
+- **README.md:** starts with `# <img src="icon.png" width="32"> <name>`, then the description and a hero screenshot, then the sections `## What it does`, `## How to use it`, `## Settings` (only with `contributes.settings`), `## Requirements` and `## Permissions`. It needs at least one image. Keep the screenshots in `docs/`: the package does not carry that folder.
 
 ### Releasing with the shared workflow
 
@@ -906,7 +912,8 @@ The workflow:
 - fails unless the tag ends in `v<version>`, the manifest's version;
 - when `process.command` is a path (`bin/x`), builds the Go program in the extension's folder (its `go.mod` there) for the six platforms with `CGO_ENABLED=0`, one package each; otherwise it makes one `any` package;
 - packs the manifest, `README*`, `LICENSE*`, the program, the panels' `.svg` icons, the `contributes.themes` files, and the `contributes.icon_themes` files with the icons they name. Anything else the extension reads at run time must be embedded in the program (Go's `embed`), or you build the packages yourself (below);
-- publishes a GitHub release with the packages, `SHA256SUMS.txt` and `index-entry.toml`, the entry to paste into an index.
+- publishes a GitHub release with the packages, the icon as `<id>-<version>-icon.png`, `SHA256SUMS.txt` and `index-entry.toml`, the entry to paste into an index (it has the `icon =` line pointing at that asset);
+- warns, without failing, when the manifest has no icon or the README is missing or has no image.
 
 **Another language, or extra files.** Build each platform's program, pack it by the rules above, and write the entry by hand:
 
@@ -927,6 +934,7 @@ name = "My extension"
 version = "0.2.0"                                    # the manifest's version
 description = "One line"                             # optional
 repository = "https://github.com/me/my-extension"    # optional
+icon = "https://github.com/me/my-extension/releases/download/v0.2.0/my-extension-0.2.0-icon.png"   # optional, https; the official index requires it
 
 [extensions.packages.darwin-arm64]
 url = "https://github.com/me/my-extension/releases/download/v0.2.0/my-extension-0.2.0-darwin-arm64.tar.gz"
@@ -944,7 +952,7 @@ sha256 = "…"
 ### Listing it in the official index
 
 1. Open a pull request to this repository that changes only `extensions/index.toml`. To add your extension, append the release's `index-entry.toml`. To update it, replace your entry with the new release's.
-2. CI (the `index` check) runs `wai-index-check` on the proposed file. Every entry must parse and ids must be unique. Every package must download, match its SHA-256, unpack under wai's rules, and hold a manifest with the entry's id and version. A platform package must also hold its program.
+2. CI (the `index` check) runs `wai-index-check` on the proposed file. Every entry must parse and ids must be unique. Every entry needs an `icon` (a square PNG of at least 128 px, at most 256 KB), and its package a `README.md` with an image. Every package must download, match its SHA-256, unpack under wai's rules, and hold a manifest with the entry's id and version. A platform package must also hold its program.
 3. The owner reviews the extension and merges it. wai reads the index from `main`, so the listing shows in wai once the merge reaches `main`.
 
 Run the same check before you open the pull request (it needs `curl`):
