@@ -20,8 +20,8 @@ use wai_ext::panel::{Pick, Tone};
 use wai_ext::{ExtId, SelectOptions, SettingKind, SettingOption, SettingSpec};
 use wai_settings::claude::{ClaudeData, Stamp};
 use wai_settings::{
-    Change, FontKey, Processing, SeenModel, Settings, ThemeChoice, agent_label, builtin,
-    clean_secret,
+    Change, FontKey, NewSessions, Processing, SeenModel, Settings, ThemeChoice, agent_label,
+    builtin, clean_secret,
 };
 
 use crate::appearance::catalog::ThemeCatalog;
@@ -225,7 +225,7 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
 
 /// Every row with its section, the card it sits in (titled unless empty), its label and what it
 /// does: the search matches all three.
-const ROWS: [(Section, &str, &str, &str); 19] = [
+const ROWS: [(Section, &str, &str, &str); 20] = [
     (
         Section::Appearance,
         "Theme",
@@ -268,6 +268,12 @@ const ROWS: [(Section, &str, &str, &str); 19] = [
         "",
         "Processing",
         "How the agent's steps show while it works.",
+    ),
+    (
+        Section::Conversation,
+        "",
+        "New sessions",
+        "Where a new Claude Code session opens: the chat, or Claude Code itself in a terminal. Other AIs always open in the chat.",
     ),
     (
         Section::Terminal,
@@ -1725,6 +1731,32 @@ impl SettingsView {
                     cx,
                 )
             }
+            "New sessions" => {
+                let now = self.data.settings.conversation.new_sessions;
+                let choices = [NewSessions::Chat, NewSessions::Terminal];
+                let this = cx.entity().downgrade();
+                let control = campo::segmented(
+                    [
+                        ("settings-new-chat", "Chat", now == choices[0]),
+                        ("settings-new-terminal", "Terminal", now == choices[1]),
+                    ],
+                    move |ix, _, cx| {
+                        this.update(cx, |this, cx| {
+                            if choices[ix] != this.data.settings.conversation.new_sessions {
+                                this.change(Change::NewSessions(choices[ix]), cx);
+                            }
+                        })
+                        .ok();
+                    },
+                    cx,
+                );
+                self.row(
+                    "New sessions",
+                    "settings-new-sessions",
+                    control.opacity(opacity(off)),
+                    cx,
+                )
+            }
             "Shell" => self.row(
                 "Shell",
                 "settings-shell",
@@ -3010,6 +3042,19 @@ mod tests {
         cx.run_until_parked();
         let text = std::fs::read_to_string(dir.path().join("settings.toml")).unwrap();
         assert_eq!(text, "[conversation]\nprocessing = \"grouped\"\n");
+    }
+
+    /// Conversation chooses where new sessions open, and a click is written.
+    #[gpui_kit::test]
+    fn new_sessions_pick_writes_the_user_file(cx: &mut TestAppContext) {
+        let (workspace, cx, dir) = settings_ws(cx);
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Conversation, None, window, cx)
+        });
+        cx.run_until_parked();
+        crate::extensions_view::tests::click("settings-new-terminal", cx);
+        let text = std::fs::read_to_string(dir.path().join("settings.toml")).unwrap();
+        assert_eq!(text, "[conversation]\nnew_sessions = \"terminal\"\n");
     }
 
     #[gpui_kit::test]

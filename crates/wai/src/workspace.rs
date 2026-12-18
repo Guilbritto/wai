@@ -179,11 +179,13 @@ pub(crate) fn still_working(n: usize) -> String {
     }
 }
 
-/// What the terminal runs to open Claude Code session `id` again; the shell may be anywhere.
-/// `mcp` is the file `write_mcp_config` wrote: the chat's MCP servers.
-pub(crate) fn resume_command(cwd: &Path, id: &str, mcp: Option<&Path>) -> String {
+/// What the terminal runs to open Claude Code session `id` again, or with no `resume` to start
+/// it; the shell may be anywhere. `mcp` is the file `write_mcp_config` wrote: the chat's MCP
+/// servers.
+pub(crate) fn claude_command(cwd: &Path, id: &str, resume: bool, mcp: Option<&Path>) -> String {
+    let flag = if resume { "--resume" } else { "--session-id" };
     let mut command = format!(
-        "cd {} && claude --resume {}",
+        "cd {} && claude {flag} {}",
         wai_agent::quote(cwd),
         wai_agent::quote(id)
     );
@@ -1117,6 +1119,8 @@ impl Workspace {
                 self.hidden.insert(session.entity_id(), opener);
             }
             let shell = self.shell.clone();
+            // A new session in the terminal that never got a message has no conversation yet.
+            let resume = saved.terminal && crate::elsewhere::has_transcript(&self.claude_home, id);
             session.update(cx, |s, cx| {
                 s.model.name = saved.name;
                 if saved.terminal {
@@ -1124,7 +1128,7 @@ impl Workspace {
                     // over. ponytail: starts now, not when shown; make it lazy like a chat if
                     // many sessions in the terminal ever slow the launch.
                     s.model.title = saved.title;
-                    s.open_terminal(shell, cx)
+                    s.open_terminal(shell, resume, cx)
                 } else {
                     // Loaded when it shows or an extension prompts it.
                     s.unloaded = true;
@@ -2098,7 +2102,7 @@ impl Workspace {
     /// A session about to load, in the open list and in no pane yet. Routed before it loads:
     /// the agent replays the conversation before it answers. `None` when no agent has that name
     /// in the settings.
-    fn loading_session(
+    pub(crate) fn loading_session(
         &mut self,
         agent: String,
         id: String,
@@ -3284,7 +3288,7 @@ impl Workspace {
         self.ended.insert(id.clone(), std::time::Instant::now());
         self.close_in_agent(agent, id, cx);
         let shell = self.shell.clone();
-        session.update(cx, |s, cx| s.open_terminal(shell, cx));
+        session.update(cx, |s, cx| s.open_terminal(shell, true, cx));
         self.save_state(cx);
         if self.panes.get(self.focused_pane).and_then(Pane::session) == Some(session) {
             self.focus_pane(self.focused_pane, window, cx);
@@ -8331,14 +8335,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn resume_command_quotes_the_folder_and_id() {
+    fn claude_command_quotes_the_folder_and_id() {
         assert_eq!(
-            super::resume_command(Path::new("/tmp/it's here"), "abc", None),
+            super::claude_command(Path::new("/tmp/it's here"), "abc", true, None),
             r"cd '/tmp/it'\''s here' && claude --resume 'abc'"
         );
+        let config = Some(Path::new("/c/abc.json"));
         assert_eq!(
-            super::resume_command(Path::new("/tmp"), "abc", Some(Path::new("/c/abc.json"))),
-            "cd '/tmp' && claude --resume 'abc' --mcp-config '/c/abc.json'"
+            super::claude_command(Path::new("/tmp"), "abc", false, config),
+            "cd '/tmp' && claude --session-id 'abc' --mcp-config '/c/abc.json'"
         );
     }
 
@@ -8626,20 +8631,31 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
         let state = AppState {
-            open_sessions: vec![OpenSession {
-                terminal: true,
-                title: Some("Fix the build".into()),
-                ..saved("claude", "fake-1", 0)
-            }],
+            open_sessions: vec![
+                OpenSession {
+                    terminal: true,
+                    title: Some("Fix the build".into()),
+                    ..saved("claude", "fake-1", 0)
+                },
+                // A new one in the terminal that never got a message.
+                OpenSession {
+                    terminal: true,
+                    ..saved("claude", "fake-2", 9)
+                },
+            ],
             ..AppState::default()
         };
         state.save(&path).unwrap();
         let (workspace, cx) = fake_claude_at(cx, "", Some(path));
+        let home = dir.path().join("claude");
+        std::fs::create_dir_all(home.join("projects/-p")).unwrap();
+        std::fs::write(home.join("projects/-p/fake-1.jsonl"), "").unwrap();
+        workspace.update(cx, |w, _| w.claude_home = home);
 
         launch(&workspace, cx);
 
         let session = pane_session(&workspace, 0, cx);
-        assert_eq!(workspace.read_with(cx, |w, _| w.sessions.len()), 1);
+        assert_eq!(workspace.read_with(cx, |w, _| w.sessions.len()), 2);
         assert!(session.read_with(cx, |s, _| s.in_terminal()));
         let terminal = session.read_with(cx, |s, _| s.terminal_view().cloned().unwrap());
         assert!(terminal.read_with(cx, |t, _| t.has_shell()));
@@ -8648,6 +8664,51 @@ pub(crate) mod tests {
         });
         let row = crate::sidebar::tests::label(("open", 0usize), cx);
         assert_eq!(row.as_deref(), Some("Fix the build"));
+        // No conversation to resume: Claude Code starts it under its id.
+        let new = workspace.read_with(cx, |w, cx| {
+            (w.sessions
+                .iter()
+                .find(|s| s.read(cx).id == "fake-2")
+                .cloned())
+            .unwrap()
+        });
+        workspace.update_in(cx, |w, window, cx| w.show(new.clone(), false, window, cx));
+        wait_until(cx, "the start", |cx| {
+            terminal_lines(&new, "claude --session-id 'fake-2'", cx) > 0
+        });
+    }
+
+    /// `conversation.new_sessions = "terminal"`: a new Claude Code session opens in the terminal
+    /// under a new id, and no draft; a prompt to fill in still gets a draft.
+    #[cfg(unix)] // `cat` is the shell
+    #[gpui_kit::test]
+    fn a_new_session_opens_in_the_terminal_when_chosen(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent and the shell are real processes
+        let (workspace, cx) = fake_claude(cx, "");
+        workspace.update(cx, |w, _| {
+            w.settings.conversation.new_sessions = wai_settings::NewSessions::Terminal
+        });
+
+        workspace.update_in(cx, |w, window, cx| {
+            w.new_session(&crate::app::NewSession, window, cx)
+        });
+
+        let session = pane_session(&workspace, 0, cx);
+        let id = session.read_with(cx, |s, _| s.id.clone());
+        assert!(uuid::Uuid::parse_str(&id).is_ok(), "{id}");
+        assert!(session.read_with(cx, |s, _| s.in_terminal()));
+        workspace.read_with(cx, |w, _| {
+            assert!(w.drafts.is_empty() && w.sessions == [session.clone()])
+        });
+        // `cat` writes the line back only once Enter sent it.
+        wait_until(cx, "the start", |cx| {
+            terminal_lines(&session, "claude --session-id", cx) == 2
+        });
+
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_draft("claude".into(), Some("hi".into()), window, cx)
+        });
+        workspace.read_with(cx, |w, _| assert_eq!(w.drafts.len(), 1));
     }
 
     #[gpui_kit::test]

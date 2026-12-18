@@ -2,7 +2,7 @@ use std::path::Path;
 
 use toml_edit::{DocumentMut, Item, Table, value};
 
-use crate::{Processing, SettingsError, ThemeChoice, read_config};
+use crate::{NewSessions, Processing, SettingsError, ThemeChoice, read_config};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
@@ -31,6 +31,7 @@ pub enum Change {
     UpdatesCheck(bool),
     UpdatesRepo(Option<String>),
     Processing(Processing),
+    NewSessions(NewSessions),
     OpenLinks(bool),
     /// Appends an index URL to `[extensions] indexes`, unless it is there already.
     AddIndex(String),
@@ -193,6 +194,17 @@ pub fn write_change(user_dir: &Path, change: &Change) -> Result<(), SettingsErro
             };
             set(table(root, "conversation"), "processing", Some(value(name)));
         }
+        Change::NewSessions(open) => {
+            let name = match open {
+                NewSessions::Chat => "chat",
+                NewSessions::Terminal => "terminal",
+            };
+            set(
+                table(root, "conversation"),
+                "new_sessions",
+                Some(value(name)),
+            );
+        }
         Change::OpenLinks(on) => {
             set(table(root, "browser"), "open_links", Some(value(*on)));
         }
@@ -231,7 +243,7 @@ pub fn write_change(user_dir: &Path, change: &Change) -> Result<(), SettingsErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Processing, Settings};
+    use crate::{NewSessions, Processing, Settings};
 
     #[test]
     fn write_keeps_comments_and_creates_the_file() {
@@ -382,6 +394,17 @@ mod tests {
         write_change(d.path(), &Change::Processing(Processing::Hidden)).unwrap();
         let (s, _) = Settings::load(d.path(), None).unwrap();
         assert_eq!(s.conversation.processing, Processing::Hidden);
+    }
+
+    #[test]
+    fn write_sets_where_new_sessions_open() {
+        let d = tempfile::tempdir().unwrap();
+        write_change(d.path(), &Change::NewSessions(NewSessions::Terminal)).unwrap();
+        let (s, _) = Settings::load(d.path(), None).unwrap();
+        assert_eq!(s.conversation.new_sessions, NewSessions::Terminal);
+        write_change(d.path(), &Change::NewSessions(NewSessions::Chat)).unwrap();
+        let (s, _) = Settings::load(d.path(), None).unwrap();
+        assert_eq!(s.conversation.new_sessions, NewSessions::Chat);
     }
 
     #[test]

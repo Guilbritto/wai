@@ -157,10 +157,23 @@ impl Default for BrowserSettings {
 #[serde(default)]
 pub struct ConversationSettings {
     pub processing: Processing,
+    /// Where a new Claude Code session opens.
+    pub new_sessions: NewSessions,
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
     pub code_font_family: Option<String>,
     pub code_font_size: Option<f32>,
+}
+
+/// Where a new Claude Code session opens; other agents have only the chat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NewSessions {
+    /// A draft in wai's chat.
+    #[default]
+    Chat,
+    /// Claude Code in a terminal in the chat's place.
+    Terminal,
 }
 
 /// What a transcript shows of the agent's steps (tool calls and thinking).
@@ -996,6 +1009,17 @@ mod tests {
             "[conversation]\nprocessing = \"loud\"\n",
         );
         assert!(Settings::load(d.path(), None).is_err());
+    }
+
+    #[test]
+    fn new_sessions_default_to_the_chat_and_read_the_users_choice() {
+        let d = tempfile::tempdir().unwrap();
+        let (s, _) = Settings::load(d.path(), None).unwrap();
+        assert_eq!(s.conversation.new_sessions, NewSessions::Chat);
+        let body = "[conversation]\nnew_sessions = \"terminal\"\n";
+        write(d.path(), "settings.toml", body);
+        let (s, _) = Settings::load(d.path(), None).unwrap();
+        assert_eq!(s.conversation.new_sessions, NewSessions::Terminal);
     }
 
     /// How the user's chats show is the user's choice: a repository cannot hide the steps.

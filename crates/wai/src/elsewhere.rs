@@ -16,6 +16,14 @@ use crate::workspace::Workspace;
 
 pub(crate) const RECENT: Duration = Duration::from_secs(120);
 
+/// Whether Claude Code keeps conversation `id` (`<claude_home>/projects/*/<id>.jsonl`), so
+/// `claude --resume` opens it.
+pub(crate) fn has_transcript(claude_home: &Path, id: &str) -> bool {
+    let file = format!("{id}.jsonl");
+    std::fs::read_dir(claude_home.join("projects"))
+        .is_ok_and(|dirs| dirs.flatten().any(|d| d.path().join(&file).is_file()))
+}
+
 /// Of `ids`, those open in another process: one whose command line names the id, or a
 /// transcript `<claude_home>/projects/*/<id>.jsonl` written within RECENT (not for `quiet`
 /// ids: this wai ended them lately, so the write is its own). Blocking: background executor.

@@ -707,7 +707,13 @@ impl ChatSession {
 
     /// Shows Claude Code on this conversation in the chat's place. The shell starts now, so it
     /// runs even while no pane shows the session.
-    pub(crate) fn open_terminal(&mut self, shell: Option<String>, cx: &mut Context<Self>) {
+    /// Without `resume` Claude Code has no conversation of the id yet: it starts one under it.
+    pub(crate) fn open_terminal(
+        &mut self,
+        shell: Option<String>,
+        resume: bool,
+        cx: &mut Context<Self>,
+    ) {
         let terminal = cx.new(|cx| TerminalView::new(shell, self.cwd.clone(), cx));
         // The chat's MCP servers, as `load` gives them.
         let mut mcp = (self.registry.upgrade())
@@ -723,7 +729,7 @@ impl ChatSession {
                 None
             });
         let command =
-            crate::workspace::resume_command(&self.cwd, &self.id, config.as_deref()) + "\r";
+            crate::workspace::claude_command(&self.cwd, &self.id, resume, config.as_deref()) + "\r";
         terminal.update(cx, |t, cx| {
             t.ensure_started(cx);
             t.type_text(&command, cx);
@@ -5116,7 +5122,9 @@ mod tests {
         turn(&session, cx);
         assert!(shows("send", cx));
 
-        session.update(cx, |s, cx| s.open_terminal(Some("/bin/cat".into()), cx));
+        session.update(cx, |s, cx| {
+            s.open_terminal(Some("/bin/cat".into()), true, cx)
+        });
         cx.update(|window, cx| {
             window.render_frame(cx);
             assert!(window.try_find_by_label("Continue in chat").is_some());
@@ -5141,7 +5149,9 @@ mod tests {
         cx.executor().allow_parking(); // the fake agent and the shell are real processes
         let (workspace, cx) = open(cx, fake_settings(""));
         let session = start_session(&workspace, cx);
-        session.update(cx, |s, cx| s.open_terminal(Some("/bin/cat".into()), cx));
+        session.update(cx, |s, cx| {
+            s.open_terminal(Some("/bin/cat".into()), true, cx)
+        });
         cx.update(|window, cx| {
             window.render_frame(cx);
             session.update(cx, |s, cx| s.focus(window, cx));
@@ -5173,12 +5183,16 @@ mod tests {
             .detach()
         });
 
-        session.update(cx, |s, cx| s.open_terminal(Some("/bin/cat".into()), cx));
+        session.update(cx, |s, cx| {
+            s.open_terminal(Some("/bin/cat".into()), true, cx)
+        });
         let terminal = session.read_with(cx, |s, _| s.terminal_view().cloned().unwrap());
         terminal.update(cx, |t, cx| t.type_text("\u{4}", cx)); // EOF ends `cat`
         wait_until(cx, "the ask", |_| asked.get() == 1);
 
-        session.update(cx, |s, cx| s.open_terminal(Some("/bin/cat".into()), cx));
+        session.update(cx, |s, cx| {
+            s.open_terminal(Some("/bin/cat".into()), true, cx)
+        });
         assert!(session.update(cx, |s, cx| s.take_terminal(cx)));
         std::thread::sleep(Duration::from_millis(300));
         cx.run_until_parked();

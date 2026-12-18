@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::component::input::InputContent;
 use gpui_kit::*;
 use wai_agent::{AgentError, ConfigCategory, SessionStarted};
-use wai_settings::{agent_label, shown};
+use wai_settings::{NewSessions, agent_label, shown};
 
 use crate::agents::AgentStatus;
 use crate::chat::addressed;
@@ -55,7 +55,9 @@ impl Workspace {
     }
 
     /// Opens a draft of a session of `agent` in the session pane, with `prompt` typed in. It
-    /// starts nothing: the agent's process spawns when the draft is sent.
+    /// starts nothing: the agent's process spawns when the draft is sent. A new Claude Code
+    /// session with nothing typed opens in the terminal instead when `conversation.new_sessions`
+    /// says so.
     pub(crate) fn open_draft(
         &mut self,
         agent: String,
@@ -63,8 +65,30 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let terminal = self.settings.conversation.new_sessions == NewSessions::Terminal;
+        if terminal && agent == "claude" && prompt.is_none() && self.open_in_terminal(window, cx) {
+            return;
+        }
         let ix = self.session_pane();
         self.open_draft_in(agent, self.project.clone(), prompt, ix, window, cx)
+    }
+
+    /// A new Claude Code conversation in a terminal in the project, in the session pane; `false`
+    /// when the agent is not there to hold it.
+    fn open_in_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let id = uuid::Uuid::new_v4().to_string();
+        let folder = self.project.clone();
+        let Some(session) = self.loading_session("claude".into(), id, folder, window, cx) else {
+            return false;
+        };
+        let shell = self.shell.clone();
+        session.update(cx, |s, cx| s.open_terminal(shell, false, cx));
+        let ix = self.session_pane();
+        self.panes[ix] = Pane::Session(session);
+        self.focus_pane(ix, window, cx);
+        self.save_state(cx);
+        cx.notify();
+        true
     }
 
     /// `open_draft` in `folder`, in pane `ix`.

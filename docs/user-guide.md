@@ -245,7 +245,7 @@ Clicking a card shows that session alone, as a click on its **Open** row does; d
 
 - **Tabs:** a strip on top of the terminal has one tab per shell, a **+** to add one and a **×** on each tab to close it. Tabs are labelled by the title the shell or program sets, else "Terminal N", and there are at most 8. Closing a tab with a program still running asks first.
 - **Keys:** new tab **⌘T** (**ctrl-t**; **ctrl-shift-t** while the terminal has focus on Windows and Linux), close the tab **⌘W** (**ctrl-shift-w**), next and previous tab **⌘⇧]** and **⌘⇧[** (**ctrl-shift-]** and **ctrl-shift-[**).
-- **Install in terminal** and **Continue in terminal** open a new tab.
+- **Install in terminal** opens a new tab. **Continue in terminal** shows Claude Code in the chat's place instead, and **Continue in chat** brings the chat back.
 - **Mouse wheel:** scrolls inside `less` and `vim`.
 
 - **Shell:** `terminal.shell` from your settings, else `$SHELL`, else `/bin/sh`. On Windows the fallbacks are `%COMSPEC%`, then `powershell.exe`.
@@ -409,7 +409,7 @@ Settings is a modal over the window, not a pane.
   - **Advanced**, folded, which shows the **Command**. Changing it asks `Run a new command?` (see [Agent commands](#agent-commands)).
   - Below them, an **Advanced** group: `settings.toml` with **Open**, which opens your file in the editor.
 - **Appearance:** **Mode** (System, Light or Dark), **Light theme** and **Dark theme** (the themes available for that mode), **Themes folder** (**Open** creates `~/.config/wai/themes` and shows it), **Colors** (**Open settings.toml**, where `[theme.overrides]` lives) and a **Fonts** group with a family and a size field for Interface, Editor, Terminal, Chat and Code in Chat. A family field empty means unset, and its placeholder shows the family in effect; a size field's placeholder shows the size in effect. Enter or leaving a field writes it; emptying it removes the key. Everything applies at once (see [Appearance](#appearance)).
-- **Conversation:** **Processing**, how a chat shows the agent's steps: Step by step, Grouped or Hidden (see [Chatting](#chatting)). It applies at once to every open session. Permission cards, questions and file edits always show.
+- **Conversation:** **Processing**, how a chat shows the agent's steps: Step by step, Grouped or Hidden (see [Chatting](#chatting)). It applies at once to every open session. Permission cards, questions and file edits always show. **New sessions**, where **New session** opens Claude Code: **Chat** (a draft) or **Terminal** (`claude` itself in the chat's place, in the project folder, with wai's MCP servers). Other AIs, templates and commands with a prompt always open a draft.
 - **Terminal:** **Shell**, a path; empty is the system default. It applies to terminals opened afterwards, and changing it asks `Run a new command?`.
 - **Updates:** **Automatic updates** (switch), **Version** (the installed version, its status and one button: **Check now**, **Restart now** or **Open release page**) and **Repository** (see [Updates](#updates)).
 - **Extensions:** extensions add panels, commands, agents and MCP servers to wai. They run with your permissions. Install from a folder or a git URL. The **Installed** group lists each one with its version badge, permissions, any problem, the Claude plugins it suggests (**Install in terminal**), an **Enabled** switch and **Uninstall**. The **Available** group lists what the extension indexes offer, with **Install** or **Update to <version>**, **Add index…** and **Refresh** (see [Extensions](#extensions)).
@@ -439,6 +439,7 @@ The search filters the current page's rows by label (agents by name). A broken `
 |---|---|
 | Theme, colors, fonts | at once |
 | Processing | at once, in every open session |
+| New sessions | for the next new session |
 | Default agent | for the next sessions; open sessions keep their agent |
 | Default model | for the next sessions of that agent |
 | An agent's command | for the next start of that agent; running sessions are not killed |
@@ -459,6 +460,7 @@ Every setting and its default:
 | `models.<name>` | unset | The id of the model a new session of agent `<name>` starts with |
 | `terminal.shell` | unset | The terminal's program (no arguments); unset means `$SHELL`, then `/bin/sh` |
 | `conversation.processing` | `"steps"` | How a chat shows the agent's steps: `"steps"` (one folded line each), `"grouped"` (one folded block per run) or `"hidden"` |
+| `conversation.new_sessions` | `"chat"` | Where a new Claude Code session opens: `"chat"` or `"terminal"` |
 | `updates.check` | `false` | Turns on the update check |
 | `updates.repo` | unset | `owner/repo` on GitHub; unset means nothing is checked |
 
