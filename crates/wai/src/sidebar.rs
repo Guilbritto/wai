@@ -258,6 +258,48 @@ pub(crate) fn place(s: &ChatSession) -> Bucket {
     }
 }
 
+/// The context menu that is open: the row it belongs to (a menu of the snooze banner has none)
+/// and the menu itself, so a menu replaced by another one is not taken for the closed one.
+struct OpenMenu {
+    row: Option<EntityId>,
+    menu: EntityId,
+}
+impl Global for OpenMenu {}
+
+/// Called by a menu's builder as it opens: the row outlines itself and the menu's highlight is
+/// `boreal` (the theme's accent lent as the palette does; `Workspace::render` gives it back once
+/// `menu_open` says no menu is left).
+pub(crate) fn track_menu(row: Option<EntityId>, cx: &mut Context<PopupMenu>) {
+    let menu = cx.entity_id();
+    cx.set_global(OpenMenu { row, menu });
+    crate::palette::blue_rows(cx);
+    cx.subscribe_self(move |_, _: &DismissEvent, cx| {
+        if cx.try_global::<OpenMenu>().is_some_and(|m| m.menu == menu) {
+            cx.remove_global::<OpenMenu>();
+        }
+        cx.refresh_windows();
+    })
+    .detach();
+    cx.refresh_windows();
+}
+
+pub(crate) fn menu_open(cx: &App) -> bool {
+    cx.has_global::<OpenMenu>()
+}
+
+/// A row's frame while its context menu is open: a 2 px `boreal` outline in the row's corners.
+fn menu_outline(ix: usize, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .id(("open-outline", ix))
+        .aria_label("Menu open")
+        .test_support()
+        .absolute()
+        .inset_0()
+        .rounded(px(8.))
+        .border_2()
+        .border_color(aurora::boreal(cx))
+}
+
 pub(crate) fn live_subagents(m: &ChatModel) -> usize {
     use wai_agent::SubagentState::{NeedsYou, Running};
     m.subagents
@@ -299,7 +341,7 @@ enum HistoryEntry {
 }
 
 /// A running turn's time as the mockup shows it: `0:42`, `12:08`; an hour or more as `short_age`.
-fn clock_age(d: Duration) -> String {
+pub(crate) fn clock_age(d: Duration) -> String {
     match d.as_secs() {
         s @ 0..3600 => format!("{}:{:02}", s / 60, s % 60),
         _ => short_age(d),
@@ -1898,6 +1940,9 @@ impl Workspace {
             cx,
         );
         let active = self.panes[self.focused_pane].session() == Some(session);
+        let outlined = cx
+            .try_global::<OpenMenu>()
+            .is_some_and(|m| m.row == Some(session.entity_id()));
         let (open, side, end) = (session.clone(), session.clone(), session.clone());
         let menu_session = session.clone();
         let workspace = cx.entity().downgrade();
@@ -1943,7 +1988,7 @@ impl Workspace {
                 .child(age)
                 .test_support()
         });
-        let meta = meta(age, agent, cx);
+        let meta = meta(age, agent, ("open-agent", ix), cx);
         two_line_row(active, grouped, cx)
             .id(("open-row", ix))
             // Another open row dropped here takes this one's place.
@@ -2004,10 +2049,12 @@ impl Workspace {
                         ),
                     ),
             )
+            .when(outlined, |row| row.child(menu_outline(ix, cx)))
             .context_menu(move |menu, window, cx| {
                 let Some(w) = workspace.upgrade() else {
                     return menu;
                 };
+                track_menu(Some(menu_session.entity_id()), cx);
                 Workspace::session_menu(menu, &w, &menu_session, window, cx)
             })
     }
@@ -2071,7 +2118,7 @@ impl Workspace {
                             )
                             .child(line),
                     )
-                    .child(meta(None::<Div>, agent, cx))
+                    .child(meta(None::<Div>, agent, ("draft-agent", ix), cx))
                     .aria_label(title)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show_draft(open.clone(), window, cx)
@@ -2307,7 +2354,7 @@ impl Workspace {
                                     .child(line),
                             ),
                     )
-                    .child(meta(date, agent, cx))
+                    .child(meta(date, agent, ("history-agent", ix), cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.resume(&open, false, window, cx)
@@ -2617,7 +2664,8 @@ fn hover_chip() -> Div {
 }
 
 /// A row's time over its agent (the mockup's `.s-meta`), hidden while the row's buttons show.
-fn meta(time: Option<impl IntoElement>, agent: String, cx: &App) -> Div {
+fn meta(time: Option<impl IntoElement>, agent: String, id: (&'static str, usize), cx: &App) -> Div {
+    let agent = wai_settings::agent_label(&agent);
     v_flex()
         .flex_none()
         .items_end()
@@ -2627,7 +2675,15 @@ fn meta(time: Option<impl IntoElement>, agent: String, cx: &App) -> Div {
         .text_color(aurora::nevoa(cx))
         .group_hover(ROW_GROUP, |style| style.opacity(0.))
         .children(time)
-        .child(div().max_w_full().truncate().child(agent))
+        .child(
+            div()
+                .id(id)
+                .aria_label(agent.clone())
+                .test_support()
+                .max_w_full()
+                .truncate()
+                .child(agent),
+        )
 }
 
 /// A hover chip's button: invisible until its row is hovered, or the keyboard focuses it.
@@ -4455,6 +4511,59 @@ pub(crate) mod tests {
         };
         assert_eq!(words(&approval), "Explore wants approval: Run ls");
         assert_eq!(words(&question), "Explore asks: Which?");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_names_the_agent_by_its_display_name(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        session.update(cx, |s, cx| {
+            s.agent = "claude".into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(label(("open-agent", 0usize), cx).as_deref(), Some("Claude"));
+    }
+
+    fn row_outlined(ix: usize, cx: &mut VisualTestContext) -> bool {
+        label(("open-outline", ix), cx).is_some()
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_under_an_open_menu_has_an_outline(cx: &mut TestAppContext) {
+        let (_workspace, cx) = with_idle(2, cx);
+        assert!(!row_outlined(0, cx));
+        open_menu(open_row(0), cx);
+        assert!(row_outlined(0, cx));
+        assert!(!row_outlined(1, cx), "only the row the menu belongs to");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!row_outlined(0, cx));
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_menu_highlight_is_boreal(cx: &mut TestAppContext) {
+        use gpui_kit::component::{ActiveTheme as _, Theme};
+        let (_workspace, cx) = with_idle(1, cx);
+        let accent = cx.update(|_, cx| (cx.theme().accent, cx.theme().accent_foreground));
+        let lent = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                let on = crate::appearance::colors::Palette::global(cx).on_boreal;
+                let theme = Theme::global(cx);
+                (theme.accent == crate::aurora::boreal(cx)) && theme.accent_foreground == on
+            })
+        };
+        assert!(!lent(cx));
+        open_menu(open_row(0), cx);
+        assert!(lent(cx), "the menu's highlight reads the accent");
+        click_entry("Snooze", cx);
+        assert!(lent(cx), "the Snooze submenu too");
+        cx.simulate_keystrokes("escape escape");
+        cx.run_until_parked();
+        assert!(!lent(cx));
+        let back = cx.update(|_, cx| (cx.theme().accent, cx.theme().accent_foreground));
+        assert_eq!(back, accent, "given back once the menu closes");
     }
 
     #[gpui_kit::test]

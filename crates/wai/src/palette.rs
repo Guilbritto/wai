@@ -39,7 +39,7 @@ impl Global for Accent {}
 
 /// The command paints its selected row with the theme's `accent`: the palette's is the blue.
 /// Menus and buttons read `tokens.accent` and keep the grey. `restore_accent` puts it back.
-fn blue_rows(cx: &mut App) {
+pub(crate) fn blue_rows(cx: &mut App) {
     if cx.has_global::<Accent>() {
         return;
     }

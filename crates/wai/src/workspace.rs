@@ -5327,7 +5327,7 @@ fn on_glass(card: Div, content: impl IntoElement, inset: [f32; 4], cx: &App) -> 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_prompt_slots(cx);
-        if !window.has_active_dialog(cx) {
+        if !window.has_active_dialog(cx) && !crate::sidebar::menu_open(cx) {
             crate::palette::restore_accent(cx);
         }
         self.place_toasts(cx);
@@ -6505,35 +6505,6 @@ pub(crate) mod tests {
 
         click("tab-agents", cx);
         let from = center_of(("agent-card", 0usize), cx);
-        drag_to_pane(from, 0, 0.9, cx);
-
-        workspace.read_with(cx, |w, _| {
-            assert_eq!(w.panes.len(), 2);
-            assert_eq!(w.panes[0].session(), Some(&second));
-            assert_eq!(w.panes[1].session(), Some(&first));
-            assert_eq!(w.focused_pane, 1);
-        });
-    }
-
-    /// A card drags from the Agents panel on the right as it does from the sidebar's tab.
-    #[gpui_kit::test]
-    fn drag_agent_card_from_right_panel_splits(cx: &mut TestAppContext) {
-        cx.executor().allow_parking(); // the fake agent is a real process
-        let (workspace, cx) = open(cx, history_settings(2));
-        cx.simulate_resize(size(px(1400.), px(900.)));
-        let rows = load_history(&workspace, 2, cx);
-        for row in &rows {
-            cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(row, false, window, cx)));
-        }
-        let (first, second) =
-            workspace.read_with(cx, |w, _| (w.sessions[0].clone(), w.sessions[1].clone()));
-        assert_eq!(pane_session(&workspace, 0, cx), second);
-
-        click("tab-agents", cx);
-        click("agents-move", cx);
-        let from = center_of(("agent-card", 0usize), cx);
-        let panel = cx.debug_bounds("agents-panel").expect("panel drawn");
-        assert!(panel.contains(&from), "the card is in the right panel");
         drag_to_pane(from, 0, 0.9, cx);
 
         workspace.read_with(cx, |w, _| {

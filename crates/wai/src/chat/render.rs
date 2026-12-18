@@ -926,7 +926,8 @@ impl ChatSession {
                 .label("Change…")
                 .small()
                 .map(|b| campo::button(b, cx))
-                .dropdown_menu(move |menu, _, _| {
+                .dropdown_menu(move |menu, _, cx| {
+                    crate::sidebar::track_menu(None, cx);
                     crate::sidebar::snooze_menu(menu, &workspace, &session, crate::sidebar::now())
                 })
         });

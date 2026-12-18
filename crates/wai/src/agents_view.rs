@@ -4,16 +4,17 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use wai_agent::{ConfigCategory, PlanEntry, SubagentState};
+use wai_agent::{PlanEntry, SubagentState};
 
 use crate::app::ToggleAgents;
 use crate::appearance::fonts;
 use crate::aurora;
-use crate::chat::{ChatSession, TurnState, elapsed as elapsed_label, tokens};
+use crate::chat::{ChatSession, TurnState};
 use crate::lifecycle::{self, Lifecycle};
-use crate::sidebar::{Detail, SidebarTab, Spinning, detail, panel_title, words};
+use crate::sidebar::{
+    Detail, SidebarTab, Spinning, clock_age, detail, panel_title, short_age, words,
+};
 use crate::workspace::{Dragged, DraggedSession, Pane, Workspace};
 
 /// A card was clicked: show this session in the focused pane.
@@ -233,7 +234,13 @@ impl AgentsView {
                     .gap_2()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(div().flex_1().min_w_0().truncate().child(s.agent.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(wai_settings::agent_label(&s.agent)),
+                    )
                     .children(m.usage.as_ref().map(|u| usage_text(u.used, u.size))),
             );
         let button = Button::new(("agent-card", ix))
@@ -309,11 +316,10 @@ impl Workspace {
             .then(|| self.panes.get(self.focused_pane).and_then(Pane::session))
             .flatten();
         let snoozed = session.and_then(|s| snoozed_section(s.read(cx), cx));
-        let context = session.and_then(|s| context_section(s.read(cx), cx));
         let why = session.and_then(|s| why_section(s.read(cx), cx));
         let changes = session.and_then(|s| changes_section(s.read(cx), cx));
-        // On the right it is an inspector section (13 px heading under a rule); in the sidebar,
-        // the panel's own title.
+        // On the right it is an inspector section (13 px heading); in the sidebar, the panel's
+        // own title.
         let heading = match self.agents_right {
             true => h_flex()
                 .px_4()
@@ -321,9 +327,6 @@ impl Workspace {
                 .pb_2()
                 .gap_1()
                 .items_center()
-                .when(context.is_some() || snoozed.is_some(), |el| {
-                    el.border_t_1().border_color(aurora::borda(cx))
-                })
                 .text_size(fonts::ui(cx, 13.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(aurora::tinta(cx))
@@ -343,28 +346,34 @@ impl Workspace {
                     }),
                 )
             }));
-        let agents = v_flex()
-            .size_full()
-            .child(h_flex().items_center().child(title))
-            .child(div().flex_1().min_h_0().child(self.agents.clone()));
-        match (snoozed, context, why, changes) {
-            (None, None, None, None) => agents.into_any_element(),
-            (snoozed, context, why, changes) => v_flex()
-                .id("inspector")
+        if !self.agents_right {
+            return v_flex()
                 .size_full()
-                .children(snoozed.map(|c| c.flex_none()))
-                .children(context.map(|c| c.flex_none()))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h(px(120.))
-                        .overflow_hidden()
-                        .child(agents),
-                )
-                .children(why.map(|c| c.flex_none()))
-                .children(changes.map(|c| c.flex_none()))
-                .into_any_element(),
+                .child(h_flex().items_center().child(title))
+                .child(div().flex_1().min_h_0().child(self.agents.clone()))
+                .into_any_element();
         }
+        let inspector = v_flex().id("inspector").size_full();
+        // A snoozed session shows its Snoozed section and nothing else.
+        if let Some(snoozed) = snoozed {
+            return inspector.child(snoozed.border_t_0()).into_any_element();
+        }
+        let spinning = self.agents.read(cx).spinning.clone();
+        let agents = match session {
+            Some(s) => agents_section(
+                s.read(cx),
+                h_flex().items_center().child(title),
+                &spinning,
+                cx,
+            )
+            .into_any_element(),
+            None => h_flex().items_center().child(title).into_any_element(),
+        };
+        inspector
+            .child(agents)
+            .children(why.map(|c| c.flex_none()))
+            .children(changes.map(|c| c.flex_none()))
+            .into_any_element()
     }
 }
 
@@ -464,74 +473,148 @@ fn fact(label: &'static str, value: String, cx: &App) -> Div {
         )
 }
 
-/// The option of `category` as the agent shows it, e.g. `Opus`.
-fn option_name(s: &ChatSession, category: ConfigCategory) -> Option<String> {
-    let option = s.model.config.iter().find(|o| o.category == category)?;
-    let value = option.values.iter().find(|v| v.id == option.current);
-    Some(value.map_or(&option.current, |v| &v.name).clone())
+/// One line of the inspector's Agents section: the session's agent or one of its subagents.
+#[derive(Debug, Clone, PartialEq)]
+struct AgentRow {
+    name: String,
+    state: TurnState,
+    done: bool,
+    time: Option<String>,
+    words: String,
+    waiting: bool,
 }
 
-/// Context: how full the window is, what it cost, how long the turn runs, model and mode.
-/// `None` when the session has nothing to say yet.
-fn context_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
-    let usage = s.model.usage.as_ref();
-    let model = [ConfigCategory::Model, ConfigCategory::ThoughtLevel]
-        .into_iter()
-        .filter_map(|c| option_name(s, c))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let mode = option_name(s, ConfigCategory::Mode)
-        .or_else(|| s.model.current_mode.clone())
-        .map(|m| {
-            let mut chars = m.chars();
-            chars.next().map_or(String::new(), |c| {
-                c.to_uppercase().chain(chars).collect::<String>()
-            })
+/// The session's agent first, then its live subagents, each with its status and words: the main
+/// agent "Waiting on <subagents>" while any runs, else the row's words.
+fn agent_rows(s: &ChatSession) -> Vec<AgentRow> {
+    use SubagentState::{NeedsYou, Running};
+    let m = &s.model;
+    let asked = detail(m, s.changed_files().len());
+    let live: Vec<_> = (m.subagents.iter())
+        .filter(|a| matches!(a.state, Running | NeedsYou))
+        .collect();
+    let holds = |d: &Detail| {
+        matches!(
+            d,
+            Detail::Edit { .. } | Detail::Approval { .. } | Detail::Question { .. }
+        )
+    };
+    let time = s.since.map(|since| match s.status() {
+        TurnState::Working | TurnState::NeedsYou => {
+            clock_age(s.turn_started().unwrap_or(since).elapsed())
+        }
+        _ => short_age(since.elapsed()),
+    });
+    let said = match live.is_empty() {
+        true => words(&asked),
+        false => {
+            let names: Vec<_> = live.iter().map(|a| a.title.as_str()).collect();
+            format!("Waiting on {}", names.join(", "))
+        }
+    };
+    let mut rows = vec![AgentRow {
+        name: wai_settings::agent_label(&s.agent),
+        state: s.status().clone(),
+        done: m.done,
+        time,
+        words: said,
+        waiting: live.is_empty() && holds(&asked),
+    }];
+    for a in live {
+        let own = match &asked {
+            Detail::Edit { who, file } if who.as_deref() == Some(&a.title) => Some(Detail::Edit {
+                who: None,
+                file: file.clone(),
+            }),
+            Detail::Approval { who, title } if who.as_deref() == Some(&a.title) => {
+                Some(Detail::Approval {
+                    who: None,
+                    title: title.clone(),
+                })
+            }
+            Detail::Question { who, text } if who.as_deref() == Some(&a.title) => {
+                Some(Detail::Question {
+                    who: None,
+                    text: text.clone(),
+                })
+            }
+            _ => None,
+        };
+        let (state, words) = match (own, a.state) {
+            (Some(d), _) => (TurnState::NeedsYou, words(&d)),
+            (None, NeedsYou) => (TurnState::NeedsYou, "Needs you".into()),
+            (None, _) => (
+                TurnState::Working,
+                m.subagent_tool(&a.id).unwrap_or("Working").to_string(),
+            ),
+        };
+        rows.push(AgentRow {
+            name: a.title.clone(),
+            waiting: state == TurnState::NeedsYou,
+            state,
+            done: false,
+            time: None,
+            words,
         });
-    if usage.is_none() && model.is_empty() && mode.is_none() {
-        return None;
     }
-    let bar = usage.map(|u| {
-        let pct = (u.used * 100).checked_div(u.size).unwrap_or(0);
+    rows
+}
+
+/// "Agents" of the inspector: this session's agent and its subagents, each a glyph, a name, its
+/// time and its words.
+fn agents_section(
+    s: &ChatSession,
+    heading: impl IntoElement,
+    spinning: &Entity<Spinning>,
+    cx: &App,
+) -> Stateful<Div> {
+    let rows = agent_rows(s).into_iter().enumerate().map(|(k, row)| {
+        let said = format!("{}, {}", row.name, row.words);
         v_flex()
-            .id("inspector-context")
-            .gap_1()
-            .child(
-                div()
-                    .w_full()
-                    .h(px(6.))
-                    .rounded_full()
-                    .bg(aurora::vidro_forte(cx))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(context_fraction(u.used, u.size)))
-                            .rounded_full()
-                            .bg(aurora::boreal(cx)),
-                    ),
-            )
+            .id(("inspector-agent", k))
+            .aria_label(said)
+            .test_support()
+            .gap(px(2.))
             .child(
                 h_flex()
-                    .justify_between()
-                    .text_size(fonts::ui(cx, 12.))
-                    .text_color(aurora::nevoa(cx))
-                    .child(format!("{} of {}", tokens(u.used), tokens(u.size)))
-                    .child(format!("{pct}%")),
+                    .gap_2()
+                    .items_center()
+                    .child(crate::sidebar::status_glyph(
+                        &row.state, row.done, spinning, cx,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(fonts::ui(cx, 13.))
+                            .text_color(aurora::tinta(cx))
+                            .child(row.name),
+                    )
+                    .children(row.time.map(|t| {
+                        div()
+                            .flex_none()
+                            .text_size(fonts::ui(cx, 12.))
+                            .text_color(aurora::nevoa(cx))
+                            .child(t)
+                    })),
+            )
+            .child(
+                div()
+                    .pl(px(28.))
+                    .truncate()
+                    .text_size(fonts::ui(cx, 11.))
+                    .text_color(match row.waiting {
+                        true => aurora::brasa_text(cx),
+                        false => aurora::nevoa(cx),
+                    })
+                    .child(row.words),
             )
     });
-    let cost = usage.and_then(|u| u.cost_usd).map(|c| format!("${c:.2}"));
-    let elapsed = s.turn_started().filter(|_| s.busy());
-    let facts = v_flex()
-        .gap_1()
-        .children(cost.map(|c| fact("Cost", c, cx)))
-        .children(elapsed.map(|at| fact("Elapsed", elapsed_label(at.elapsed().as_secs()), cx)))
-        .children((!model.is_empty()).then(|| fact("Model", model, cx)))
-        .children(mode.map(|m| fact("Mode", m, cx)));
-    Some(
-        section("Context", v_flex().gap_2().children(bar).child(facts), cx)
-            .border_t_0()
-            .id("inspector-context-section"),
-    )
+    v_flex()
+        .id("inspector-agents")
+        .child(heading)
+        .child(v_flex().gap_2().px_4().pb_4().children(rows))
 }
 
 /// Proposed changes: the files this session edited, with their added and removed lines.
@@ -810,7 +893,7 @@ mod tests {
         assert!(!text.contains("Explore the code"), "{text:?}");
     }
 
-    fn found(id: &'static str, cx: &mut VisualTestContext) -> bool {
+    fn found(id: impl Into<gpui_kit::ElementId>, cx: &mut VisualTestContext) -> bool {
         cx.update(|window, cx| {
             window.render_frame(cx);
             window.try_find(id).is_some()
@@ -911,8 +994,8 @@ mod tests {
         assert!(!state.agents_right && !state.agents_collapsed);
     }
 
-    /// On the right, a card click still shows its session in the focused pane, and the top bar's
-    /// button counts the sessions that need the user.
+    /// On the right there are no session cards (the inspector lists the open session's agents),
+    /// and the top bar's button counts the sessions that need the user.
     #[gpui_kit::test]
     fn right_panel_card_shows_session(cx: &mut TestAppContext) {
         cx.executor().allow_parking(); // the fake agent is a real process
@@ -947,11 +1030,8 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(label(cx), "Toggle agents · 1 needs you");
 
-        cx.update(|window, cx| window.click(("agent-card", 0usize), cx));
-        cx.run_until_parked();
-        workspace.read_with(cx, |w, _| {
-            assert_eq!(w.panes[w.focused_pane].session(), Some(&first));
-        });
+        // The inspector lists no other session's card.
+        assert!(!found(("agent-card", 0usize), cx));
     }
 
     /// Opens the workspace with the inspector on the right and a window wide enough to draw it.
@@ -1057,5 +1137,67 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(label("inspector-snoozed-on", cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_inspector_lists_only_this_sessions_agents(cx: &mut TestAppContext) {
+        let (workspace, cx) = open_inspector(cx, "--subagent --ask-permission");
+        let first = start_now(&workspace, cx);
+        cx.simulate_input("go");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "the subagent's request", |cx| {
+            first.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
+        });
+        first.update(cx, |s, cx| {
+            s.agent = "claude".into();
+            cx.notify();
+        });
+        // A second session, idle and in front: its inspector does not list the first one's.
+        let _second = start_now(&workspace, cx);
+        let agent = |k: usize, cx: &mut VisualTestContext| {
+            crate::sidebar::tests::label(("inspector-agent", k), cx)
+        };
+        assert!(agent(0, cx).is_some());
+        assert_eq!(agent(1, cx), None, "only this session's agents");
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.show(first.clone(), false, window, cx))
+        });
+        cx.run_until_parked();
+        let main = agent(0, cx).expect("the session's agent");
+        assert!(
+            main.starts_with("Claude, Waiting on Explore the code"),
+            "{main}"
+        );
+        let sub = agent(1, cx).expect("its subagent");
+        assert!(sub.starts_with("Explore the code, Wants to edit "), "{sub}");
+        assert_eq!(agent(2, cx), None);
+        for gone in ["agent-card", "inspector-context-section"] {
+            assert!(!found(gone, cx) && !found((gone, 0usize), cx), "{gone}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn inbox_snoozed_inspector_shows_only_snoozed(cx: &mut TestAppContext) {
+        let (workspace, cx) = open_inspector(cx, "");
+        let session = start_now(&workspace, cx);
+        assert!(crate::sidebar::tests::label(("inspector-agent", 0usize), cx).is_some());
+        let at = crate::lifecycle::unix_now();
+        session.update(cx, |s, cx| {
+            let l = crate::lifecycle::Lifecycle::Snoozed {
+                until: at + 7200,
+                at,
+            };
+            s.set_lifecycle(l, cx);
+        });
+        cx.run_until_parked();
+        assert!(found("inspector-snoozed-on", cx));
+        for gone in [
+            "inspector-agent",
+            "inspector-why",
+            "inspector-changes",
+            "agents-move",
+        ] {
+            assert!(!found(gone, cx) && !found((gone, 0usize), cx), "{gone}");
+        }
     }
 }
