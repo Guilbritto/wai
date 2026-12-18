@@ -3,6 +3,7 @@
 **Verdict**: FAIL
 **Proofs**: proofs.md at d458568
 **Verifier**: independent sub-agent (author != verifier)
+**After the fix**: F1-F10 closed in d803caf (see Findings); screens round 2 in screens.md (e756afe, a2c3f32). The rows still `differs` there are the test environment (no extensions in the throwaway HOME, a window 883 pt tall on the only display), approved departures (AD-008, AD-009), the Undo toast over the composer (AD-010) and the menu icons, added after round 2 in 411e3b6 (AD-010).
 
 No code changed between 564c1f1 (proofs header) and d458568. Own examples (throwaway tests, reverted): year-end Tomorrow/Monday presets (Dec 31 to Jan 1 and Jan 4), `day_ahead`/`day_behind` at the 6/7-day edges across the year boundary, banner text at 23:59, and an Error session marked Done then snoozed from the row menu. All passed.
 
