@@ -51,8 +51,29 @@ pub(crate) fn blue_rows(cx: &mut App) {
     cx.set_global(saved);
 }
 
+/// The grey the menu rows' fill (`tokens.accent`) had before a context menu lent it the blue.
+struct MenuAccent(gpui_kit::component::ThemeToken);
+impl Global for MenuAccent {}
+
+/// A context menu's highlight is `tokens.accent` with the theme's `accent_foreground`: lends both.
+pub(crate) fn blue_menu(cx: &mut App) {
+    blue_rows(cx);
+    if cx.has_global::<MenuAccent>() {
+        return;
+    }
+    let boreal = aurora::boreal(cx);
+    let theme = gpui_kit::component::Theme::global_mut(cx);
+    let saved = MenuAccent(theme.tokens.accent);
+    theme.tokens.accent = boreal.into();
+    cx.set_global(saved);
+}
+
 /// Gives the theme's accent back once no dialog is open.
 pub(crate) fn restore_accent(cx: &mut App) {
+    if let Some(MenuAccent(grey)) = cx.try_global::<MenuAccent>().map(|a| MenuAccent(a.0)) {
+        gpui_kit::component::Theme::global_mut(cx).tokens.accent = grey;
+        cx.remove_global::<MenuAccent>();
+    }
     if let Some(Accent(accent, foreground)) = cx.try_global::<Accent>().map(|a| Accent(a.0, a.1)) {
         let theme = gpui_kit::component::Theme::global_mut(cx);
         (theme.accent, theme.accent_foreground) = (accent, foreground);

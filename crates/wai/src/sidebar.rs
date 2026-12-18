@@ -272,7 +272,7 @@ impl Global for OpenMenu {}
 pub(crate) fn track_menu(row: Option<EntityId>, cx: &mut Context<PopupMenu>) {
     let menu = cx.entity_id();
     cx.set_global(OpenMenu { row, menu });
-    crate::palette::blue_rows(cx);
+    crate::palette::blue_menu(cx);
     cx.subscribe_self(move |_, _: &DismissEvent, cx| {
         if cx.try_global::<OpenMenu>().is_some_and(|m| m.menu == menu) {
             cx.remove_global::<OpenMenu>();
@@ -4545,13 +4545,13 @@ pub(crate) mod tests {
     fn inbox_row_menu_highlight_is_boreal(cx: &mut TestAppContext) {
         use gpui_kit::component::{ActiveTheme as _, Theme};
         let (_workspace, cx) = with_idle(1, cx);
-        let accent = cx.update(|_, cx| (cx.theme().accent, cx.theme().accent_foreground));
+        let accent = cx.update(|_, cx| (cx.theme().tokens.accent, cx.theme().accent_foreground));
         let lent = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
                 window.render_frame(cx);
                 let on = crate::appearance::colors::Palette::global(cx).on_boreal;
                 let theme = Theme::global(cx);
-                (theme.accent == crate::aurora::boreal(cx)) && theme.accent_foreground == on
+                (*theme.tokens.accent == crate::aurora::boreal(cx)) && theme.accent_foreground == on
             })
         };
         assert!(!lent(cx));
@@ -4562,7 +4562,7 @@ pub(crate) mod tests {
         cx.simulate_keystrokes("escape escape");
         cx.run_until_parked();
         assert!(!lent(cx));
-        let back = cx.update(|_, cx| (cx.theme().accent, cx.theme().accent_foreground));
+        let back = cx.update(|_, cx| (cx.theme().tokens.accent, cx.theme().accent_foreground));
         assert_eq!(back, accent, "given back once the menu closes");
     }
 
