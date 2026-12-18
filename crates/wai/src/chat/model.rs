@@ -9,6 +9,8 @@ use wai_agent::{
     ToolContent, ToolStatus,
 };
 
+use crate::lifecycle::Lifecycle;
+
 pub const TOOL_OUTPUT_MAX_LINES: usize = 2000;
 /// "Show all" stops here; the whole output opens in the editor instead.
 pub const TOOL_OUTPUT_EXPANDED_LINES: usize = 20_000;
@@ -291,6 +293,11 @@ pub struct ChatModel {
     pub waiting: Vec<ChatItem>,
     /// Messages sent into the running turn, oldest first, pinned until the agent reads them.
     pub steering: Vec<Steer>,
+    pub lifecycle: Lifecycle,
+    /// Bumped on every `set_lifecycle`: Undo only applies while it is the one the toast saw.
+    pub lifecycle_rev: u32,
+    /// The last turn ended in plan mode: the plan is written. A new turn clears it.
+    pub plan_written: bool,
 }
 
 /// A message sent into the running turn; `injected` once the agent took it.
@@ -329,6 +336,9 @@ impl Default for ChatModel {
             in_turn: false,
             waiting: Vec::new(),
             steering: Vec::new(),
+            lifecycle: Lifecycle::Active,
+            lifecycle_rev: 0,
+            plan_written: false,
         }
     }
 }
@@ -399,7 +409,20 @@ impl ChatModel {
         self.push(ChatItem::Notice { text, kind });
     }
 
+    pub fn set_lifecycle(&mut self, l: Lifecycle) {
+        self.lifecycle = l;
+        self.lifecycle_rev += 1;
+    }
+
+    fn wake(&mut self) {
+        if self.lifecycle != Lifecycle::Active {
+            self.set_lifecycle(Lifecycle::Active);
+        }
+    }
+
     pub fn push_user(&mut self, text: &str) -> usize {
+        self.wake();
+        self.plan_written = false;
         self.turn += 1;
         self.state = TurnState::Working;
         self.in_turn = true;
@@ -411,6 +434,7 @@ impl ChatModel {
 
     /// A message sent into the running turn, which goes on.
     pub fn push_steered(&mut self, text: &str) -> usize {
+        self.wake();
         self.push(ChatItem::Steered {
             text: text.to_string(),
         })
@@ -942,6 +966,7 @@ impl ChatModel {
         self.read_steers();
         self.push_edits();
         self.done = matches!(reason, StopReason::EndTurn);
+        self.plan_written = self.done && self.current_mode.as_deref() == Some("plan");
         match reason {
             StopReason::EndTurn => self.state = self.after_answer(),
             StopReason::Cancelled => {
@@ -2135,5 +2160,64 @@ mod tests {
         assert!(m.stoppable("b"));
         assert!(!m.stoppable("d"));
         assert!(!m.stoppable("nobody"));
+    }
+
+    #[test]
+    fn inbox_a_message_makes_done_active() {
+        let mut m = ChatModel::default();
+        m.set_lifecycle(Lifecycle::Done);
+        m.push_user("hi");
+        assert_eq!(m.lifecycle, Lifecycle::Active);
+        m.set_lifecycle(Lifecycle::Done);
+        m.push_steered("and this");
+        assert_eq!(m.lifecycle, Lifecycle::Active);
+    }
+
+    #[test]
+    fn inbox_a_message_wakes_a_snooze() {
+        let snoozed = Lifecycle::Snoozed { until: 9, at: 1 };
+        let mut m = ChatModel::default();
+        m.set_lifecycle(snoozed);
+        m.push_user("hi");
+        assert_eq!(m.lifecycle, Lifecycle::Active);
+        m.set_lifecycle(snoozed);
+        m.push_steered("and this");
+        assert_eq!(m.lifecycle, Lifecycle::Active);
+    }
+
+    #[test]
+    fn inbox_a_turn_end_keeps_the_snooze() {
+        let snoozed = Lifecycle::Snoozed { until: 9, at: 1 };
+        let mut m = ChatModel::default();
+        m.set_lifecycle(snoozed);
+        m.on_turn_ended(&StopReason::EndTurn);
+        assert_eq!(m.lifecycle, snoozed);
+    }
+
+    #[test]
+    fn inbox_a_plan_mode_turn_writes_a_plan() {
+        let mut m = ChatModel::default();
+        m.on_turn_ended(&StopReason::EndTurn);
+        assert!(!m.plan_written);
+        m.current_mode = Some("plan".into());
+        m.on_turn_ended(&StopReason::Cancelled);
+        assert!(!m.plan_written);
+        m.on_turn_ended(&StopReason::EndTurn);
+        assert!(m.plan_written);
+        m.current_mode = Some("default".into());
+        assert!(m.plan_written, "switching mode later keeps the flag");
+        m.push_user("go");
+        assert!(!m.plan_written);
+    }
+
+    #[test]
+    fn inbox_set_lifecycle_bumps_the_rev() {
+        let mut m = ChatModel::default();
+        let rev = m.lifecycle_rev;
+        m.set_lifecycle(Lifecycle::Done);
+        assert_eq!(m.lifecycle, Lifecycle::Done);
+        assert_eq!(m.lifecycle_rev, rev + 1);
+        m.push_user("hi");
+        assert_eq!(m.lifecycle_rev, rev + 2);
     }
 }

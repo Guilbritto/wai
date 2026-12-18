@@ -180,9 +180,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `chat::model::tests::inbox_a_message_makes_done_active` and `inbox_a_message_wakes_a_snooze` (each through `push_user` and `push_steered`), `inbox_a_turn_end_keeps_the_snooze`, `inbox_a_plan_mode_turn_writes_a_plan` and `inbox_set_lifecycle_bumps_the_rev` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- inbox_`
-- [ ] Test count: 5 tests pass (no silent deletions)
+- [x] `chat::model::tests::inbox_a_message_makes_done_active` and `inbox_a_message_wakes_a_snooze` (each through `push_user` and `push_steered`), `inbox_a_turn_end_keeps_the_snooze`, `inbox_a_plan_mode_turn_writes_a_plan` and `inbox_set_lifecycle_bumps_the_rev` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- inbox_`
+- [x] Test count: 5 tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
