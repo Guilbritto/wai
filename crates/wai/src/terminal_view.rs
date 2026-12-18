@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use gpui_kit::component::{ActiveTheme as _, v_flex};
@@ -30,7 +31,10 @@ pub struct TerminalView {
     pub cwd: PathBuf,
     /// `None` until the first `activate` and after the shell exits.
     model: Option<TerminalModel>,
-    pub snapshot: GridSnapshot,
+    snapshot: GridSnapshot,
+    /// Output came since `snapshot`: it is retaken when drawn, so a hidden terminal never walks
+    /// its grid.
+    stale: bool,
     size: GridSize,
     /// The last title the shell set; `None` after it exits or restarts.
     title: Option<String>,
@@ -52,6 +56,7 @@ impl TerminalView {
             cwd,
             model: None,
             snapshot: GridSnapshot::default(),
+            stale: false,
             size: GridSize { cols: 80, rows: 24 },
             title: None,
             notice: None,
@@ -139,8 +144,11 @@ impl TerminalView {
     }
 
     fn refresh(&mut self, exited: bool, title: Option<String>, cx: &mut Context<Self>) {
-        if let Some(model) = &self.model {
-            self.snapshot = model.snapshot();
+        // An exited shell's model goes: its last screen is kept now.
+        match &self.model {
+            Some(model) if exited => (self.snapshot, self.stale) = (model.snapshot(), false),
+            Some(_) => self.stale = true,
+            None => {}
         }
         if exited {
             self.model = None;
@@ -152,6 +160,14 @@ impl TerminalView {
             self.set_title(Some(title).filter(|t| !t.is_empty()), cx);
         }
         cx.notify();
+    }
+
+    /// The grid as the shell left it.
+    pub fn grid(&self) -> Cow<'_, GridSnapshot> {
+        match &self.model {
+            Some(model) if self.stale => Cow::Owned(model.snapshot()),
+            _ => Cow::Borrowed(&self.snapshot),
+        }
     }
 
     fn set_title(&mut self, title: Option<String>, cx: &mut Context<Self>) {
@@ -173,7 +189,7 @@ impl TerminalView {
         self.size = size;
         if let Some(model) = &self.model {
             model.resize(size);
-            self.snapshot = model.snapshot();
+            (self.snapshot, self.stale) = (model.snapshot(), false);
             cx.notify();
         }
     }
@@ -216,7 +232,7 @@ impl TerminalView {
         };
         model.write(bytes);
         // Not by the snapshot's offset: output since it was taken moved the view further up.
-        if self.snapshot.display_offset > 0 {
+        if self.grid().display_offset > 0 {
             model.scroll_to_bottom();
             self.refresh(false, None, cx);
         }
@@ -301,6 +317,11 @@ impl EventEmitter<TerminalExited> for TerminalView {}
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.stale)
+            && let Some(model) = &self.model
+        {
+            self.snapshot = model.snapshot();
+        }
         let theme = cx.theme();
         let (family, font_size) = fonts::terminal(cx);
         let font = Font {
@@ -452,7 +473,7 @@ mod tests {
         cx: &mut VisualTestContext,
     ) -> Option<(usize, usize)> {
         terminal.read_with(cx, |t, _| {
-            t.snapshot.rows.iter().enumerate().find_map(|(row, runs)| {
+            t.grid().rows.iter().enumerate().find_map(|(row, runs)| {
                 let line: String = runs.iter().map(|run| run.text.as_str()).collect();
                 line.find(text).map(|col| (row, col))
             })
@@ -476,11 +497,11 @@ mod tests {
             delta: ScrollDelta::Lines(point(0., 3.)),
             ..Default::default()
         });
-        assert_eq!(terminal.read_with(cx, |t, _| t.snapshot.display_offset), 3);
+        assert_eq!(terminal.read_with(cx, |t, _| t.grid().display_offset), 3);
 
         // Typing goes back to the bottom.
         cx.simulate_input("x");
-        assert_eq!(terminal.read_with(cx, |t, _| t.snapshot.display_offset), 0);
+        assert_eq!(terminal.read_with(cx, |t, _| t.grid().display_offset), 0);
     }
 
     /// Scrolls one line up over the grid.
@@ -548,7 +569,7 @@ mod tests {
             delta: ScrollDelta::Lines(point(0., 3.)),
             ..Default::default()
         });
-        assert_eq!(terminal.read_with(cx, |t, _| t.snapshot.display_offset), 3);
+        assert_eq!(terminal.read_with(cx, |t, _| t.grid().display_offset), 3);
 
         // More output, straight to the shell; the view's tasks do not run meanwhile.
         let offset = |cx: &mut VisualTestContext| {
@@ -564,7 +585,7 @@ mod tests {
         }
 
         cx.simulate_input("x");
-        assert_eq!(terminal.read_with(cx, |t, _| t.snapshot.display_offset), 0);
+        assert_eq!(terminal.read_with(cx, |t, _| t.grid().display_offset), 0);
     }
 
     #[gpui_kit::test]
@@ -617,7 +638,7 @@ mod tests {
         let terminal = workspace.read_with(cx, |w, _| w.terminal().cloned().expect("first toggle"));
         wait_until(cx, "the shell output", |cx| {
             terminal.read_with(cx, |t, _| {
-                t.snapshot.rows.iter().any(|row| {
+                t.grid().rows.iter().any(|row| {
                     let text: String = row.iter().map(|run| run.text.as_str()).collect();
                     text.contains("wai-ok")
                 })
@@ -643,7 +664,7 @@ mod tests {
 
         wait_until(cx, "the pasted command's output", |cx| {
             terminal.read_with(cx, |t, _| {
-                t.snapshot.rows.iter().any(|row| {
+                t.grid().rows.iter().any(|row| {
                     let text: String = row.iter().map(|run| run.text.as_str()).collect();
                     text.contains("wai-pasted")
                 })

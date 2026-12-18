@@ -2134,10 +2134,11 @@ pub(crate) mod tests {
         let typed = "claude plugin install sample-plugin";
         let at_prompt = |cx: &mut VisualTestContext| {
             terminal.read_with(cx, |t, _| {
-                let Some((col, row)) = t.snapshot.cursor else {
+                let grid = t.grid();
+                let Some((col, row)) = grid.cursor else {
                     return false;
                 };
-                let line: String = (t.snapshot.rows.get(row as usize).into_iter().flatten())
+                let line: String = (grid.rows.get(row as usize).into_iter().flatten())
                     .map(|run| run.text.as_str())
                     .collect();
                 // The cursor sits right after the command, on its line: no Enter went.

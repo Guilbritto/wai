@@ -336,7 +336,7 @@ mod tests {
 
     fn shows(terminal: &Entity<TerminalView>, text: &str, cx: &mut VisualTestContext) -> bool {
         terminal.read_with(cx, |t, _| {
-            t.snapshot.rows.iter().any(|row| {
+            t.grid().rows.iter().any(|row| {
                 let line: String = row.iter().map(|run| run.text.as_str()).collect();
                 line.contains(text)
             })

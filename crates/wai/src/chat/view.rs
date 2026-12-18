@@ -5101,7 +5101,7 @@ mod tests {
     ) -> usize {
         let terminal = session.read_with(cx, |s, _| s.terminal_view().cloned().unwrap());
         terminal.read_with(cx, |t, _| {
-            (t.snapshot.rows.iter())
+            (t.grid().rows.iter())
                 .filter(|row| {
                     let row: String = row.iter().map(|run| run.text.as_str()).collect();
                     row.contains(text)

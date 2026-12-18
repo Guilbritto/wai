@@ -6940,7 +6940,7 @@ pub(crate) mod tests {
         let terminal = workspace.read_with(cx, |w, _| w.terminal().cloned().unwrap());
         wait_until(cx, "the watch", |cx| {
             terminal.read_with(cx, |t, _| {
-                t.snapshot.rows.iter().any(|row| {
+                t.grid().rows.iter().any(|row| {
                     let text: String = row.iter().map(|run| run.text.as_str()).collect();
                     text.contains("wai-watching")
                 })
@@ -8449,7 +8449,7 @@ pub(crate) mod tests {
             return 0;
         };
         terminal.read_with(cx, |t, _| {
-            (t.snapshot.rows.iter())
+            (t.grid().rows.iter())
                 .filter(|row| {
                     let row: String = row.iter().map(|run| run.text.as_str()).collect();
                     row.contains(text)

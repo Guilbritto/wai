@@ -1886,7 +1886,7 @@ pub(crate) mod tests {
         assert_eq!(session.read_with(cx, |s, cx| s.draft(cx)), "draft me");
         wait_until(cx, "the typing in the terminal", |cx| {
             terminal.read_with(cx, |t, _| {
-                (t.snapshot.rows.iter())
+                (t.grid().rows.iter())
                     .any(|runs| runs.iter().any(|r| r.text.contains("typed-in-terminal")))
             })
         });
