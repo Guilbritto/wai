@@ -636,7 +636,7 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `.specs/features/session-lifecycle/captures/r01-inbox-light.running.png`, `r01-inbox-dark.running.png`, `r01-snoozed-light.running.png` and `r01-snoozed-dark.running.png` saved at 1512x982 from `WAI_SHOT=<png> cargo run -p wai --features screenshot -- <dir>`
+- [x] `.specs/features/session-lifecycle/captures/r01-inbox-light.running.png`, `r01-inbox-dark.running.png`, `r01-snoozed-light.running.png` and `r01-snoozed-dark.running.png` saved at 1512x982 from `WAI_SHOT=<png> cargo run -p wai --features screenshot -- <dir>`
 - [x] `**Build**` line passes
 
 **Tests**: none

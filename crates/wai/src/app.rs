@@ -205,12 +205,21 @@ pub fn run(
             .unwrap_or(size(px(1400.), px(900.)));
         #[cfg(not(feature = "screenshot"))]
         let window_size = size(px(1400.), px(900.));
+        // A screenshot opens on a display tall enough for the whole window (the OS clamps it to
+        // the screen, menu bar included), so the picture comes out at the size asked for.
+        #[cfg(feature = "screenshot")]
+        let display_id = (cx.displays().into_iter())
+            .find(|d| d.bounds().size.height >= window_size.height + px(64.))
+            .map(|d| d.id());
+        #[cfg(not(feature = "screenshot"))]
+        let display_id = None;
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
+                display_id,
                 window_size,
                 cx,
             ))),
+            display_id,
             ..base
         };
         #[cfg(feature = "screenshot")]
