@@ -258,9 +258,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `workspace::tests::inbox_cmd_e_marks_the_focused_session_done` (two panes: only the focused one changes), `inbox_cmd_e_is_ignored_while_working_or_waiting` and `inbox_cmd_e_makes_a_done_session_active` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 18 `inbox_` tests pass (no silent deletions)
+- [x] `workspace::tests::inbox_cmd_e_marks_the_focused_session_done` (two panes: only the focused one changes), `inbox_cmd_e_is_ignored_while_working_or_waiting` and `inbox_cmd_e_makes_a_done_session_active` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 18 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

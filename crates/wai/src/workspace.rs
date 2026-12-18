@@ -31,7 +31,7 @@ use crate::agents::{AgentRegistry, AgentStatus, RegistryEvent};
 use crate::agents_view::{AgentsView, ShowSession};
 use crate::app::{
     ClosePane, FocusNextPane, FocusPane, FocusPrevPane, NewSession, OpenFolder, OpenSettings, Quit,
-    Save, ToggleBrowser, ToggleDevTools, ToggleTerminal,
+    Save, ToggleBrowser, ToggleDevTools, ToggleDone, ToggleTerminal,
 };
 use crate::appearance::{self, fonts};
 use crate::browser::{AgentMouse, AgentState, BrowserPane};
@@ -2801,6 +2801,41 @@ impl Workspace {
         self.close_pane(self.focused_pane, window, cx);
     }
 
+    /// Done says the session is finished for now: not while it works or waits on an answer.
+    pub(crate) fn can_be_done(session: &ChatSession) -> bool {
+        !matches!(
+            session.model.state,
+            TurnState::Working | TurnState::NeedsYou
+        )
+    }
+
+    /// Puts `session` in Done.
+    pub(crate) fn mark_done(
+        &mut self,
+        session: &Entity<ChatSession>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        session.update(cx, |s, cx| s.set_lifecycle(Lifecycle::Done, cx));
+    }
+
+    /// ⌘E: the focused pane's session goes to Done, or from Done back to Active; one that works
+    /// or waits on the user stays as it is.
+    fn toggle_done(&mut self, _: &ToggleDone, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.panes[self.focused_pane].session().cloned() else {
+            return;
+        };
+        let (lifecycle, can) = {
+            let s = session.read(cx);
+            (s.model.lifecycle, Self::can_be_done(s))
+        };
+        match lifecycle {
+            Lifecycle::Done => session.update(cx, |s, cx| s.set_lifecycle(Lifecycle::Active, cx)),
+            _ if can => self.mark_done(&session, window, cx),
+            _ => {}
+        }
+    }
+
     /// ⌘⇧B: hides the focused browser, or the focused session's; else shows that session's
     /// browser (made on first use) in an empty pane, a new one to the right, or at `MAX_PANES`
     /// the next pane that is not the editor's (its tabs would go). The page stays open hidden.
@@ -5300,6 +5335,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_browser))
             .on_action(cx.listener(Self::toggle_devtools))
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(Self::toggle_done))
             .on_action(cx.listener(Self::focus_next_pane))
             .on_action(cx.listener(Self::focus_prev_pane))
             .on_action(cx.listener(Self::focus_pane_action))
@@ -10894,5 +10930,64 @@ pub(crate) mod tests {
 
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(&rows[0], false, window, cx)));
         assert_eq!(lifecycle_of(&workspace, &rows[0].id, cx), Lifecycle::Active);
+    }
+
+    /// Two sessions, `abc` in pane 0 and `def` in pane 1, replayed and idle, pane 1 focused.
+    fn two_idle_panes(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let state = AppState {
+            open_sessions: vec![saved("fake", "abc", 0), saved("fake", "def", 1)],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path));
+        launch(&workspace, cx);
+        for ix in 0..2 {
+            let session = pane_session(&workspace, ix, cx);
+            wait_until(cx, "the replay", |cx| replayed(&session, cx));
+        }
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_pane(1, window, cx)));
+        (workspace, cx)
+    }
+
+    /// LIFE-16: ⌘E marks the focused pane's session, and only that one.
+    #[gpui_kit::test]
+    fn inbox_cmd_e_marks_the_focused_session_done(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        cx.simulate_keystrokes("secondary-e");
+        assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Done);
+        assert_eq!(lifecycle_of(&workspace, "abc", cx), Lifecycle::Active);
+    }
+
+    /// LIFE-23: a working session, or one that waits on an approval or a question, ignores ⌘E.
+    #[gpui_kit::test]
+    fn inbox_cmd_e_is_ignored_while_working_or_waiting(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        let session = pane_session(&workspace, 1, cx);
+        for state in [TurnState::Working, TurnState::NeedsYou] {
+            session.update(cx, |s, _| s.model.state = state.clone());
+            cx.simulate_keystrokes("secondary-e");
+            assert_eq!(
+                lifecycle_of(&workspace, "def", cx),
+                Lifecycle::Active,
+                "{state:?}"
+            );
+        }
+        // An error is not a wait: it can be put away.
+        session.update(cx, |s, _| s.model.state = TurnState::Error("exited".into()));
+        cx.simulate_keystrokes("secondary-e");
+        assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Done);
+    }
+
+    /// LIFE-24: ⌘E on a Done session makes it Active.
+    #[gpui_kit::test]
+    fn inbox_cmd_e_makes_a_done_session_active(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        cx.simulate_keystrokes("secondary-e");
+        assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Done);
+        cx.simulate_keystrokes("secondary-e");
+        assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Active);
     }
 }
