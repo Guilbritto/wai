@@ -42,4 +42,28 @@
 - **Decision**: Server code wai depends on (first: `services/wai-account`) lives in `services/<name>/` with its own Dockerfile, deploys through Coolify, and is committed as `chore:` so it never bumps wai's version.
 - **Rationale**: It is neither an extension nor part of wai's binary; the release rule for extensions already keeps their commits out of wai's version.
 
+### AD-006: The session lifecycle (R-01) leaves every PR-driven part of its mockup to R-03
+
+- **Status**: active (AD-006)
+- **Date**: 2026-12-18
+- **Feature**: session-lifecycle
+- **Decision**: R-01 ships no "Until Checks Finish" snooze, no PR badge on a session row, and none of the subtitles "Waiting on review", "Merged in #N" or "Until checks finish on #N". They arrive with R-03, which watches the PR.
+- **Rationale**: Asked "R-01 submenu de Snooze: o mockup tem For 1 Hour, Until This Evening, Until Tomorrow, Until Monday, Until Checks Finish (desabilitado) e Custom…. Hoje o wai não tem seletor de data e hora. O que entra agora?", the user picked "4 horários + Custom…" over "Igual ao mockup". Asked "R-01 e PR: o mockup mostra coisas de pull request nas linhas (badge #41/#40, "Waiting on review", "Merged in #40"). O wai não acompanha PR hoje; isso é o R-03. O que fazer no R-01?", the user picked "Fica para o R-03 (Recomendado)". The host has no PR data before R-03.
+
+### AD-007: Session rows keep today's Working subtitle and bold only the sessions that need the user
+
+- **Status**: active (AD-007)
+- **Date**: 2026-12-18
+- **Feature**: session-lifecycle
+- **Decision**: A Working row's subtitle stays the agent's current activity, not the project and worktree the R-01 mockup draws. A row's title is semibold only while the session needs the user; wai has no unread state.
+- **Rationale**: Asked "R-01 linha Working: no mockup o subtítulo é "wai, worktree theme-import" (projeto e worktree). Hoje mostra o que o agente está fazendo ("Running cargo test", "Thinking…"). Qual fica?", the user picked "O que o agente faz (Recomendado)". Asked "R-01 negrito: no mockup, título em negrito marca sessão não lida (terminou e você ainda não abriu). Hoje o wai só põe em negrito quem precisa de você e não existe "não lida". Entra no R-01?", the user picked "Não, só Needs You (Recomendado)".
+
+### AD-008: A session row's menu keeps today's items under the ones the R-01 mockup draws
+
+- **Status**: active (AD-008)
+- **Date**: 2026-12-18
+- **Feature**: session-lifecycle
+- **Decision**: The row menu lists Snooze, Mark as Done, Archive, Open to the Side and Rename… in the mockup's order, then today's Fork, Continue in terminal and group items.
+- **Rationale**: Asked "R-01 menu da linha: o mockup desenha só Snooze, Mark as Done, Archive, Open to the Side e Rename…. O menu de hoje também tem Fork, Continue in terminal, Move to group, New group with this session e Remove from group, que o mockup não mostra. O que fazer com eles?", the user picked "Ficam abaixo (Recomendado)".
+
 ## Handoff
