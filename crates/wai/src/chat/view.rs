@@ -709,7 +709,21 @@ impl ChatSession {
     /// runs even while no pane shows the session.
     pub(crate) fn open_terminal(&mut self, shell: Option<String>, cx: &mut Context<Self>) {
         let terminal = cx.new(|cx| TerminalView::new(shell, self.cwd.clone(), cx));
-        let command = crate::workspace::resume_command(&self.cwd, &self.id) + "\r";
+        // The chat's MCP servers, as `load` gives them.
+        let mut mcp = (self.registry.upgrade())
+            .map(|r| r.read(cx).mcp_servers())
+            .unwrap_or_default();
+        crate::browser::with_browser(&mut mcp, &self.browser_token, cx);
+        let dir = crate::workspace::mcp_config_dir();
+        let config = (!mcp.is_empty())
+            .then(|| crate::workspace::write_mcp_config(&dir, &self.id, &mcp))
+            .transpose()
+            .unwrap_or_else(|e| {
+                eprintln!("wai: the terminal's MCP servers cannot be written: {e}");
+                None
+            });
+        let command =
+            crate::workspace::resume_command(&self.cwd, &self.id, config.as_deref()) + "\r";
         terminal.update(cx, |t, cx| {
             t.ensure_started(cx);
             t.type_text(&command, cx);

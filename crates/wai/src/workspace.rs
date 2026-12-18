@@ -180,12 +180,67 @@ pub(crate) fn still_working(n: usize) -> String {
 }
 
 /// What the terminal runs to open Claude Code session `id` again; the shell may be anywhere.
-pub(crate) fn resume_command(cwd: &Path, id: &str) -> String {
-    format!(
+/// `mcp` is the file `write_mcp_config` wrote: the chat's MCP servers.
+pub(crate) fn resume_command(cwd: &Path, id: &str, mcp: Option<&Path>) -> String {
+    let mut command = format!(
         "cd {} && claude --resume {}",
         wai_agent::quote(cwd),
         wai_agent::quote(id)
-    )
+    );
+    if let Some(mcp) = mcp {
+        // Last: `--mcp-config` takes every argument after it.
+        command += &format!(" --mcp-config {}", wai_agent::quote(mcp));
+    }
+    command
+}
+
+/// Where `write_mcp_config` writes.
+pub(crate) fn mcp_config_dir() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("wai-mcp")
+}
+
+/// Writes `servers` into `dir` as Claude Code's `--mcp-config` for session `id`, readable only
+/// by the user: the browser's token and the extensions' env stay off the screen and out of the
+/// shell's history.
+// ponytail: never removed, one small file per session that went to the terminal, rewritten each
+// time it does; remove it with the session if the folder ever grows.
+pub(crate) fn write_mcp_config(
+    dir: &Path,
+    id: &str,
+    servers: &[wai_agent::McpServer],
+) -> std::io::Result<PathBuf> {
+    use std::io::Write as _;
+    let servers: serde_json::Map<String, serde_json::Value> = (servers.iter())
+        .map(|s| {
+            let env: serde_json::Map<String, serde_json::Value> = (s.env.iter())
+                .map(|(k, v)| (k.clone(), v.clone().into()))
+                .collect();
+            let server = serde_json::json!({
+                "command": s.command.to_string_lossy(),
+                "args": s.args,
+                "env": env,
+            });
+            (s.name.clone(), server)
+        })
+        .collect();
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder.create(dir)?;
+    let name: String = (id.chars())
+        .filter(|c| c.is_ascii_alphanumeric() || "-_".contains(*c))
+        .collect();
+    let path = dir.join(format!("{name}.json"));
+    let mut file = std::fs::File::options();
+    file.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+    let text = serde_json::json!({ "mcpServers": servers }).to_string();
+    file.open(&path)?.write_all(text.as_bytes())?;
+    Ok(path)
 }
 
 /// Whether the batch names `path`, or lost track of what changed.
@@ -8278,9 +8333,44 @@ pub(crate) mod tests {
     #[test]
     fn resume_command_quotes_the_folder_and_id() {
         assert_eq!(
-            super::resume_command(Path::new("/tmp/it's here"), "abc"),
+            super::resume_command(Path::new("/tmp/it's here"), "abc", None),
             r"cd '/tmp/it'\''s here' && claude --resume 'abc'"
         );
+        assert_eq!(
+            super::resume_command(Path::new("/tmp"), "abc", Some(Path::new("/c/abc.json"))),
+            "cd '/tmp' && claude --resume 'abc' --mcp-config '/c/abc.json'"
+        );
+    }
+
+    /// The terminal's Claude Code gets the chat's servers, in a file only the user reads.
+    #[test]
+    fn the_mcp_config_holds_the_servers_privately() {
+        let dir = tempfile::tempdir().unwrap();
+        let servers = [wai_agent::McpServer {
+            name: "browser".into(),
+            command: "npx".into(),
+            args: vec!["--cdp-endpoint".into(), "ws://127.0.0.1:1/t".into()],
+            env: vec![("KEY".into(), "v".into())],
+        }];
+        let path = super::write_mcp_config(&dir.path().join("mcp"), "a/../b", &servers).unwrap();
+        assert_eq!(path, dir.path().join("mcp").join("ab.json"));
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"mcpServers": {"browser": {
+                "command": "npx",
+                "args": ["--cdp-endpoint", "ws://127.0.0.1:1/t"],
+                "env": {"KEY": "v"},
+            }}})
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&path), 0o600);
+            assert_eq!(mode(&dir.path().join("mcp")), 0o700);
+        }
     }
 
     fn closes_file(dir: &Path) -> (PathBuf, String) {
