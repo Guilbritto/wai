@@ -3659,11 +3659,11 @@ impl Workspace {
                 Some(Pane::Session(_) | Pane::Draft(_))
             );
         let inspector = self.agents_right && !self.agents_collapsed;
-        let (want, width) = match (composer, inspector) {
-            (false, _) => (Anchor::BottomRight, px(340.)),
-            (true, true) => (Anchor::BottomRight, px(SIDEBAR_WIDTH - 8.)),
-            (true, false) => (Anchor::TopRight, px(340.)),
+        let want = match (composer, inspector) {
+            (true, false) => Anchor::TopRight,
+            _ => Anchor::BottomRight,
         };
+        let width = px(340.);
         let now = &cx.theme().notification;
         if now.placement != want || now.width != width {
             gpui_kit::component::Theme::update(cx, |theme| {
@@ -6962,8 +6962,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// At 700 px, with a 60-character project name and 4 panes, the project name gives way and
-    /// every action stays inside the window, clear of the status.
+    /// At 700 px, with a 60-character project name and 4 panes, the project name stays whole
+    /// (the status words are what truncate) and every action stays inside the window, clear of
+    /// the status.
     #[gpui_kit::test]
     fn top_bar_fits_narrow_window(cx: &mut TestAppContext) {
         let (workspace, cx) = open(cx, Settings::default());
@@ -6982,9 +6983,9 @@ pub(crate) mod tests {
         let wide = chip_width(size(px(1400.), px(900.)), cx);
         let narrow = chip_width(size(px(700.), px(700.)), cx);
 
-        assert!(
-            narrow < wide,
-            "the name truncates: {narrow:?} at 700 px, {wide:?} at 1400 px"
+        assert_eq!(
+            narrow, wide,
+            "the name stays whole: {narrow:?} at 700 px, {wide:?} at 1400 px"
         );
         assert!(crate::sidebar::tests::label("bottombar-version", cx).is_some());
         let status = cx.debug_bounds("topbar-status").expect("status drawn");
@@ -6993,7 +6994,7 @@ pub(crate) mod tests {
         assert!(status.right() < actions.left(), "{status:?} {actions:?}");
     }
 
-    /// A turn's timer stays clear of the context and cost beside it while the project name gives
+    /// A turn's timer stays clear of the context and cost beside it while the status words give
     /// way.
     #[gpui_kit::test]
     fn top_bar_timer_clears_the_usage(cx: &mut TestAppContext) {
@@ -7011,10 +7012,6 @@ pub(crate) mod tests {
                 size: 200_000,
                 cost_usd: Some(0.15),
             })
-        });
-        workspace.update(cx, |w, cx| {
-            w.project = std::env::temp_dir().join("x".repeat(60));
-            cx.notify();
         });
         for width in [1400., 1000., 800.] {
             cx.simulate_resize(size(px(width), px(800.)));
@@ -11235,6 +11232,16 @@ pub(crate) mod tests {
             Some("A new message makes it active again.")
         );
         assert!(toast_shows("undo", cx));
+    }
+
+    /// The toast is wide enough for the title on one line with the inspector open too.
+    #[gpui_kit::test]
+    fn inbox_undo_toast_is_wide_with_the_inspector_open(cx: &mut TestAppContext) {
+        let (workspace, cx) = marked_done(cx);
+        assert!(workspace.read_with(cx, |w, _| w.agents_right && !w.agents_collapsed));
+        assert!(toast_shows("undo", cx));
+        let width = cx.update(|_, cx| cx.theme().notification.width);
+        assert!(width >= px(330.), "{width:?}");
     }
 
     /// LIFE-18: Undo puts back what the session was, a snooze with its same wake time.

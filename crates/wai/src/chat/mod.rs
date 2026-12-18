@@ -18,9 +18,13 @@ pub use draft::{DraftData, DraftEvent, DraftView};
 pub use mentions::ExtMentions;
 pub(crate) use mentions::addressed;
 #[cfg(any(test, feature = "screenshot"))]
+pub use model::EditedFile;
+#[cfg(feature = "screenshot")]
+pub use model::Subagent;
+#[cfg(any(test, feature = "screenshot"))]
 pub use model::ToolItem;
-pub use model::{ChatItem, ChatModel, NoticeKind, TurnState, elapsed, signed_out};
 #[cfg(test)]
-pub use model::{EditedFile, UsageInfo};
+pub use model::UsageInfo;
+pub use model::{ChatItem, ChatModel, NoticeKind, TurnState, signed_out};
 pub(crate) use render::{cost_label, usage_label};
 pub use view::{ChatEvent, ChatSession};

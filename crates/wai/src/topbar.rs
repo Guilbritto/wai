@@ -16,7 +16,6 @@ use crate::appearance::fonts;
 use crate::aurora;
 use crate::bars::{TOP_ITEMS, drawn, ext_item, hide_entries, hide_menu};
 use crate::campo;
-use crate::chat::elapsed;
 use crate::chat::{ChatSession, TurnState};
 use crate::lifecycle::{self, Lifecycle};
 use crate::sidebar::{SidebarTab, detail, draft_title, session_title, words};
@@ -132,8 +131,11 @@ impl Workspace {
         // The words, and the elapsed time muted after them (the mockup's `.msg` and `.figure`).
         let state = session.and_then(|s| {
             let said = status_words(s)?;
-            let timer = s.turn_started().filter(|_| s.busy());
-            Some((said, timer.map(|at| elapsed(at.elapsed().as_secs()))))
+            let timer = s.turn_started().or(s.since).filter(|_| s.busy());
+            Some((
+                said,
+                timer.map(|at| crate::sidebar::clock_age(at.elapsed())),
+            ))
         });
         // What the pane header used to float over the transcript: the context and the cost.
         let usage = session.and_then(|s| s.model.usage.as_ref()).map(|u| {
@@ -151,7 +153,8 @@ impl Workspace {
                 // Its own width: the project name gives way, the timer never slides under the usage.
                 h_flex()
                     .flex_grow(1.)
-                    .flex_shrink_0()
+                    .flex_shrink_1()
+                    .min_w_0()
                     .h(px(34.))
                     .px(px(8.))
                     .gap(px(4.))
@@ -167,6 +170,9 @@ impl Workspace {
                     )
                     .children(figure.map(|f| {
                         div()
+                            .id("topbar-timer")
+                            .aria_label(f.clone())
+                            .test_support()
                             .flex_none()
                             .text_color(aurora::nevoa(cx))
                             .debug_selector(|| "topbar-timer".into())
@@ -185,9 +191,7 @@ impl Workspace {
         // The activity viewer (the mockup's `.activity`): project and branch, a rule, the status.
         let project = h_flex()
             .debug_selector(|| "topbar-project".into())
-            .flex_shrink_1()
-            .min_w_0()
-            .max_w(px(260.))
+            .flex_none()
             .h(px(34.))
             .px(px(8.))
             .gap(px(4.))
@@ -199,21 +203,20 @@ impl Workspace {
             )
             .child(
                 div()
-                    .min_w_0()
-                    .truncate()
+                    .flex_none()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(folder_name(&self.project)),
             )
             .children(branch.map(|b| {
                 h_flex()
-                    .min_w_0()
+                    .flex_none()
                     .gap(px(4.))
                     .child(
                         Icon::new(IconName::ChevronRight)
                             .with_size(px(11.))
                             .text_color(aurora::nevoa(cx)),
                     )
-                    .child(div().max_w(px(160.)).truncate().child(b))
+                    .child(div().flex_none().child(b))
             }));
         let rule = status.is_some().then(|| {
             div()
@@ -546,6 +549,18 @@ mod tests {
         );
         assert!(status(cx).starts_with("Snoozed until "), "{}", status(cx));
         assert!(row_words(0, cx).starts_with("Until "));
+    }
+
+    /// The wait ends the status as the row's clock does: `1:12`, not `1m 12s`.
+    #[gpui_kit::test]
+    fn inbox_topbar_ends_the_status_with_the_wait_time(cx: &mut TestAppContext) {
+        let (workspace, cx) = shown_session(cx);
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        session.update(cx, |s, _| {
+            s.since = Some(std::time::Instant::now() - std::time::Duration::from_secs(72));
+        });
+        set(&workspace, Lifecycle::Active, TurnState::NeedsYou, cx);
+        assert_eq!(label("topbar-timer", cx).as_deref(), Some("1:12"));
     }
 
     #[gpui_kit::test]
