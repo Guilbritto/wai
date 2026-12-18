@@ -2836,7 +2836,6 @@ impl Workspace {
     }
 
     /// Snoozes `session` until `until`, replacing any snooze it had.
-    #[allow(dead_code)] // TEMP: the row menu and the banner call it later
     pub(crate) fn snooze(
         &mut self,
         session: &Entity<ChatSession>,
@@ -2851,7 +2850,6 @@ impl Workspace {
 
     /// Custom…: a dialog with one date-and-time field (tomorrow 9:00 to start); Snooze applies
     /// the moment once it is a minute ahead, Cancel and Escape change nothing.
-    #[allow(dead_code)] // TEMP: the row menu and the banner call it later
     pub(crate) fn custom_snooze(
         &mut self,
         session: &Entity<ChatSession>,
@@ -2865,7 +2863,6 @@ impl Workspace {
     }
 
     /// `custom_snooze` starting the field at `start`.
-    #[allow(dead_code)] // TEMP: the row menu and the banner call it later
     fn custom_snooze_from(
         &mut self,
         session: &Entity<ChatSession>,

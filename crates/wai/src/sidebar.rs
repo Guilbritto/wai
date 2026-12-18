@@ -30,7 +30,7 @@ use crate::aurora;
 use crate::bars::{HideEntry, hide_menu};
 use crate::chat::{ChatItem, ChatModel, ChatSession, DraftView, TurnState};
 use crate::ext_host::PanelIcon;
-use crate::lifecycle::Lifecycle;
+use crate::lifecycle::{Lifecycle, Preset, preset_until};
 use crate::settings_view::Section;
 use crate::workspace::{Dragged, DraggedSession, MAX_PANES, Pane, Preview, Renamed, Workspace};
 
@@ -2111,10 +2111,7 @@ impl Workspace {
         } else {
             let (workspace, session) = (workspace.clone(), session.clone());
             menu.submenu("Snooze", window, cx, move |menu, _, _| {
-                let session = session.clone();
-                menu.item(item(&workspace, "Custom…", move |w, window, cx| {
-                    w.custom_snooze(&session, window, cx)
-                }))
+                snooze_menu(menu, &workspace, &session, chrono::Local::now())
             })
         };
         let menu = menu
@@ -2702,6 +2699,44 @@ fn light(
     }
 }
 
+/// The Snooze presets with their labels, and whether each still lies ahead at `now`.
+fn snooze_presets(now: chrono::DateTime<chrono::Local>) -> [(Preset, &'static str, bool); 4] {
+    [
+        (Preset::Hour, "For 1 Hour"),
+        (Preset::Evening, "Until This Evening 18:00"),
+        (Preset::Tomorrow, "Until Tomorrow 9:00"),
+        (Preset::Monday, "Until Monday 9:00"),
+    ]
+    .map(|(preset, label)| (preset, label, preset_until(preset, now).is_some()))
+}
+
+/// The Snooze submenu: the presets, then Custom… (the banner reuses it).
+fn snooze_menu(
+    menu: PopupMenu,
+    workspace: &Entity<Workspace>,
+    session: &Entity<ChatSession>,
+    now: chrono::DateTime<chrono::Local>,
+) -> PopupMenu {
+    let menu = snooze_presets(now)
+        .into_iter()
+        .fold(menu, |menu, (preset, label, ahead)| {
+            let session = session.clone();
+            menu.item(
+                item(workspace, label, move |w, _, cx| {
+                    if let Some(at) = preset_until(preset, chrono::Local::now()) {
+                        w.snooze(&session, at.timestamp(), cx)
+                    }
+                })
+                .disabled(!ahead),
+            )
+        })
+        .separator();
+    let session = session.clone();
+    menu.item(item(workspace, "Custom…", move |w, window, cx| {
+        w.custom_snooze(&session, window, cx)
+    }))
+}
+
 /// A menu item that runs `f` on the workspace.
 fn item(
     workspace: &Entity<Workspace>,
@@ -2737,7 +2772,7 @@ pub(crate) mod tests {
     };
     use crate::agents::RegistryEvent;
     use crate::chat::{ChatModel, ChatSession};
-    use crate::lifecycle::Lifecycle;
+    use crate::lifecycle::{Lifecycle, Preset};
     use crate::workspace::Workspace;
     use crate::workspace::tests::{
         click, drag_to_pane, fake_settings, history_settings, launch, load_history, menu_item,
@@ -4460,16 +4495,16 @@ pub(crate) mod tests {
         for m in [&waiting, &edit, &asking_model] {
             assert_eq!(title_weight(&detail(m, 0)), FontWeight::SEMIBOLD);
         }
-        let mut errored = ChatModel::default();
-        errored.state = TurnState::Error("exit 1".into());
-        let mut working = ChatModel::default();
-        working.state = TurnState::Working;
-        let mut finished = ChatModel::default();
-        finished.done = true;
-        let mut snoozed_model = ChatModel::default();
-        snoozed_model.lifecycle = Lifecycle::Snoozed { until: 1, at: 0 };
-        let mut done = ChatModel::default();
-        done.lifecycle = Lifecycle::Done;
+        let with = |f: &dyn Fn(&mut ChatModel)| {
+            let mut m = ChatModel::default();
+            f(&mut m);
+            m
+        };
+        let errored = with(&|m| m.state = TurnState::Error("exit 1".into()));
+        let working = with(&|m| m.state = TurnState::Working);
+        let finished = with(&|m| m.done = true);
+        let snoozed_model = with(&|m| m.lifecycle = Lifecycle::Snoozed { until: 1, at: 0 });
+        let done = with(&|m| m.lifecycle = Lifecycle::Done);
         for m in [
             &errored,
             &working,
@@ -4682,6 +4717,71 @@ pub(crate) mod tests {
                 .map(|l| l.to_string())
         });
         assert_eq!(close.as_deref(), Some("Archive"));
+    }
+
+    #[gpui_kit::test]
+    fn inbox_snooze_submenu_lists_the_presets(cx: &mut TestAppContext) {
+        let (_workspace, cx) = with_idle(1, cx);
+        open_menu(open_row(0), cx);
+        click_entry("Snooze", cx);
+        let names: Vec<String> = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let items: Vec<_> = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            let left = |name: &str| {
+                let found = items.iter().find(|i| i.label() == Some(name));
+                found.unwrap().bounds().origin.x
+            };
+            let x = left("For 1 Hour");
+            (items.iter())
+                .filter(|i| i.bounds().origin.x == x)
+                .map(|i| i.label().unwrap_or_default().to_string())
+                .collect()
+        });
+        assert_eq!(
+            names,
+            [
+                "For 1 Hour",
+                "Until This Evening 18:00",
+                "Until Tomorrow 9:00",
+                "Until Monday 9:00",
+                "Custom…"
+            ]
+        );
+        assert!(!names.iter().any(|n| n.contains("Checks")), "{names:?}");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_picking_for_one_hour_snoozes_sixty_minutes(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        let before = crate::lifecycle::unix_now();
+        open_menu(open_row(0), cx);
+        click_entry("Snooze", cx);
+        click_entry("For 1 Hour", cx);
+        let after = crate::lifecycle::unix_now();
+        let Lifecycle::Snoozed { until, .. } = lifecycle_at(&workspace, 0, cx) else {
+            panic!("not snoozed");
+        };
+        assert!((before + 3600..=after + 3600).contains(&until), "{until}");
+    }
+
+    #[test]
+    fn inbox_evening_is_disabled_from_six_pm() {
+        use chrono::TimeZone as _;
+        let at = |h, m| {
+            chrono::Local
+                .with_ymd_and_hms(2026, 12, 16, h, m, 0)
+                .unwrap()
+        };
+        let evening = |now| super::snooze_presets(now)[1];
+        assert_eq!(
+            evening(at(18, 0)),
+            (Preset::Evening, "Until This Evening 18:00", false)
+        );
+        assert_eq!(
+            evening(at(17, 59)),
+            (Preset::Evening, "Until This Evening 18:00", true)
+        );
+        assert!(super::snooze_presets(at(18, 0))[2..].iter().all(|p| p.2));
     }
 
     #[gpui_kit::test]

@@ -537,9 +537,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `sidebar::tests::inbox_snooze_submenu_lists_the_presets`, `inbox_picking_for_one_hour_snoozes_sixty_minutes` and `inbox_evening_is_disabled_from_six_pm` (menu built at 18:00 and at 17:59) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 70 `inbox_` tests pass (no silent deletions)
+- [x] `sidebar::tests::inbox_snooze_submenu_lists_the_presets`, `inbox_picking_for_one_hour_snoozes_sixty_minutes` and `inbox_evening_is_disabled_from_six_pm` (menu built at 18:00 and at 17:59) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 70 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

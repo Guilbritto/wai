@@ -1,6 +1,4 @@
 //! A session's lifecycle: whether it is in play, parked until a time, or put away.
-// TEMP: the sidebar, workspace and topbar tasks (T7 onward) call these; drop with the last caller.
-#![allow(dead_code)]
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime};
 
@@ -94,6 +92,7 @@ fn day_ahead(t: DateTime<Local>, now: DateTime<Local>) -> String {
 }
 
 /// "Today", "Yesterday", a weekday within the last 6 days, else "Dec 2".
+#[allow(dead_code)] // TEMP: the topbar, inspector and banner call it in Phase 5
 fn day_behind(t: DateTime<Local>, now: DateTime<Local>) -> String {
     match (now.date_naive() - t.date_naive()).num_days() {
         0 => "Today".into(),
@@ -109,12 +108,14 @@ pub fn row_until(until: i64, now: DateTime<Local>) -> String {
 }
 
 /// The snooze banner: "Snoozed until tomorrow at 9:00."
+#[allow(dead_code)] // TEMP: the topbar, inspector and banner call it in Phase 5
 pub fn banner(until: i64, now: DateTime<Local>) -> String {
     let t = local(until, now);
     format!("Snoozed until {} at {}.", day_ahead(t, now), clock(t))
 }
 
 /// The topbar status: "Snoozed until 16:20" today, "Snoozed until tomorrow" otherwise.
+#[allow(dead_code)] // TEMP: the topbar, inspector and banner call it in Phase 5
 pub fn topbar(until: i64, now: DateTime<Local>) -> String {
     let t = local(until, now);
     match day_ahead(t, now).as_str() {
@@ -124,6 +125,7 @@ pub fn topbar(until: i64, now: DateTime<Local>) -> String {
 }
 
 /// When it was snoozed, for the inspector: "Today, 16:20".
+#[allow(dead_code)] // TEMP: the topbar, inspector and banner call it in Phase 5
 pub fn snoozed_on(at: i64, now: DateTime<Local>) -> String {
     let t = local(at, now);
     format!("{}, {}", day_behind(t, now), clock(t))
