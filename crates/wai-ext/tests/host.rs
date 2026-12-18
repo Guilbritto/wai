@@ -177,6 +177,46 @@ fn initialize_roundtrip() {
     });
 }
 
+/// LIFE-77: `event/session_state` carries `lifecycle`, and `snoozed_until` only while snoozed.
+#[test]
+fn session_state_carries_lifecycle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let granted = vec![
+        Permission::Process,
+        Permission::Notify,
+        Permission::SessionsRead,
+    ];
+    let ext = installed(tmp.path(), &[], granted);
+    run(Duration::from_secs(10), async {
+        let (handle, rx) = ExtHandle::spawn(&ext, tmp.path(), json!({}));
+        reported(&rx, "initialize").await;
+        handle.notify_event(HostEvent::SessionState {
+            agent: "claude".into(),
+            session: "s1".into(),
+            state: "Idle".into(),
+            lifecycle: "snoozed".into(),
+            snoozed_until: Some(1_800_000_000),
+        });
+        assert_eq!(
+            reported(&rx, "event/session_state").await,
+            json!({"agent": "claude", "session": "s1", "state": "Idle", "lifecycle": "snoozed", "snoozed_until": 1_800_000_000})
+        );
+        handle.notify_event(HostEvent::SessionState {
+            agent: "claude".into(),
+            session: "s2".into(),
+            state: "Working".into(),
+            lifecycle: "active".into(),
+            snoozed_until: None,
+        });
+        let active = reported(&rx, "event/session_state").await;
+        assert_eq!(
+            active,
+            json!({"agent": "claude", "session": "s2", "state": "Working", "lifecycle": "active"})
+        );
+        assert!(active.get("snoozed_until").is_none());
+    });
+}
+
 /// Two processes of one extension (two wai windows) get different instances, so their files
 /// in the shared data folder do not collide.
 #[test]
@@ -318,6 +358,8 @@ fn ungranted_call_denied() {
             agent: agent.clone(),
             session: session.clone(),
             state: "Working".into(),
+            lifecycle: "active".into(),
+            snoozed_until: None,
         });
         handle.notify_event(HostEvent::TurnEnded {
             agent: agent.clone(),
@@ -1013,6 +1055,8 @@ fn content_events_skip_read_only_extension() {
             agent: "claude".into(),
             session: "s1".into(),
             state: "Working".into(),
+            lifecycle: "active".into(),
+            snoozed_until: None,
         });
         let events = until(&rx, |e| title(e) == Some("event/session_state")).await;
         let titles: Vec<_> = events.iter().filter_map(title).collect();

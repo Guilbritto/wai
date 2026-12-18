@@ -188,6 +188,10 @@ pub enum HostEvent {
         agent: String,
         session: String,
         state: String,
+        /// `active`, `snoozed` or `done`.
+        lifecycle: String,
+        /// Unix seconds; only while snoozed.
+        snoozed_until: Option<i64>,
     },
     TurnEnded {
         agent: String,
@@ -257,11 +261,15 @@ impl HostEvent {
                 agent,
                 session,
                 state,
-            } => (
-                "event/session_state",
-                json!({"agent": agent, "session": session, "state": state}),
-                read,
-            ),
+                lifecycle,
+                snoozed_until,
+            } => {
+                let mut params = json!({"agent": agent, "session": session, "state": state, "lifecycle": lifecycle});
+                if let Some(until) = snoozed_until {
+                    params["snoozed_until"] = json!(until);
+                }
+                ("event/session_state", params, read)
+            }
             Self::TurnEnded {
                 agent,
                 session,

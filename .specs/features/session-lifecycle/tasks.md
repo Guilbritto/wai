@@ -358,9 +358,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `tests/host.rs`: `session_state_carries_lifecycle` (a snoozed and an active event as the fake extension receives them) passes; the existing `SessionState` uses compile with the new fields
-- [ ] Gate check passes: `cargo test -p wai-ext --test host`
-- [ ] Test count: existing host tests + 1 pass (no silent deletions)
+- [x] `tests/host.rs`: `session_state_carries_lifecycle` (a snoozed and an active event as the fake extension receives them) passes; the existing `SessionState` uses compile with the new fields
+- [x] Gate check passes: `cargo test -p wai-ext --test host`
+- [x] Test count: existing host tests + 1 pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -915,7 +915,7 @@ Proof: `grep -q "Menu submenu" docs/design-system.md && grep -q "Undo toast" doc
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18, 2026-12-18 - pending
+**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18 - returned 616afdd; batch 3 (Phase 3, T14-T17) from 616afdd, 2026-12-18 - pending
 **Walked:** none
 
 ---

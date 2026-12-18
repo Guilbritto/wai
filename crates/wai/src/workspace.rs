@@ -1605,6 +1605,11 @@ impl Workspace {
                         agent: s.agent.clone(),
                         session: s.id.clone(),
                         state: state_name(s.status()).into(),
+                        lifecycle: lifecycle::name(&s.model.lifecycle).into(),
+                        snoozed_until: match s.model.lifecycle {
+                            Lifecycle::Snoozed { until, .. } => Some(until),
+                            _ => None,
+                        },
                     });
                 }
                 ChatEvent::LifecycleChanged => {
