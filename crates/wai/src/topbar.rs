@@ -11,15 +11,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_ext::Bar;
 
-use crate::agents_view::status_label;
 use crate::app::{OpenPalette, ToggleAgents, ToggleBrowser, ToggleSidebar, ToggleTerminal};
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::bars::{TOP_ITEMS, drawn, ext_item, hide_entries, hide_menu};
 use crate::campo;
-use crate::chat::TurnState;
 use crate::chat::elapsed;
-use crate::sidebar::{SidebarTab, draft_title, session_title};
+use crate::chat::{ChatSession, TurnState};
+use crate::lifecycle::{self, Lifecycle};
+use crate::sidebar::{SidebarTab, detail, draft_title, session_title, words};
 use crate::workspace::{Pane, Workspace, folder_name};
 
 /// The title of the focused pane: its session's (a browser's session's), a draft's, else the
@@ -40,6 +40,18 @@ fn pane_title(pane: Option<&Pane>, project: &std::path::Path, cx: &App) -> Strin
         }
         _ => folder_name(project),
     }
+}
+
+/// The activity viewer's words for a session: its row's while Active, "Snoozed until ..." while
+/// Snoozed, "Marked as done" once Done. A session in the terminal says nothing.
+fn status_words(s: &ChatSession) -> Option<String> {
+    if s.in_terminal() {
+        return None;
+    }
+    Some(match s.model.lifecycle {
+        Lifecycle::Snoozed { until, .. } => lifecycle::topbar(until, chrono::Local::now()),
+        _ => words(&detail(&s.model, s.changed_files().len())),
+    })
 }
 
 /// The toolbar's height: the main panel's 4 px inset above it and the cards' 4 px below make it
@@ -119,7 +131,7 @@ impl Workspace {
             .or_else(|| self.project_branch.clone());
         // The words, and the elapsed time muted after them (the mockup's `.msg` and `.figure`).
         let state = session.and_then(|s| {
-            let said = status_label(s.status(), s.model.done)?;
+            let said = status_words(s)?;
             let timer = s.turn_started().filter(|_| s.busy());
             Some((said, timer.map(|at| elapsed(at.elapsed().as_secs()))))
         });
@@ -144,7 +156,15 @@ impl Workspace {
                     .px(px(8.))
                     .gap(px(4.))
                     .when(working, |el| el.child(self.spinning.clone()))
-                    .child(div().min_w_0().truncate().child(said))
+                    .child(
+                        div()
+                            .id("topbar-status-text")
+                            .aria_label(said.clone())
+                            .test_support()
+                            .min_w_0()
+                            .truncate()
+                            .child(said),
+                    )
                     .children(figure.map(|f| {
                         div()
                             .flex_none()
@@ -400,5 +420,91 @@ impl Workspace {
             .on_click(
                 cx.listener(|this, _, window, cx| this.toggle_sidebar(&ToggleSidebar, window, cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+
+    use crate::chat::TurnState;
+    use crate::lifecycle::{self, Lifecycle};
+    use crate::sidebar::tests::{label, with_sessions};
+    use crate::workspace::Workspace;
+    use crate::workspace::tests::wait_until;
+
+    /// One idle session, shown in the focused pane.
+    fn shown_session(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+        let (workspace, cx) = with_sessions(1, cx);
+        wait_until(cx, "the resume to end", |cx| {
+            workspace.read_with(cx, |w, cx| {
+                w.sessions[0].read(cx).model.state == TurnState::Idle
+            })
+        });
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.show(session, false, window, cx)));
+        cx.run_until_parked();
+        (workspace, cx)
+    }
+
+    fn set(
+        workspace: &Entity<Workspace>,
+        lifecycle: Lifecycle,
+        state: TurnState,
+        cx: &mut VisualTestContext,
+    ) {
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        session.update(cx, |s, cx| {
+            s.model.state = state;
+            s.set_lifecycle(lifecycle, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn status(cx: &mut VisualTestContext) -> String {
+        label("topbar-status-text", cx).expect("the topbar draws a status")
+    }
+
+    #[gpui_kit::test]
+    fn inbox_topbar_reads_snoozed_until(cx: &mut TestAppContext) {
+        let (workspace, cx) = shown_session(cx);
+        // Later today the activity viewer gives the time; three days ahead, the weekday.
+        let soon = lifecycle::unix_now() + 3600;
+        let far = lifecycle::unix_now() + 3 * 86_400;
+        for until in [soon, far] {
+            set(
+                &workspace,
+                Lifecycle::Snoozed { until, at: 0 },
+                TurnState::Idle,
+                cx,
+            );
+            assert_eq!(status(cx), lifecycle::topbar(until, chrono::Local::now()));
+        }
+        let weekday = (chrono::Local::now() + chrono::Duration::days(3)).format("%A");
+        assert_eq!(status(cx), format!("Snoozed until {weekday}"));
+    }
+
+    #[gpui_kit::test]
+    fn inbox_topbar_reads_the_row_words(cx: &mut TestAppContext) {
+        let (workspace, cx) = shown_session(cx);
+        assert_eq!(status(cx), "Idle");
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        session.update(cx, |s, _| s.model.done = true);
+        set(&workspace, Lifecycle::Active, TurnState::Idle, cx);
+        assert_eq!(status(cx), "Finished");
+        set(
+            &workspace,
+            Lifecycle::Active,
+            TurnState::Error("exit 1".into()),
+            cx,
+        );
+        assert_eq!(status(cx), "Agent exited, restart to continue");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_topbar_reads_marked_as_done(cx: &mut TestAppContext) {
+        let (workspace, cx) = shown_session(cx);
+        set(&workspace, Lifecycle::Done, TurnState::Idle, cx);
+        assert_eq!(status(cx), "Marked as done");
     }
 }

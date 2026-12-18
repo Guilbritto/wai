@@ -557,9 +557,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `topbar::tests::inbox_topbar_reads_snoozed_until` (a wake 3 days ahead reads "Snoozed until <weekday>"), `inbox_topbar_reads_the_row_words` and `inbox_topbar_reads_marked_as_done` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 73 `inbox_` tests pass (no silent deletions)
+- [x] `topbar::tests::inbox_topbar_reads_snoozed_until` (a wake 3 days ahead reads "Snoozed until <weekday>"), `inbox_topbar_reads_the_row_words` and `inbox_topbar_reads_marked_as_done` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 73 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -915,7 +915,7 @@ Proof: `grep -q "Menu submenu" docs/design-system.md && grep -q "Undo toast" doc
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18 - returned 616afdd; batch 3 (Phase 3, T14-T17) from 616afdd - returned df479e5; batch 4 (Phase 4, T18-T23) from df479e5, 2026-12-18 - pending
+**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18 - returned 616afdd; batch 3 (Phase 3, T14-T17) from 616afdd - returned df479e5; batch 4 (Phase 4, T18-T23) from df479e5 - returned 5d592ea (full wai suite then fixed in 58de9cd); batch 5 (Phases 5-6, T24-T28) from 58de9cd, 2026-12-18 - pending
 **Walked:** none
 
 ---

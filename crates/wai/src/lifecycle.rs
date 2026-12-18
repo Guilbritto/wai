@@ -115,7 +115,6 @@ pub fn banner(until: i64, now: DateTime<Local>) -> String {
 }
 
 /// The topbar status: "Snoozed until 16:20" today, "Snoozed until tomorrow" otherwise.
-#[allow(dead_code)] // TEMP: the topbar, inspector and banner call it in Phase 5
 pub fn topbar(until: i64, now: DateTime<Local>) -> String {
     let t = local(until, now);
     match day_ahead(t, now).as_str() {
