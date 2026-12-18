@@ -3954,6 +3954,11 @@ impl Workspace {
                 ),
                 cx,
             );
+            let body = div()
+                .id("confirm-body")
+                .aria_label(body)
+                .test_support()
+                .child(body);
             campo::alert(dialog, icon, heading, body, cx)
                 .footer(campo::alert_actions([confirm, cancel], cx))
         });
@@ -3972,8 +3977,8 @@ impl Workspace {
         let session = session.clone();
         self.confirm(
             "This session is still working".into(),
-            "Ending it stops its turn. End it anyway?",
-            "End session",
+            "Archiving it stops its turn. Archive it anyway?",
+            "Archive",
             move |this, window, cx| this.end_session(&session, window, cx),
             window,
             cx,
@@ -8502,6 +8507,28 @@ pub(crate) mod tests {
         assert_eq!(workspace.read_with(cx, |w, _| w.sessions.len()), 1);
 
         click_close(cx);
+        click("confirm", cx);
+        assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
+    }
+
+    /// LIFE-50: archiving a working session asks in the Archive words.
+    #[gpui_kit::test]
+    fn inbox_archiving_a_working_session_asks(cx: &mut TestAppContext) {
+        let (workspace, cx) = working(cx);
+        let session = start_now(&workspace, cx);
+        work(&session, cx);
+
+        workspace.update_in(cx, |w, window, cx| w.close_session(&session, window, cx));
+        cx.run_until_parked();
+        assert!(asked(cx));
+        cx.update(|window, _| {
+            window.find_by_label("This session is still working");
+            window.find_by_label("Archiving it stops its turn. Archive it anyway?");
+            window.find_by_label("Archive");
+        });
+        click("cancel", cx);
+        assert_eq!(workspace.read_with(cx, |w, _| w.sessions.len()), 1);
+        workspace.update_in(cx, |w, window, cx| w.close_session(&session, window, cx));
         click("confirm", cx);
         assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
     }

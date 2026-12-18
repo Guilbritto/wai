@@ -318,9 +318,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `workspace::tests::inbox_archiving_a_working_session_asks` passes; `open_row_close_asks_while_its_session_works` passes with the new words
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 25 `inbox_` tests pass (no silent deletions)
+- [x] `workspace::tests::inbox_archiving_a_working_session_asks` passes; `open_row_close_asks_while_its_session_works` passes with the new words
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 25 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
