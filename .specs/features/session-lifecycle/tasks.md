@@ -160,9 +160,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `tests::open_session_keeps_lifecycle_fields` (a snoozed and a done entry round-trip) and `tests::open_session_without_lifecycle_fields_loads` (an older entry loads with `done: false` and no snooze, and an Active entry writes none of the three keys) pass
-- [ ] Gate check passes: `cargo test -p wai-settings -- open_session_`
-- [ ] Test count: 2 tests pass (no silent deletions)
+- [x] `tests::open_session_keeps_lifecycle_fields` (a snoozed and a done entry round-trip) and `tests::open_session_without_lifecycle_fields_loads` (an older entry loads with `done: false` and no snooze, and an Active entry writes none of the three keys) pass
+- [x] Gate check passes: `cargo test -p wai-settings -- open_session_`
+- [x] Test count: 2 tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

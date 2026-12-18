@@ -635,6 +635,9 @@ mod tests {
             hidden_by: None,
             terminal: false,
             title: None,
+            done: false,
+            snoozed_until: None,
+            snoozed_at: None,
         };
         let panes: Vec<String> = ["a", "gone", "b"].map(String::from).into();
         let state = AppState {

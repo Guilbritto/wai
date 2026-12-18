@@ -699,6 +699,15 @@ pub struct OpenSession {
     /// The title it showed, kept only while in the terminal: a chat gets it back from its load.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Marked done: it lists in Done until a message or a request wakes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
+    /// Snoozed until this Unix second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<i64>,
+    /// When it was snoozed, in Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_at: Option<i64>,
 }
 
 impl Default for AppState {
@@ -1245,6 +1254,62 @@ mod tests {
     }
 
     #[test]
+    fn open_session_keeps_lifecycle_fields() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("state.json");
+        let open = |session_id: &str| OpenSession {
+            agent: "a".into(),
+            session_id: session_id.into(),
+            cwd: "/x".into(),
+            pane: 0,
+            name: None,
+            hidden_by: None,
+            terminal: false,
+            title: None,
+            done: false,
+            snoozed_until: None,
+            snoozed_at: None,
+        };
+        let state = AppState {
+            open_sessions: vec![
+                OpenSession {
+                    snoozed_until: Some(2_000),
+                    snoozed_at: Some(1_500),
+                    ..open("snoozed")
+                },
+                OpenSession {
+                    done: true,
+                    ..open("done")
+                },
+            ],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let back = AppState::load(&path);
+        assert_eq!(back, state);
+        assert_eq!(back.open_sessions[0].snoozed_until, Some(2_000));
+        assert_eq!(back.open_sessions[0].snoozed_at, Some(1_500));
+        assert!(back.open_sessions[1].done);
+    }
+
+    #[test]
+    fn open_session_without_lifecycle_fields_loads() {
+        let old =
+            r#"{"open_sessions": [{"agent": "a", "session_id": "s", "cwd": "/x", "pane": 0}]}"#;
+        let state: AppState = serde_json::from_str(old).unwrap();
+        assert!(!state.open_sessions[0].done);
+        assert_eq!(state.open_sessions[0].snoozed_until, None);
+        assert_eq!(state.open_sessions[0].snoozed_at, None);
+        let json = serde_json::to_string(&state.open_sessions[0]).unwrap();
+        assert!(
+            !json.contains("done")
+                && !json.contains("snoozed_until")
+                && !json.contains("snoozed_at"),
+            "{json}"
+        );
+    }
+
+    #[test]
     fn state_roundtrip_and_corrupt_falls_back() {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("wai").join("state.json");
@@ -1259,6 +1324,9 @@ mod tests {
                 hidden_by: None,
                 terminal: false,
                 title: None,
+                done: false,
+                snoozed_until: None,
+                snoozed_at: None,
             }],
             terminal_visible: true,
             sidebar_width: 300.0,

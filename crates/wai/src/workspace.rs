@@ -1290,6 +1290,9 @@ impl Workspace {
                 title: (s.in_terminal())
                     .then(|| s.model.shown_title().map(str::to_string))
                     .flatten(),
+                done: false,
+                snoozed_until: None,
+                snoozed_at: None,
             }
         });
         let unrestored = self.unrestored.iter().cloned();
@@ -7052,6 +7055,9 @@ pub(crate) mod tests {
             hidden_by: None,
             terminal: false,
             title: None,
+            done: false,
+            snoozed_until: None,
+            snoozed_at: None,
         }
     }
 
@@ -7092,6 +7098,9 @@ pub(crate) mod tests {
                 hidden_by: None,
                 terminal: false,
                 title: None,
+                done: false,
+                snoozed_until: None,
+                snoozed_at: None,
             }]
         );
         assert_eq!(state.project, Some(canonical(&std::env::temp_dir())));

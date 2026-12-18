@@ -4405,6 +4405,9 @@ mod tests {
                 hidden_by: None,
                 terminal: false,
                 title: None,
+                done: false,
+                snoozed_until: None,
+                snoozed_at: None,
             }],
             ..AppState::default()
         };
@@ -4603,6 +4606,9 @@ mod tests {
                 hidden_by: None,
                 terminal: false,
                 title: None,
+                done: false,
+                snoozed_until: None,
+                snoozed_at: None,
             }],
             ..AppState::default()
         };
