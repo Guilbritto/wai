@@ -92,7 +92,6 @@ fn day_ahead(t: DateTime<Local>, now: DateTime<Local>) -> String {
 }
 
 /// "Today", "Yesterday", a weekday within the last 6 days, else "Dec 2".
-#[allow(dead_code)] // TEMP: the topbar, inspector and banner call it in Phase 5
 fn day_behind(t: DateTime<Local>, now: DateTime<Local>) -> String {
     match (now.date_naive() - t.date_naive()).num_days() {
         0 => "Today".into(),
@@ -124,7 +123,6 @@ pub fn topbar(until: i64, now: DateTime<Local>) -> String {
 }
 
 /// When it was snoozed, for the inspector: "Today, 16:20".
-#[allow(dead_code)] // TEMP: the topbar, inspector and banner call it in Phase 5
 pub fn snoozed_on(at: i64, now: DateTime<Local>) -> String {
     let t = local(at, now);
     format!("{}, {}", day_behind(t, now), clock(t))

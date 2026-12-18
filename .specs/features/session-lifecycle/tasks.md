@@ -577,9 +577,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `agents_view::tests::inbox_why_it_needs_you_for_a_question`, `inbox_why_it_needs_you_shows_the_error`, `inbox_no_why_section_without_a_wait` and `inbox_inspector_shows_the_snooze` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 77 `inbox_` tests pass (no silent deletions)
+- [x] `agents_view::tests::inbox_why_it_needs_you_for_a_question`, `inbox_why_it_needs_you_shows_the_error`, `inbox_no_why_section_without_a_wait` and `inbox_inspector_shows_the_snooze` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 77 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

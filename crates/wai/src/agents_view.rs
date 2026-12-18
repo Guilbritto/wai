@@ -12,7 +12,8 @@ use crate::app::ToggleAgents;
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::chat::{ChatSession, TurnState, elapsed as elapsed_label, tokens};
-use crate::sidebar::{SidebarTab, Spinning, panel_title};
+use crate::lifecycle::{self, Lifecycle};
+use crate::sidebar::{Detail, SidebarTab, Spinning, detail, panel_title, words};
 use crate::workspace::{Dragged, DraggedSession, Pane, Workspace};
 
 /// A card was clicked: show this session in the focused pane.
@@ -307,7 +308,9 @@ impl Workspace {
         let session = (self.agents_right)
             .then(|| self.panes.get(self.focused_pane).and_then(Pane::session))
             .flatten();
+        let snoozed = session.and_then(|s| snoozed_section(s.read(cx), cx));
         let context = session.and_then(|s| context_section(s.read(cx), cx));
+        let why = session.and_then(|s| why_section(s.read(cx), cx));
         let changes = session.and_then(|s| changes_section(s.read(cx), cx));
         // On the right it is an inspector section (13 px heading under a rule); in the sidebar,
         // the panel's own title.
@@ -318,7 +321,7 @@ impl Workspace {
                 .pb_2()
                 .gap_1()
                 .items_center()
-                .when(context.is_some(), |el| {
+                .when(context.is_some() || snoozed.is_some(), |el| {
                     el.border_t_1().border_color(aurora::borda(cx))
                 })
                 .text_size(fonts::ui(cx, 13.))
@@ -344,11 +347,12 @@ impl Workspace {
             .size_full()
             .child(h_flex().items_center().child(title))
             .child(div().flex_1().min_h_0().child(self.agents.clone()));
-        match (context, changes) {
-            (None, None) => agents.into_any_element(),
-            (context, changes) => v_flex()
+        match (snoozed, context, why, changes) {
+            (None, None, None, None) => agents.into_any_element(),
+            (snoozed, context, why, changes) => v_flex()
                 .id("inspector")
                 .size_full()
+                .children(snoozed.map(|c| c.flex_none()))
                 .children(context.map(|c| c.flex_none()))
                 .child(
                     div()
@@ -357,6 +361,7 @@ impl Workspace {
                         .overflow_hidden()
                         .child(agents),
                 )
+                .children(why.map(|c| c.flex_none()))
                 .children(changes.map(|c| c.flex_none()))
                 .into_any_element(),
         }
@@ -378,6 +383,66 @@ fn section(title: &'static str, body: impl IntoElement, cx: &App) -> Div {
                 .child(title),
         )
         .child(body)
+}
+
+/// What the open session waits for, as the inspector says it: the row's words as a sentence, then
+/// who waits; the error text for a session in error. `None` when it waits on nothing.
+fn why_text(s: &ChatSession) -> Option<String> {
+    if s.model.lifecycle != Lifecycle::Active {
+        return None;
+    }
+    if let TurnState::Error(text) = &s.model.state {
+        return Some(text.clone());
+    }
+    let asked = detail(&s.model, 0);
+    if !matches!(
+        asked,
+        Detail::Edit { .. } | Detail::Approval { .. } | Detail::Question { .. }
+    ) {
+        return None;
+    }
+    let mut said = words(&asked).replace('\n', " ");
+    if !said.ends_with(['.', '?', '!']) {
+        said.push('.');
+    }
+    Some(format!("{said} {} waits for your answer.", s.agent))
+}
+
+/// "Why It Needs You": under the Agents cards, only while the session waits on the user.
+fn why_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
+    let text = why_text(s)?;
+    let body = div()
+        .id("inspector-why-text")
+        .aria_label(text.clone())
+        .test_support()
+        .text_size(fonts::ui(cx, 12.))
+        .text_color(aurora::nevoa(cx))
+        .child(text);
+    Some(section("Why It Needs You", body, cx).id("inspector-why"))
+}
+
+/// "Snoozed": when it was snoozed and what wakes it early; only while the session is snoozed.
+fn snoozed_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
+    let Lifecycle::Snoozed { at, .. } = s.model.lifecycle else {
+        return None;
+    };
+    let on = lifecycle::snoozed_on(at, chrono::Local::now());
+    let early = "Approvals, questions, errors".to_string();
+    let facts = v_flex()
+        .gap_2()
+        .child(
+            fact("Snoozed", on.clone(), cx)
+                .id("inspector-snoozed-on")
+                .aria_label(on)
+                .test_support(),
+        )
+        .child(
+            fact("Early for", early.clone(), cx)
+                .id("inspector-snoozed-early")
+                .aria_label(early)
+                .test_support(),
+        );
+    Some(section("Snoozed", facts, cx).id("inspector-snoozed"))
 }
 
 /// A `label  value` row, 12 px.
@@ -884,5 +949,108 @@ mod tests {
         workspace.read_with(cx, |w, _| {
             assert_eq!(w.panes[w.focused_pane].session(), Some(&first));
         });
+    }
+
+    /// Opens the workspace with the inspector on the right and a window wide enough to draw it.
+    fn open_inspector<'a>(
+        cx: &'a mut TestAppContext,
+        flag: &str,
+    ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(flag));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        workspace.update(cx, |w, _| w.agents_right = true);
+        (workspace, cx)
+    }
+
+    fn why(cx: &mut VisualTestContext) -> Option<String> {
+        crate::sidebar::tests::label("inspector-why-text", cx)
+    }
+
+    fn ask_a_question(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+        let (workspace, cx) = open_inspector(cx, "--ask-question");
+        let session = start_now(&workspace, cx);
+        cx.simulate_input("ask");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "the question", |cx| {
+            session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
+        });
+        (workspace, cx)
+    }
+
+    #[gpui_kit::test]
+    fn inbox_why_it_needs_you_for_a_question(cx: &mut TestAppContext) {
+        let (workspace, cx) = ask_a_question(cx);
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        let (asked, agent) = session.read_with(cx, |s, _| {
+            let Some(crate::chat::ChatItem::Question { request, .. }) = s.model.waiting.first()
+            else {
+                panic!("no question");
+            };
+            (request.message.replace('\n', " "), s.agent.clone())
+        });
+        let said = why(cx).expect("the section is shown");
+        assert!(said.starts_with(&format!("Asks: {asked}")), "{said}");
+        assert!(
+            said.ends_with(&format!("{agent} waits for your answer.")),
+            "{said}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn inbox_why_it_needs_you_shows_the_error(cx: &mut TestAppContext) {
+        let (workspace, cx) = open_inspector(cx, "");
+        let session = start_now(&workspace, cx);
+        session.update(cx, |s, cx| {
+            s.model.state = TurnState::Error("the agent exited with status 1".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(why(cx).as_deref(), Some("the agent exited with status 1"));
+    }
+
+    #[gpui_kit::test]
+    fn inbox_no_why_section_without_a_wait(cx: &mut TestAppContext) {
+        let (workspace, cx) = ask_a_question(cx);
+        assert!(why(cx).is_some());
+        // Answering ends the wait; the section goes.
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        session.update(cx, |s, cx| {
+            s.model.state = TurnState::Idle;
+            s.model.waiting.clear();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(why(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_inspector_shows_the_snooze(cx: &mut TestAppContext) {
+        let (workspace, cx) = open_inspector(cx, "");
+        let session = start_now(&workspace, cx);
+        let at = crate::lifecycle::unix_now();
+        session.update(cx, |s, cx| {
+            let l = crate::lifecycle::Lifecycle::Snoozed {
+                until: at + 7200,
+                at,
+            };
+            s.set_lifecycle(l, cx);
+        });
+        cx.run_until_parked();
+        let label =
+            |id: &'static str, cx: &mut VisualTestContext| crate::sidebar::tests::label(id, cx);
+        let on = crate::lifecycle::snoozed_on(at, chrono::Local::now());
+        assert!(on.starts_with("Today, "), "{on}");
+        assert_eq!(label("inspector-snoozed-on", cx), Some(on));
+        assert_eq!(
+            label("inspector-snoozed-early", cx).as_deref(),
+            Some("Approvals, questions, errors")
+        );
+        // A session that is not snoozed has no such section.
+        session.update(cx, |s, cx| {
+            s.set_lifecycle(crate::lifecycle::Lifecycle::Active, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(label("inspector-snoozed-on", cx), None);
     }
 }
