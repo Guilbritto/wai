@@ -5154,6 +5154,17 @@ impl Render for Workspace {
         let settings = self.settings_view.clone();
         let main_shown = self.main_shown(cx);
         let sidebar_shown = !self.sidebar_hidden || !main_shown;
+        // Every pane change renders the workspace, so each page learns here whether it is drawn.
+        let panes_drawn = main_shown && stage_extensions.is_none() && settings.is_none();
+        for (id, browser) in &self.browsers {
+            let shown = panes_drawn
+                && self.panes.iter().any(|pane| match pane {
+                    Pane::Browser(b) => b == browser,
+                    Pane::Session(s) => s.entity_id() == *id && self.stacked.get(id) == Some(&true),
+                    _ => false,
+                });
+            browser.read(cx).set_shown(shown, cx);
+        }
         // One glass panel: the rail's column, a hairline, then the sidebar's content.
         let shell = {
             let content = sidebar_shown.then(|| {

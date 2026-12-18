@@ -72,6 +72,11 @@ struct Shared {
     dialog: RefCell<Option<JsdialogCallback>>,
     /// Coalesced "repaint or emit": capacity 1, extra sends are dropped.
     wake: async_channel::Sender<()>,
+    /// A pane draws the page. A hidden page keeps running (an agent may drive it), but its frames
+    /// are not copied for the window.
+    shown: Cell<bool>,
+    /// CEF painted while hidden: shown again, the page is repainted.
+    missed: Cell<bool>,
 }
 
 /// A frame CEF painted, and whether the window drew it (then it sits in the window's atlas).
@@ -190,6 +195,10 @@ wrap_render_handler! {
             height: ::std::os::raw::c_int,
         ) {
             if buffer.is_null() || width <= 0 || height <= 0 {
+                return;
+            }
+            if !self.shared.shown.get() {
+                self.shared.missed.set(true);
                 return;
             }
             // SAFETY: CEF hands a BGRA buffer of width * height pixels, valid for this call.
@@ -475,6 +484,8 @@ impl BrowserView {
             target: RefCell::new(None),
             dialog: RefCell::new(None),
             wake,
+            shown: Cell::new(true),
+            missed: Cell::new(false),
         });
         let mut client = ViewClient::new(
             Paint::new(shared.clone()),
@@ -580,6 +591,17 @@ impl BrowserView {
     }
 
     /// Still open: not closed by CEF, and CEF not shut down.
+    /// Whether a pane draws the page; see `Shared::shown`.
+    pub fn set_shown(&self, shown: bool) {
+        if self.shared.shown.replace(shown) != shown
+            && shown
+            && self.shared.missed.take()
+            && let Some(host) = self.host()
+        {
+            host.invalidate(PaintElementType::VIEW);
+        }
+    }
+
     fn is_open(&self) -> bool {
         let id = self.browser.identifier();
         self.browsers

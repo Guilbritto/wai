@@ -536,6 +536,14 @@ impl BrowserPane {
         }
     }
 
+    /// Whether a pane draws the page: a hidden one's frames are not copied for the window.
+    pub(crate) fn set_shown(&self, _shown: bool, _cx: &App) {
+        #[cfg(browser)]
+        if let Page::Live(view) = &self.page {
+            view.read(_cx).set_shown(_shown);
+        }
+    }
+
     pub(crate) fn unavailable(&self) -> Option<&SharedString> {
         match &self.page {
             Page::Unavailable(why) => Some(why),
