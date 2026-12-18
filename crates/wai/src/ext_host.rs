@@ -56,6 +56,12 @@ impl SessionCall {
 
 impl EventEmitter<SessionCall> for ExtHost {}
 
+/// A bar item's state changed: only the bar redraws. A notify would re-sync the workspace's
+/// panels, agents and drafts on every tick of a live item.
+pub struct ItemChanged;
+
+impl EventEmitter<ItemChanged> for ExtHost {}
+
 /// A panel's icon: a bundled Lucide one, or the extension's own SVG, drawn as a mask.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PanelIcon {
@@ -769,7 +775,7 @@ impl ExtHost {
                     && running.items.get(&item) != Some(&state)
                 {
                     running.items.insert(item, state);
-                    cx.notify();
+                    cx.emit(ItemChanged);
                 }
                 return;
             }

@@ -40,7 +40,7 @@ use crate::chat::{
     TurnState, signed_out,
 };
 use crate::editor::{self, EditorPane, Emptied, FileEditor, Saved, TabsChanged, recovery};
-use crate::ext_host::{ExtHost, ExtMention, ExtStatus, PanelIcon, SessionCall};
+use crate::ext_host::{ExtHost, ExtMention, ExtStatus, ItemChanged, PanelIcon, SessionCall};
 use crate::ext_panel::ExtPanel;
 use crate::ext_sessions::{self, Feed};
 use crate::extensions_view::{ExtensionsView, InstallPlugin, ToggleRail};
@@ -560,6 +560,7 @@ impl Workspace {
                 }
             },
         );
+        let items = cx.subscribe(&ext_host, |_, _, _: &ItemChanged, cx| cx.notify());
         let files = cx.new(|cx| FileTree::new(project.clone(), global_ignores, cx));
         let open_file = cx.subscribe_in(&files, window, |this, _, OpenFile(path), window, cx| {
             this.open_file(path.clone(), None, window, cx)
@@ -694,6 +695,7 @@ impl Workspace {
                 open_session,
                 panels,
                 calls,
+                items,
                 drawers,
             ],
         }
