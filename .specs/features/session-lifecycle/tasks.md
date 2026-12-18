@@ -418,8 +418,8 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `grep -q snoozed_until docs/extensions.md` and `grep -q 1.25 docs/extensions.md` succeed
-- [ ] `**Build**` line passes
+- [x] `grep -q snoozed_until docs/extensions.md` and `grep -q 1.25 docs/extensions.md` succeed
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build
