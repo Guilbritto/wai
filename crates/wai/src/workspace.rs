@@ -1559,7 +1559,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let processing = self.settings.conversation.processing;
-        session.update(cx, |s, cx| s.set_processing(processing, cx));
+        let owner = cx.weak_entity();
+        session.update(cx, |s, cx| {
+            s.owner = Some(owner);
+            s.set_processing(processing, cx)
+        });
         cx.subscribe_in(&session, window, |this, session, event, window, cx| {
             match event {
                 // Its pane keeps the notice; the next launch does not try again.

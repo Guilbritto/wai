@@ -174,6 +174,10 @@ impl SelectItem for Choice {
 
 /// One conversation with an agent: the message list, the header and the prompt box.
 pub struct ChatSession {
+    /// The workspace that holds it: the snooze banner's Change… menu acts through it.
+    pub(crate) owner: Option<WeakEntity<crate::workspace::Workspace>>,
+    /// The placeholder the composer shows now (`sync_placeholder`).
+    pub(super) placeholder: String,
     /// The workspace shows more than one pane: the session draws its in-flow header.
     pub(crate) in_split: bool,
     /// Its agent's key to the browser proxy (`crate::browser::token`).
@@ -325,6 +329,8 @@ impl ChatSession {
             ];
         let mentions = cx.new(|_| Mentions::new(input.clone()));
         let mut this = Self {
+            owner: None,
+            placeholder: String::new(),
             in_split: false,
             browser_token: crate::browser::token(),
             model: ChatModel::default(),
@@ -1410,7 +1416,7 @@ mod tests {
     use super::{diff_key, tick_period, until_next_tick};
     use crate::chat::PromptTyping;
     use gpui_kit::component::WindowExt as _;
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{
         ElementId, Entity, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
         TestAppContext, VisualTestContext, point, px, size,
@@ -4360,6 +4366,115 @@ mod tests {
                 .try_find(id)
                 .and_then(|e| e.label().map(str::to_owned))
         })
+    }
+
+    fn snooze_for(session: &Entity<ChatSession>, secs: i64, cx: &mut VisualTestContext) -> i64 {
+        let at = crate::lifecycle::unix_now();
+        let until = at + secs;
+        session.update(cx, |s, cx| {
+            s.set_lifecycle(Lifecycle::Snoozed { until, at }, cx)
+        });
+        cx.run_until_parked();
+        until
+    }
+
+    fn banner_text(cx: &mut VisualTestContext) -> Option<String> {
+        pill("snooze-banner-text", cx)
+    }
+
+    fn composer_placeholder(cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let input = window.within("prompt-box").find("input-state");
+            input.placeholder().map(str::to_owned)
+        })
+    }
+
+    fn click_entry(name: &str, cx: &mut VisualTestContext) {
+        let at = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let mut items: Vec<_> = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            items.retain(|i| i.label().is_some_and(|l| l.starts_with(name)));
+            items
+                .first()
+                .unwrap_or_else(|| panic!("{name}"))
+                .bounds()
+                .center()
+        });
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn inbox_snoozed_session_shows_the_banner(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        assert_eq!(banner_text(cx), None);
+        let until = snooze_for(&session, 86_400, cx);
+        let said = crate::lifecycle::banner(until, chrono::Local::now());
+        assert_eq!(
+            banner_text(cx),
+            Some(format!(
+                "{said} Wakes early on an approval, a question or an error."
+            ))
+        );
+        cx.update(|window, _| {
+            assert!(window.try_find("snooze-change").is_some());
+            assert!(window.try_find("snooze-wake").is_some());
+        });
+        leave(&workspace, cx);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_snoozed_composer_placeholder(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        snooze_for(&session, 3600, cx);
+        assert_eq!(
+            composer_placeholder(cx).as_deref(),
+            Some("A new message wakes this session")
+        );
+        session.update(cx, |s, cx| s.set_lifecycle(Lifecycle::Active, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            composer_placeholder(cx).as_deref(),
+            Some("Steer fake, or type / for commands and @ for files")
+        );
+        leave(&workspace, cx);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_wake_now_closes_the_banner(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        snooze_for(&session, 3600, cx);
+        click("snooze-wake", cx);
+        assert_eq!(
+            session.read_with(cx, |s, _| s.model.lifecycle),
+            Lifecycle::Active
+        );
+        assert_eq!(banner_text(cx), None);
+        leave(&workspace, cx);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_change_replaces_the_wake_time(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        snooze_for(&session, 86_400, cx);
+        click("snooze-change", cx);
+        click_entry("For 1 Hour", cx);
+        let Lifecycle::Snoozed { until, at } = session.read_with(cx, |s, _| s.model.lifecycle)
+        else {
+            panic!("not snoozed");
+        };
+        assert_eq!(until - at, 3600);
+        leave(&workspace, cx);
     }
 
     /// 2.4: the header shows what the conversation cost, as the agent reports it.

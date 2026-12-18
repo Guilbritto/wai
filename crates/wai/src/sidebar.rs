@@ -2711,7 +2711,7 @@ fn snooze_presets(now: chrono::DateTime<chrono::Local>) -> [(Preset, &'static st
 }
 
 /// The Snooze submenu: the presets, then Custom… (the banner reuses it).
-fn snooze_menu(
+pub(crate) fn snooze_menu(
     menu: PopupMenu,
     workspace: &Entity<Workspace>,
     session: &Entity<ChatSession>,

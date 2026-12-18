@@ -597,9 +597,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `chat::view::tests::inbox_snoozed_session_shows_the_banner`, `inbox_snoozed_composer_placeholder`, `inbox_wake_now_closes_the_banner` and `inbox_change_replaces_the_wake_time` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 81 `inbox_` tests pass (no silent deletions)
+- [x] `chat::view::tests::inbox_snoozed_session_shows_the_banner`, `inbox_snoozed_composer_placeholder`, `inbox_wake_now_closes_the_banner` and `inbox_change_replaces_the_wake_time` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 81 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

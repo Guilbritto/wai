@@ -107,7 +107,6 @@ pub fn row_until(until: i64, now: DateTime<Local>) -> String {
 }
 
 /// The snooze banner: "Snoozed until tomorrow at 9:00."
-#[allow(dead_code)] // TEMP: the topbar, inspector and banner call it in Phase 5
 pub fn banner(until: i64, now: DateTime<Local>) -> String {
     let t = local(until, now);
     format!("Snoozed until {} at {}.", day_ahead(t, now), clock(t))

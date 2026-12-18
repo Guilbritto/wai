@@ -499,6 +499,24 @@ impl ChatSession {
         super::composer::set_typing(cx.entity_id(), self.prompt_typed(cx), cx);
     }
 
+    /// The composer's placeholder: a snoozed session says a message wakes it.
+    pub(super) fn sync_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = match self.model.lifecycle {
+            crate::lifecycle::Lifecycle::Snoozed { .. } => {
+                "A new message wakes this session".to_string()
+            }
+            _ => format!(
+                "Steer {}, or type / for commands and @ for files",
+                wai_settings::agent_label(&self.agent)
+            ),
+        };
+        if self.placeholder != text {
+            self.placeholder = text.clone();
+            self.input
+                .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+        }
+    }
+
     /// Sends `text` as a prompt, leaving the prompt box alone (an extension's `sessions/prompt`).
     /// `false` when the session is not idle.
     pub fn send_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {

@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::clipboard::Clipboard;
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::message_scroller::MessageScroller;
 use gpui_kit::component::select::SelectState;
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -19,6 +20,8 @@ use super::view::{ChatEvent, ChatSession, Mode};
 use super::{permission, question};
 use crate::appearance::fonts;
 use crate::aurora;
+use crate::campo;
+use crate::lifecycle::{self, Lifecycle};
 use crate::terminal_view::{self, TerminalView};
 use crate::workspace::{Dragged, DraggedSession};
 
@@ -908,6 +911,65 @@ impl ChatSession {
     }
 }
 
+impl ChatSession {
+    /// While snoozed: when it wakes, what wakes it early, Change… and Wake Now.
+    fn render_snooze_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let Lifecycle::Snoozed { until, .. } = self.model.lifecycle else {
+            return None;
+        };
+        let said = lifecycle::banner(until, chrono::Local::now());
+        let early = "Wakes early on an approval, a question or an error.";
+        let session = cx.entity();
+        let owner = self.owner.as_ref().and_then(|o| o.upgrade());
+        let change = owner.map(|workspace| {
+            Button::new("snooze-change")
+                .label("Change…")
+                .small()
+                .map(|b| campo::button(b, cx))
+                .dropdown_menu(move |menu, _, _| {
+                    crate::sidebar::snooze_menu(menu, &workspace, &session, chrono::Local::now())
+                })
+        });
+        Some(
+            h_flex()
+                .id("snooze-banner")
+                .flex_none()
+                .mx_3()
+                .mb_2()
+                .px_3()
+                .py_2()
+                .gap_2()
+                .items_center()
+                .rounded(px(10.))
+                .bg(aurora::vidro(cx))
+                .text_size(fonts::ui(cx, 12.))
+                .text_color(aurora::tinta(cx))
+                .child(
+                    Icon::new(gpui_kit::assets::IconName::Clock)
+                        .with_size(px(14.))
+                        .text_color(aurora::nevoa(cx)),
+                )
+                .child(
+                    div()
+                        .id("snooze-banner-text")
+                        .aria_label(format!("{said} {early}"))
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(said))
+                        .child(div().text_color(aurora::nevoa(cx)).child(early)),
+                )
+                .children(change)
+                .child(
+                    campo::button(Button::new("snooze-wake").label("Wake Now").small(), cx)
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.set_lifecycle(Lifecycle::Active, cx)),
+                        ),
+                ),
+        )
+    }
+}
+
 impl Render for ChatSession {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(terminal) = self.terminal_view().cloned() {
@@ -919,6 +981,7 @@ impl Render for ChatSession {
         self.sync_mode_select(window, cx);
         self.sync_pickers(window, cx);
         self.sync_unsent(window, cx);
+        self.sync_placeholder(window, cx);
         self.prune_agents();
         let empty = self.model.items.is_empty() && self.model.state == TurnState::Idle;
         let messages = div()
@@ -996,6 +1059,7 @@ impl Render for ChatSession {
             }))
             .size_full()
             .children(self.in_split.then(|| self.render_header(cx)))
+            .children(self.render_snooze_banner(cx))
             .child(messages.children(drawer).children(waiting))
             .child(self.render_prompt(window, cx))
             .children(self.render_agents(cx))
