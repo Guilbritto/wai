@@ -74,4 +74,12 @@
 - **Decision**: wai's question card, the status line under the transcript ("Esc to stop"), the composer and the header icons (with the native browser's globe) stay as they are. The inspector shows only the open session's agents (and Why It Needs You), or only the Snoozed section for a snoozed session; the row menu's highlight is `boreal`; the row under an open menu carries a `boreal` outline.
 - **Rationale**: Shown a page comparing the capture with the running app, items 7 to 13 with a suggestion each, the user answered "7: o correto é do mockup; 8: sugestão; 9: sugestão; 10: sugestão; 11: foco azul; 12: azul; 13: Sugestão".
 
+### AD-010: The Undo toast may cover the end of wai's wider composer
+
+- **Status**: active (AD-010)
+- **Date**: 2026-12-18
+- **Feature**: session-lifecycle
+- **Decision**: the Undo toast keeps the capture's bottom-right place and 340 px width; with wai's composer (AD-009) wider than the capture's, the toast covers the send button for its 5 s, and Enter still sends. Every item of the session row menu carries a leading icon.
+- **Rationale**: Shown the round 2 comparison with a recommendation for each point, the user answered "segue o recomendado".
+
 ## Handoff

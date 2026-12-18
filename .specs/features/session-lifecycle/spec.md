@@ -402,6 +402,7 @@ wai sorts open sessions only by what the agent is doing. A session that finished
 | Status line "Waiting for you 1:12" and "⌘. stops the turn" | wai's status line as it is: the turn's timer and "Esc to stop" | y - AD-009, user: "9: sugestão" |
 | Composer with an attach clip, "Default Mode", an "Opus" picker and a blue send | wai's composer as it is ("+", the terminal button, "Default", the stop button) | y - AD-009, user: "10: sugestão" |
 | Header icons: terminal, search, pull request, panel | Terminal, the native browser's globe, search, panel; the pull request icon arrives with R-03 | y - AD-009, user: "13: Sugestão" |
+| Undo toast beside the composer | The toast in the same place and width, over the end of wai's wider composer (its send button) for 5 s | y - AD-010, user: "segue o recomendado" |
 
 ## Sources
 
