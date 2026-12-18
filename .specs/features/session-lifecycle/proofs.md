@@ -1,6 +1,6 @@
 # session-lifecycle proofs
 
-**HEAD**: 1097278
+**HEAD**: 9ae113c
 **Tree**: clean
 **Shell**: /bin/sh
 **Result**: 85 pass, 4 fail
@@ -102,20 +102,20 @@
 `Run wai` - exit 0
 
 ```
-test workspace::tests::inbox_custom_snooze_disables_a_moment_under_a_minute ... ok
 test workspace::tests::inbox_lifecycle_survives_a_relaunch ... ok
+test workspace::tests::inbox_custom_snooze_disables_a_moment_under_a_minute ... ok
 test workspace::tests::inbox_marking_done_shows_the_undo_toast ... ok
-test workspace::tests::inbox_sessions_list_carries_lifecycle ... ok
 test workspace::tests::inbox_snoozing_again_replaces_the_time ... ok
-test workspace::tests::inbox_undo_toast_is_wide_with_the_inspector_open ... ok
+test workspace::tests::inbox_sessions_list_carries_lifecycle ... ok
 test workspace::tests::inbox_undo_restores_the_previous_lifecycle ... ok
+test workspace::tests::inbox_undo_toast_is_wide_with_the_inspector_open ... ok
 test workspace::tests::inbox_the_undo_toast_closes_after_5s ... ok
 
-test result: ok. 106 passed; 0 failed; 0 ignored; 0 measured; 1020 filtered out; finished in 7.22s
+test result: ok. 106 passed; 0 failed; 0 ignored; 0 measured; 1020 filtered out; finished in 7.06s
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.48s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.62s
    Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/session-lifecycle/crates/wai)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.02s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.66s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 
@@ -123,11 +123,11 @@ test result: ok. 106 passed; 0 failed; 0 ignored; 0 measured; 1020 filtered out;
 
 ```
 test panel_icon_and_location ... ok
-test template_typos_rejected ... ok
+test requirement_probes_parse_and_are_checked ... ok
 test first_party_manifests_validate ... ok
+test sync_files_refuse_parent_and_absolute_paths ... ok
 test unknown_fields_and_permissions_rejected ... ok
 test sync_files_need_api_1_23 ... ok
-test sync_files_refuse_parent_and_absolute_paths ... ok
 test required_plugins_are_checked ... ok
 test first_party_extensions_have_their_docs ... ok
 test api_versions ... ok
