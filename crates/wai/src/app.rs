@@ -428,6 +428,9 @@ fn type_text(text: &str, window: &mut Window, cx: &mut App) {
 /// `WAI_SHOT_DRAFT=1`: the new-session draft (fix-draft.png).
 /// `WAI_SHOT_TREE=<file.json>` (and `WAI_SHOT_SIZE=<w>x<h>`): that panel tree alone, in a 1320x620 window, drawn as a wide
 /// sidebar panel is (see `shot_tree`).
+/// `WAI_SHOT_LIFECYCLE=inbox|snoozed`: see `lifecycle_shot`. Light or dark follows the settings'
+/// `[theme] mode`, so run it with a throwaway `HOME` whose `.config/wai/settings.toml` holds
+/// the fake agent (`--sessions 10`) and the mode.
 /// `WAI_SHOT_HISTORY=1`, with any of the above: the sidebar's History tab.
 /// `WAI_SHOT_DRAG=left|center|right`: see `drag_open_row`.
 #[cfg(feature = "screenshot")]
@@ -586,6 +589,8 @@ fn screenshot(
                 })
                 .ok();
             executor.timer(Duration::from_secs(1)).await;
+        } else if let Ok(kind) = std::env::var("WAI_SHOT_LIFECYCLE") {
+            lifecycle_shot((window, workspace.clone()), &kind, cx).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_DIALOG") {
             // The clone sheet lives in a draft: open one first.
             if kind.starts_with("clone") {
@@ -620,8 +625,8 @@ fn screenshot(
                     workspace.update(cx, |w, cx| match kind.as_str() {
                         "confirm" => w.confirm(
                             "This session is still working".into(),
-                            "Ending it stops its turn. End it anyway?",
-                            "End session",
+                            "Archiving it stops its turn. Archive it anyway?",
+                            "Archive",
                             |_, _, _| {},
                             window,
                             cx,
@@ -820,6 +825,217 @@ fn shot_tree(json: PathBuf, png: String, options: WindowOptions, cx: &mut App) {
 /// R89, scripted: the last Open row dragged over the first pane's `zone` (`left`, `center` or
 /// `right`) and held, the zone lit under the preview; with `WAI_SHOT_DROP=1`, dropped there.
 /// Each pointer event gets its own update, as a real pointer's do.
+/// `WAI_SHOT_LIFECYCLE`: ten resumed fake sessions spread over the sidebar's sections. `inbox`
+/// shows a needs-you session (Why It Needs You in the inspector) and an active row's menu with
+/// the Snooze submenu open; `snoozed` shows a snoozed session (banner) and the Undo toast of
+/// another one marked done.
+#[cfg(feature = "screenshot")]
+async fn lifecycle_shot(
+    (window, workspace): (AnyWindowHandle, Entity<Workspace>),
+    kind: &str,
+    cx: &mut AsyncApp,
+) {
+    use crate::chat::TurnState;
+    use crate::lifecycle::{self, Lifecycle, Preset};
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+    const COUNT: usize = 10;
+    // The OS keeps a window inside the screen: ask again for the size the capture needs.
+    if let Some((w, h)) = (std::env::var("WAI_SHOT_SIZE").ok()).and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        window
+            .update(cx, |_, window, _| window.resize(size(px(w), px(h))))
+            .ok();
+    }
+    let executor = cx.background_executor().clone();
+    workspace.update(cx, |w, cx| w.start_agent(cx));
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.history_rows().len() >= COUNT) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    let rows: Vec<_> = workspace.read_with(cx, |w, _| {
+        w.history_rows().into_iter().take(COUNT).cloned().collect()
+    });
+    for row in &rows {
+        window
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |w, cx| w.resume(row, false, window, cx))
+            })
+            .ok();
+    }
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.sessions.len() >= rows.len()) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    executor.timer(Duration::from_millis(1500)).await;
+    let now = chrono::Local::now();
+    let at = lifecycle::unix_now();
+    let until = |preset| lifecycle::preset_until(preset, now).map_or(at + 3600, |t| t.timestamp());
+    let titles = [
+        ("Explore asks which changelog format", None),
+        ("Allow the release script to push tags", None),
+        ("Fix flaky ext_host tests", None),
+        ("Draft the release notes", Some(TurnState::Working)),
+        ("Review the inbox spec", Some(TurnState::Idle)),
+        ("Compare Zed and VS Code themes", Some(TurnState::Idle)),
+        ("Remote QR pairing", Some(TurnState::Idle)),
+        ("Palette fuzzy ranking", Some(TurnState::Idle)),
+        ("Tidy the settings pages", Some(TurnState::Idle)),
+        ("Move the update check", Some(TurnState::Idle)),
+    ];
+    let sessions: Vec<_> = workspace.read_with(cx, |w, _| w.sessions.clone());
+    for (ix, (session, (title, state))) in sessions.iter().zip(titles).enumerate() {
+        session.update(cx, |s, cx| {
+            s.rename(Some(title.into()), cx);
+            if let Some(state) = state {
+                s.model.state = state;
+            }
+            match ix {
+                0 => s.model.on_question(wai_agent::QuestionRequest {
+                    id: 1,
+                    session: s.id.clone(),
+                    message: "Explore asks which changelog format to follow".into(),
+                    fields: Vec::new(),
+                    subagent: None,
+                }),
+                1 | 2 => s.model.state = TurnState::NeedsYou,
+                6 => s.set_lifecycle(
+                    Lifecycle::Snoozed {
+                        until: until(Preset::Tomorrow),
+                        at,
+                    },
+                    cx,
+                ),
+                7 => s.set_lifecycle(
+                    Lifecycle::Snoozed {
+                        until: until(Preset::Monday),
+                        at,
+                    },
+                    cx,
+                ),
+                8 | 9 => s.set_lifecycle(Lifecycle::Done, cx),
+                _ => {}
+            }
+            cx.notify();
+        });
+    }
+    let shown = match kind {
+        "snoozed" => &sessions[6],
+        _ => &sessions[0],
+    };
+    window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |w, cx| w.show(shown.clone(), false, window, cx))
+        })
+        .ok();
+    executor.timer(Duration::from_millis(500)).await;
+    if kind == "snoozed" {
+        window
+            .update(cx, |_, window, cx| {
+                let done = sessions[4].clone();
+                workspace.update(cx, |w, cx| w.mark_done(&done, window, cx))
+            })
+            .ok();
+        return executor.timer(Duration::from_millis(800)).await;
+    }
+    // Right-click the first active row, then open its Snooze submenu.
+    let none = Modifiers::none();
+    let center = |name: Option<&str>, cx: &mut AsyncApp| {
+        window
+            .update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                match name {
+                    None => window
+                        .try_find(("open", 4usize))
+                        .map(|e| e.bounds().center()),
+                    Some(name) => {
+                        let mut items = window.find_all_by_role(gpui_kit::Role::MenuItem);
+                        items.retain(|i| i.label().is_some_and(|l| l.starts_with(name)));
+                        items.first().map(|e| e.bounds().center())
+                    }
+                }
+            })
+            .ok()
+            .flatten()
+    };
+    let Some(row) = center(None, cx) else {
+        return eprintln!("wai: no Open row to open the menu on");
+    };
+    let events = [
+        MouseMoveEvent {
+            position: row,
+            pressed_button: None,
+            modifiers: none,
+        }
+        .to_platform_input(),
+        MouseDownEvent {
+            button: MouseButton::Right,
+            position: row,
+            modifiers: none,
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+        MouseUpEvent {
+            button: MouseButton::Right,
+            position: row,
+            modifiers: none,
+            click_count: 1,
+        }
+        .to_platform_input(),
+    ];
+    for event in events {
+        window
+            .update(cx, |_, window, cx| {
+                window.dispatch_event(event, cx);
+                window.draw(cx).clear(cx);
+            })
+            .ok();
+        executor.timer(Duration::from_millis(100)).await;
+    }
+    let Some(snooze) = center(Some("Snooze"), cx) else {
+        return eprintln!("wai: no Snooze item in the row menu");
+    };
+    let events = [
+        MouseMoveEvent {
+            position: snooze,
+            pressed_button: None,
+            modifiers: none,
+        }
+        .to_platform_input(),
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: snooze,
+            modifiers: none,
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: snooze,
+            modifiers: none,
+            click_count: 1,
+        }
+        .to_platform_input(),
+    ];
+    for event in events {
+        window
+            .update(cx, |_, window, cx| {
+                window.dispatch_event(event, cx);
+                window.draw(cx).clear(cx);
+            })
+            .ok();
+        executor.timer(Duration::from_millis(100)).await;
+    }
+    executor.timer(Duration::from_millis(500)).await;
+}
+
 #[cfg(feature = "screenshot")]
 async fn drag_open_row(
     (window, workspace): (AnyWindowHandle, Entity<Workspace>),
