@@ -30,6 +30,7 @@ use crate::aurora;
 use crate::bars::{HideEntry, hide_menu};
 use crate::chat::{ChatItem, ChatModel, ChatSession, DraftView, TurnState};
 use crate::ext_host::PanelIcon;
+use crate::lifecycle::Lifecycle;
 use crate::settings_view::Section;
 use crate::workspace::{Dragged, DraggedSession, MAX_PANES, Pane, Preview, Renamed, Workspace};
 
@@ -138,6 +139,28 @@ pub(crate) fn detail(m: &ChatModel) -> Detail {
         TurnState::Idle if m.done => Detail::Done,
         TurnState::Idle => Detail::Idle,
         TurnState::Error(_) => Detail::Exited,
+    }
+}
+
+/// Where a session lists: its lifecycle first, then what it waits on or does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bucket {
+    Needs,
+    Working,
+    Active,
+    Snoozed,
+    Done,
+}
+
+pub(crate) fn place(s: &ChatSession) -> Bucket {
+    match s.model.lifecycle {
+        Lifecycle::Snoozed { .. } => Bucket::Snoozed,
+        Lifecycle::Done => Bucket::Done,
+        Lifecycle::Active => match s.status() {
+            TurnState::NeedsYou | TurnState::Error(_) => Bucket::Needs,
+            TurnState::Working => Bucket::Working,
+            TurnState::Idle => Bucket::Active,
+        },
     }
 }
 
@@ -759,41 +782,50 @@ impl Workspace {
 
     /// The Sessions panel (the mockup's `.side-head` and `.side-scroll`): its title row and the
     /// Open | History switch, the filter while ⌘K opened it or it holds text, then the sections
-    /// Needs You, Working, Done and Drafts (sessions outside any work area or group), then Work
-    /// Areas and Groups with the rows they hold. A row keeps its index in `sessions`, whichever
+    /// Needs You, Working, Active, Snoozed, Done and Drafts (sessions outside any work area or
+    /// group, and those a group lets go while they are Snoozed or Done), then Work Areas and
+    /// Groups with the rows they hold. A row keeps its index in `sessions`, whichever
     /// section draws it. With text in the filter only matching titles show, and a folded section
     /// or group holding one shows expanded without changing its own folded state.
     fn render_sessions(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let filter = self.filter(cx);
         let filtering = !filter.is_empty();
         let shown = |session: &Entity<ChatSession>| shows(&filter, session_title(session.read(cx)));
+        // A group lists its Active members; a Snoozed or Done one leaves it for its own section
+        // (a session in a work area stays in its area).
         let members = |group: Option<usize>| {
             (self.sessions.iter().enumerate()).filter(move |(_, session)| {
                 let id = &session.read(cx).id;
+                let parked = matches!(place(session.read(cx)), Bucket::Snoozed | Bucket::Done);
                 !self.is_hidden(session)
-                    && self.group_of(id) == group
-                    && (group.is_some() || self.area_of(id).is_none())
+                    && match group {
+                        Some(_) => self.group_of(id) == group && !parked,
+                        None => {
+                            self.area_of(id).is_none() && (parked || self.group_of(id).is_none())
+                        }
+                    }
             })
         };
         let drafts: Vec<_> = (self.drafts.iter().enumerate())
             .filter(|(_, draft)| shows(&filter, &draft_title(draft, cx)))
             .collect();
-        // Sessions outside any group, by state: Needs you, Working, Done (each keeps its own
-        // order), then Drafts.
-        let mut by_state: [Vec<_>; 3] = Default::default();
+        // Sessions outside any group or area, by lifecycle then status (each keeps its own
+        // order, Snoozed by wake time), then Drafts.
+        let mut by_state: [Vec<_>; 5] = Default::default();
         for (ix, session) in members(None).filter(|(_, session)| shown(session)) {
-            let slot = match session.read(cx).status() {
-                TurnState::NeedsYou => 0,
-                TurnState::Working => 1,
-                _ => 2,
-            };
-            by_state[slot].push((ix, session));
+            by_state[place(session.read(cx)) as usize].push((ix, session));
         }
+        by_state[Bucket::Snoozed as usize].sort_by_key(|(_, s)| match s.read(cx).model.lifecycle {
+            Lifecycle::Snoozed { until, .. } => until,
+            _ => i64::MAX,
+        });
         let mut matched = !drafts.is_empty() || by_state.iter().any(|rows| !rows.is_empty());
         let mut ungrouped: Vec<AnyElement> = Vec::new();
         let states = [
             ("needs", "sec-needs", "Needs You"),
             ("working", "sec-working", "Working"),
+            ("active", "sec-active", "Active"),
+            ("snoozed", "sec-snoozed", "Snoozed"),
             ("done", "sec-done", "Done"),
         ];
         for (sessions, (key, id, label)) in by_state.iter().zip(states) {
@@ -2502,6 +2534,7 @@ pub(crate) mod tests {
     use super::{Detail, TurnState, detail, initials, relative_date, short_age};
     use crate::agents::RegistryEvent;
     use crate::chat::{ChatModel, ChatSession};
+    use crate::lifecycle::Lifecycle;
     use crate::workspace::Workspace;
     use crate::workspace::tests::{
         click, drag_to_pane, fake_settings, history_settings, launch, load_history, menu_item,
@@ -2920,7 +2953,7 @@ pub(crate) mod tests {
         menu_item(("open", 0usize), "Continue in terminal", cx);
         session.update(cx, |s, _| s.model.state = TurnState::Working);
 
-        assert_eq!(label("sec-done", cx).as_deref(), Some("Done 1"));
+        assert_eq!(label("sec-active", cx).as_deref(), Some("Active 1"));
         assert!(label("sec-working", cx).is_none());
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -2947,7 +2980,7 @@ pub(crate) mod tests {
         assert_eq!(areas(&workspace, cx)[0].panes, ids(cx, &[0, 1]));
         drag(open_row(0), "open-ungrouped", cx);
         assert_eq!(areas(&workspace, cx)[0].panes, ids(cx, &[1]));
-        assert_eq!(label("sec-done", cx).as_deref(), Some("Done 2"));
+        assert_eq!(label("sec-active", cx).as_deref(), Some("Active 2"));
     }
 
     #[gpui_kit::test]
@@ -3529,18 +3562,18 @@ pub(crate) mod tests {
             type_name(name, "enter", cx);
         }
         let folded = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
-            workspace.read_with(cx, |w, _| w.folded.contains("done"))
+            workspace.read_with(cx, |w, _| w.folded.contains("active"))
         };
         assert!(!folded(&workspace, cx));
         assert!(label(open_row(0), cx).is_some());
-        press("sec-done", cx);
+        press("sec-active", cx);
         assert!(label(open_row(0), cx).is_none());
         assert!(
             label(group(0), cx).is_some(),
             "groups are their own section"
         );
         assert!(folded(&workspace, cx));
-        assert!(AppState::load(&path).folded_sections.contains("done"));
+        assert!(AppState::load(&path).folded_sections.contains("active"));
 
         relaunch.executor().allow_parking();
         let (workspace, cx) = open_at(relaunch, fake_settings(""), Some(path.clone()));
@@ -3714,5 +3747,227 @@ pub(crate) mod tests {
         let (workspace, cx) = open_at(cx, Settings::default(), Some(path));
         launch(&workspace, cx);
         assert_eq!(colors(&workspace, cx), [0, 1, 2]);
+    }
+
+    /// `n` resumed sessions, once their resume turns are over.
+    fn with_idle(n: usize, cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+        let (workspace, cx) = with_sessions(n, cx);
+        wait_until(cx, "the resumes to end", |cx| {
+            workspace.read_with(cx, |w, cx| {
+                (w.sessions.iter()).all(|s| s.read(cx).model.state == TurnState::Idle)
+            })
+        });
+        (workspace, cx)
+    }
+
+    fn snoozed(until: i64) -> Lifecycle {
+        Lifecycle::Snoozed { until, at: 0 }
+    }
+
+    /// Puts session `ix` in `lifecycle` with the turn in `state`.
+    fn park(
+        workspace: &Entity<Workspace>,
+        ix: usize,
+        lifecycle: Lifecycle,
+        state: TurnState,
+        cx: &mut VisualTestContext,
+    ) {
+        let session = workspace.read_with(cx, |w, _| w.sessions[ix].clone());
+        session.update(cx, |s, cx| {
+            s.model.state = state;
+            s.set_lifecycle(lifecycle, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    const SECTIONS: [&str; 5] = [
+        "sec-needs",
+        "sec-working",
+        "sec-active",
+        "sec-snoozed",
+        "sec-done",
+    ];
+
+    /// The section headings on screen, top to bottom.
+    fn listing(cx: &mut VisualTestContext) -> Vec<&'static str> {
+        let mut shown = Vec::new();
+        for id in SECTIONS {
+            if label(id, cx).is_some() {
+                shown.push((y_of(id, cx), id));
+            }
+        }
+        shown.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        shown.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// The section holding session `ix`'s row: the last heading above it.
+    fn section_of(ix: usize, cx: &mut VisualTestContext) -> &'static str {
+        let row = y_of(open_row(ix), cx);
+        let mut above = Vec::new();
+        for id in SECTIONS {
+            if label(id, cx).is_some() {
+                let y = y_of(id, cx);
+                if y < row {
+                    above.push((y, id));
+                }
+            }
+        }
+        above.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        above.last().unwrap().1
+    }
+
+    #[gpui_kit::test]
+    fn inbox_sections_in_order(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(5, cx);
+        park(&workspace, 0, Lifecycle::Active, TurnState::NeedsYou, cx);
+        park(&workspace, 1, Lifecycle::Active, TurnState::Working, cx);
+        park(&workspace, 2, Lifecycle::Active, TurnState::Idle, cx);
+        park(&workspace, 3, snoozed(100), TurnState::Idle, cx);
+        park(&workspace, 4, Lifecycle::Done, TurnState::Idle, cx);
+        cx.simulate_keystrokes("secondary-n");
+        assert_eq!(listing(cx), SECTIONS);
+        let drafts = y_of("sec-drafts", cx);
+        assert!(drafts > y_of("sec-done", cx), "Drafts follow Done");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_a_snoozed_session_lists_in_snoozed(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(2, cx);
+        park(&workspace, 0, snoozed(100), TurnState::Idle, cx);
+        park(&workspace, 1, snoozed(200), TurnState::Working, cx);
+        assert_eq!(label("sec-snoozed", cx).as_deref(), Some("Snoozed 2"));
+        assert_eq!(listing(cx), ["sec-snoozed"]);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_a_done_session_lists_in_done(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        park(&workspace, 0, Lifecycle::Done, TurnState::Idle, cx);
+        assert_eq!(label("sec-done", cx).as_deref(), Some("Done 1"));
+        assert_eq!(section_of(0, cx), "sec-done");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_needs_you_holds_approvals_questions_and_errors(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(2, cx);
+        park(&workspace, 0, Lifecycle::Active, TurnState::NeedsYou, cx);
+        park(
+            &workspace,
+            1,
+            Lifecycle::Active,
+            TurnState::Error("boom".into()),
+            cx,
+        );
+        assert_eq!(label("sec-needs", cx).as_deref(), Some("Needs You 2"));
+        assert_eq!(listing(cx), ["sec-needs"]);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_working_holds_busy_sessions(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        park(&workspace, 0, Lifecycle::Active, TurnState::Working, cx);
+        assert_eq!(label("sec-working", cx).as_deref(), Some("Working 1"));
+        assert_eq!(section_of(0, cx), "sec-working");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_active_holds_idle_sessions(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        park(&workspace, 0, Lifecycle::Active, TurnState::Idle, cx);
+        assert_eq!(label("sec-active", cx).as_deref(), Some("Active 1"));
+        assert_eq!(section_of(0, cx), "sec-active");
+    }
+
+    fn group_all(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+        workspace.update(cx, |w, cx| {
+            let ids = w.sessions.iter().map(|s| s.read(cx).id.clone()).collect();
+            w.groups.push(named("G", &[]));
+            w.groups[0].sessions = ids;
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn inbox_parked_sessions_leave_their_group(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(3, cx);
+        group_all(&workspace, cx);
+        park(&workspace, 0, snoozed(100), TurnState::Idle, cx);
+        park(&workspace, 1, Lifecycle::Done, TurnState::Idle, cx);
+        assert_eq!(section_of(0, cx), "sec-snoozed");
+        assert_eq!(section_of(1, cx), "sec-done");
+        let header = y_of(group(0), cx);
+        assert!(y_of(open_row(0), cx) < header && y_of(open_row(1), cx) < header);
+        assert!(y_of(open_row(2), cx) > header, "an Active member stays");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_an_active_session_returns_to_its_group(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(2, cx);
+        group_all(&workspace, cx);
+        park(&workspace, 0, snoozed(100), TurnState::Idle, cx);
+        assert!(y_of(open_row(0), cx) < y_of(group(0), cx));
+        park(&workspace, 0, Lifecycle::Active, TurnState::Idle, cx);
+        assert!(y_of(open_row(0), cx) > y_of(group(0), cx));
+        assert_eq!(label("sec-snoozed", cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_snoozed_sorts_by_wake_time(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(3, cx);
+        park(&workspace, 0, snoozed(300), TurnState::Idle, cx);
+        park(&workspace, 1, snoozed(100), TurnState::Idle, cx);
+        park(&workspace, 2, snoozed(200), TurnState::Idle, cx);
+        let mut rows = [0, 1, 2].map(|ix| (y_of(open_row(ix), cx), ix));
+        rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        assert_eq!(rows.map(|(_, ix)| ix), [1, 2, 0]);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_active_and_snoozed_folds_survive_a_relaunch(
+        cx: &mut TestAppContext,
+        relaunch: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
+        launch(&workspace, cx);
+        while question(&workspace, cx).is_some() {
+            click("approval-allow", cx);
+        }
+        start_now(&workspace, cx);
+        start_now(&workspace, cx);
+        park(&workspace, 1, snoozed(100), TurnState::Idle, cx);
+        press("sec-active", cx);
+        press("sec-snoozed", cx);
+        assert!(label(open_row(0), cx).is_none());
+        assert!(label(open_row(1), cx).is_none());
+        let saved = AppState::load(&path).folded_sections;
+        assert!(saved.contains("active") && saved.contains("snoozed"));
+
+        relaunch.executor().allow_parking();
+        let (workspace, cx) = open_at(relaunch, fake_settings(""), Some(path));
+        launch(&workspace, cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(w.folded.contains("active") && w.folded.contains("snoozed"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn inbox_empty_sections_have_no_heading(cx: &mut TestAppContext) {
+        let (_workspace, cx) = with_idle(1, cx);
+        assert_eq!(listing(cx), ["sec-active"]);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_work_area_sessions_stay_in_their_area(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(2, cx);
+        let first = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        let a = area("A", &[&first], cx);
+        set_areas(&workspace, vec![a], cx);
+        park(&workspace, 0, snoozed(100), TurnState::Idle, cx);
+        assert_eq!(label("sec-snoozed", cx), None);
+        assert!(y_of(open_row(0), cx) > y_of(work_area(0), cx));
     }
 }

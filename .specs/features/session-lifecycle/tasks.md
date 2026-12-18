@@ -437,9 +437,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `sidebar::tests::inbox_sections_in_order`, `inbox_a_snoozed_session_lists_in_snoozed` (also while working), `inbox_a_done_session_lists_in_done`, `inbox_needs_you_holds_approvals_questions_and_errors`, `inbox_working_holds_busy_sessions`, `inbox_active_holds_idle_sessions`, `inbox_parked_sessions_leave_their_group`, `inbox_an_active_session_returns_to_its_group`, `inbox_snoozed_sorts_by_wake_time`, `inbox_active_and_snoozed_folds_survive_a_relaunch`, `inbox_empty_sections_have_no_heading` and `inbox_work_area_sessions_stay_in_their_area` pass; existing tests that put errors in Done move to Needs You
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 43 `inbox_` tests pass (no silent deletions)
+- [x] `sidebar::tests::inbox_sections_in_order`, `inbox_a_snoozed_session_lists_in_snoozed` (also while working), `inbox_a_done_session_lists_in_done`, `inbox_needs_you_holds_approvals_questions_and_errors`, `inbox_working_holds_busy_sessions`, `inbox_active_holds_idle_sessions`, `inbox_parked_sessions_leave_their_group`, `inbox_an_active_session_returns_to_its_group`, `inbox_snoozed_sorts_by_wake_time`, `inbox_active_and_snoozed_folds_survive_a_relaunch`, `inbox_empty_sections_have_no_heading` and `inbox_work_area_sessions_stay_in_their_area` pass; existing tests that put errors in Done move to Needs You
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 43 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -915,7 +915,7 @@ Proof: `grep -q "Menu submenu" docs/design-system.md && grep -q "Undo toast" doc
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18 - returned 616afdd; batch 3 (Phase 3, T14-T17) from 616afdd, 2026-12-18 - pending
+**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18 - returned 616afdd; batch 3 (Phase 3, T14-T17) from 616afdd - returned df479e5; batch 4 (Phase 4, T18-T23) from df479e5, 2026-12-18 - pending
 **Walked:** none
 
 ---
