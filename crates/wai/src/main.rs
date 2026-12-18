@@ -28,6 +28,7 @@ mod git;
 mod icon_theme;
 mod instance;
 mod layout;
+mod lifecycle;
 mod links;
 mod log;
 mod marketplace;

@@ -100,9 +100,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `lifecycle::tests::restored_wakes_a_passed_snooze`, `restored_keeps_a_future_snooze_and_done` and `names_are_active_snoozed_done` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- lifecycle::`
-- [ ] Test count: 3 tests pass (no silent deletions)
+- [x] `lifecycle::tests::restored_wakes_a_passed_snooze`, `restored_keeps_a_future_snooze_and_done` and `names_are_active_snoozed_done` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- lifecycle::`
+- [x] Test count: 3 tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
@@ -915,7 +915,7 @@ Proof: `grep -q "Menu submenu" docs/design-system.md && grep -q "Undo toast" doc
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** none
+**Dispatched:** batch 1 (Phase 1, T1-T6) from HEAD 31400c5, 2026-12-18 - pending
 **Walked:** none
 
 ---
