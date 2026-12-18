@@ -777,34 +777,44 @@ impl Workspace {
         };
         let drafts: Vec<_> = (self.drafts.iter().enumerate())
             .filter(|(_, draft)| shows(&filter, &draft_title(draft, cx)))
-            .map(|(ix, draft)| self.draft_row(ix, draft, cx).into_any_element())
             .collect();
         // Sessions outside any group, by state: Needs you, Working, Done (each keeps its own
         // order), then Drafts.
-        let mut by_state: [Vec<AnyElement>; 3] = Default::default();
+        let mut by_state: [Vec<_>; 3] = Default::default();
         for (ix, session) in members(None).filter(|(_, session)| shown(session)) {
             let slot = match session.read(cx).status() {
                 TurnState::NeedsYou => 0,
                 TurnState::Working => 1,
                 _ => 2,
             };
-            by_state[slot].push(self.open_row(ix, session, false, cx).into_any_element());
+            by_state[slot].push((ix, session));
         }
         let mut matched = !drafts.is_empty() || by_state.iter().any(|rows| !rows.is_empty());
         let mut ungrouped: Vec<AnyElement> = Vec::new();
-        let sections = by_state
-            .into_iter()
-            .zip([
-                ("needs", "sec-needs", "Needs You"),
-                ("working", "sec-working", "Working"),
-                ("done", "sec-done", "Done"),
-            ])
-            .chain([(drafts, ("drafts", "sec-drafts", "Drafts"))]);
-        for (rows, (key, id, label)) in sections {
-            if !rows.is_empty() {
+        let states = [
+            ("needs", "sec-needs", "Needs You"),
+            ("working", "sec-working", "Working"),
+            ("done", "sec-done", "Done"),
+        ];
+        for (sessions, (key, id, label)) in by_state.iter().zip(states) {
+            if !sessions.is_empty() {
+                let rows = || {
+                    (sessions.iter())
+                        .map(|(ix, s)| self.open_row(*ix, s, false, cx).into_any_element())
+                        .collect()
+                };
                 let first = ungrouped.is_empty();
-                ungrouped.push(self.section(key, id, label, Some(rows.len()), rows, first, cx));
+                ungrouped.push(self.section(key, id, label, Some(sessions.len()), rows, first, cx));
             }
+        }
+        if !drafts.is_empty() {
+            let rows = || {
+                (drafts.iter())
+                    .map(|(ix, draft)| self.draft_row(*ix, draft, cx).into_any_element())
+                    .collect()
+            };
+            let (count, first) = (Some(drafts.len()), ungrouped.is_empty());
+            ungrouped.push(self.section("drafts", "sec-drafts", "Drafts", count, rows, first, cx));
         }
         let mut areas = Vec::new();
         for (ax, area) in self.work_areas.iter().enumerate() {
@@ -859,7 +869,7 @@ impl Workspace {
                 "sec-areas",
                 "Work Areas and Groups",
                 None,
-                areas,
+                || areas,
                 ungrouped.is_empty(),
                 cx,
             )
@@ -909,7 +919,8 @@ impl Workspace {
     }
 
     /// A foldable section of the Sessions panel (the mockup's `.sec`): its header, then `rows`
-    /// unless folded. `key` is what `state.json` keeps; a filter with text unfolds it.
+    /// unless folded (a folded one never builds them). `key` is what `state.json` keeps; a filter
+    /// with text unfolds it.
     #[allow(clippy::too_many_arguments)]
     fn section(
         &self,
@@ -917,7 +928,7 @@ impl Workspace {
         id: &'static str,
         label: &'static str,
         count: Option<usize>,
-        rows: Vec<AnyElement>,
+        rows: impl FnOnce() -> Vec<AnyElement>,
         first: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -929,7 +940,7 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, _, cx| this.fold(key, cx)))
                     .test_support(),
             )
-            .when(!folded, |el| el.children(rows))
+            .when(!folded, |el| el.children(rows()))
             .into_any_element()
     }
 
@@ -1608,7 +1619,8 @@ impl Workspace {
     /// the agent's sessions the filter leaves by day (each day foldable), lazily, or the hint to
     /// choose an AI.
     fn render_history(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let rows = self.listed_history(cx).len();
+        // Every row the filter leaves brings its day's header.
+        let entries = self.history_entries(cx);
         let all = h_flex().px(px(16.)).pb(px(8.)).child(
             Switch::new("all-projects")
                 .xsmall()
@@ -1625,7 +1637,7 @@ impl Workspace {
             .child(self.segmented(true, cx))
             .child(self.filter_field(cx))
             .child(all)
-            .children((self.filtering(cx) && rows == 0).then(|| no_match_hint(cx)))
+            .children((self.filtering(cx) && entries.is_empty()).then(|| no_match_hint(cx)))
             .map(|el| match self.default_agent() {
                 None => el.child(
                     div()
@@ -1640,10 +1652,9 @@ impl Workspace {
                 Some(_) => el.child(
                     uniform_list(
                         "history",
-                        self.history_entries(cx).len(),
-                        cx.processor(|this, range: Range<usize>, _, cx| {
+                        entries.len(),
+                        cx.processor(move |this, range: Range<usize>, _, cx| {
                             let rows = this.listed_history(cx);
-                            let entries = this.history_entries(cx);
                             range
                                 .map(|ix| match &entries[ix] {
                                     HistoryEntry::Day { key, label, count } => {
@@ -1681,22 +1692,18 @@ impl Workspace {
             }
         };
         let mut entries: Vec<HistoryEntry> = Vec::new();
-        let mut last = None;
+        let (mut last, mut header) = (None, 0);
         for (ix, row) in rows.iter().enumerate() {
             let (key, label) = day(row);
             if last != Some(key) {
-                last = Some(key);
+                (last, header) = (Some(key), entries.len());
                 entries.push(HistoryEntry::Day {
                     key,
                     label,
                     count: 0,
                 });
             }
-            if let Some(HistoryEntry::Day { count, .. }) = entries
-                .iter_mut()
-                .rev()
-                .find(|e| matches!(e, HistoryEntry::Day { key: k, .. } if *k == key))
-            {
+            if let HistoryEntry::Day { count, .. } = &mut entries[header] {
                 *count += 1;
             }
             if unfolded || !self.folded.contains(key) {
