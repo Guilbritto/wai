@@ -847,7 +847,7 @@ async fn lifecycle_shot(
     use crate::chat::TurnState;
     use crate::lifecycle::{self, Lifecycle, Preset};
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-    const COUNT: usize = 10;
+    const COUNT: usize = 15;
     // The OS keeps a window inside the screen: ask again for the size the capture needs.
     if let Some((w, h)) = (std::env::var("WAI_SHOT_SIZE").ok()).and_then(|s| {
         let (w, h) = s.split_once('x')?;
@@ -881,60 +881,178 @@ async fn lifecycle_shot(
         }
         executor.timer(Duration::from_millis(50)).await;
     }
-    executor.timer(Duration::from_millis(1500)).await;
+    executor.timer(Duration::from_millis(4000)).await;
     let now = chrono::Local::now();
     let at = lifecycle::unix_now();
     let until = |preset| lifecycle::preset_until(preset, now).map_or(at + 3600, |t| t.timestamp());
     let titles = [
-        ("Explore asks which changelog format", None),
-        ("Allow the release script to push tags", None),
-        ("Fix flaky ext_host tests", None),
-        ("Draft the release notes", Some(TurnState::Working)),
-        ("Review the inbox spec", Some(TurnState::Idle)),
-        ("Compare Zed and VS Code themes", Some(TurnState::Idle)),
-        ("Remote QR pairing", Some(TurnState::Idle)),
-        ("Palette fuzzy ranking", Some(TurnState::Idle)),
-        ("Tidy the settings pages", Some(TurnState::Idle)),
-        ("Move the update check", Some(TurnState::Idle)),
+        "Release notes for 0.34",
+        "Allow the release script to push tags",
+        "Fix flaky ext_host tests",
+        "Draft the release notes",
+        "Review the inbox spec",
+        "Remote QR pairing",
+        "Write the lifecycle plan",
+        "Bump GPUI to 0.4",
+        "Palette fuzzy ranking",
+        "Tidy the settings pages",
+        "Move the update check",
+        "Changelog format",
+        "Tag the release",
+        "Publish the notes",
+        "Import the theme",
     ];
+    let ago = |secs: u64| std::time::Instant::now().checked_sub(Duration::from_secs(secs));
+    let diff = |path: &str| wai_agent::FileDiff {
+        path: path.into(),
+        old_text: Some(String::new()),
+        new_text: "changed\n".into(),
+    };
+    let tool = |id: &str, status, diffs: Vec<wai_agent::FileDiff>| {
+        crate::chat::ChatItem::Tool(crate::chat::ToolItem {
+            id: id.into(),
+            title: "Edit".into(),
+            kind: "edit".into(),
+            status,
+            text: String::new(),
+            diffs,
+            locations: Vec::new(),
+            first_sight: Vec::new(),
+            expanded: false,
+            subagent: None,
+        })
+    };
     let sessions: Vec<_> = workspace.read_with(cx, |w, _| w.sessions.clone());
-    for (ix, (session, (title, state))) in sessions.iter().zip(titles).enumerate() {
+    for (ix, (session, title)) in sessions.iter().zip(titles).enumerate() {
         session.update(cx, |s, cx| {
             s.rename(Some(title.into()), cx);
-            if let Some(state) = state {
-                s.model.state = state;
-            }
+            s.agent = "claude".into();
+            s.model.state = match ix {
+                3 => TurnState::Working,
+                2 => TurnState::Error("Agent exited".into()),
+                0 | 1 => TurnState::NeedsYou,
+                _ => TurnState::Idle,
+            };
+            s.since = ago(match ix {
+                0 => 72,
+                1 => 42,
+                2 => 300,
+                3 => 42,
+                4 => 41 * 60,
+                5 => 2 * 3600,
+                6 => 12 * 60,
+                7 => 24 * 3600,
+                8 => 2 * 3600,
+                _ => 3 * 86400,
+            });
             match ix {
                 0 => s.model.on_question(wai_agent::QuestionRequest {
                     id: 1,
                     session: s.id.clone(),
                     message: "Explore asks which changelog format to follow".into(),
-                    fields: Vec::new(),
+                    fields: vec![wai_agent::QuestionField {
+                        key: "format".into(),
+                        title: "Which changelog format?".into(),
+                        description: None,
+                        required: true,
+                        kind: wai_agent::FieldKind::SingleChoice(
+                            [
+                                (
+                                    "Keep a Changelog",
+                                    "Sections per release: Added, Changed, Fixed",
+                                ),
+                                (
+                                    "GitHub release notes",
+                                    "Generated from the merged pull requests",
+                                ),
+                                ("Same as 0.33", "Reuse the last release's layout"),
+                            ]
+                            .map(|(label, description)| wai_agent::Choice {
+                                value: label.into(),
+                                label: label.into(),
+                                description: Some(description.into()),
+                            })
+                            .to_vec(),
+                        ),
+                    }],
                     subagent: None,
                 }),
-                1 | 2 => s.model.state = TurnState::NeedsYou,
-                6 => s.set_lifecycle(
+                1 => {
+                    s.model.items.push(tool(
+                        "t1",
+                        wai_agent::ToolStatus::InProgress,
+                        vec![diff("CHANGELOG.md"), diff("docs/release.md")],
+                    ));
+                    s.model.on_permission(wai_agent::PermissionRequest {
+                        id: 2,
+                        session: s.id.clone(),
+                        tool_call_id: "t1".into(),
+                        title: "Edit".into(),
+                        diff: Some(diff("CHANGELOG.md")),
+                        options: Vec::new(),
+                        subagent: None,
+                    });
+                }
+                4 => {
+                    s.model.done = true;
+                    s.model.items.push(tool(
+                        "t4",
+                        wai_agent::ToolStatus::Completed,
+                        vec![diff("a.rs"), diff("b.rs"), diff("c.rs")],
+                    ));
+                }
+                5 => s.model.done = true,
+                6 => s.model.plan_written = true,
+                7 | 8 => s.set_lifecycle(
                     Lifecycle::Snoozed {
-                        until: until(Preset::Tomorrow),
+                        until: until(if ix == 7 {
+                            Preset::Tomorrow
+                        } else {
+                            Preset::Monday
+                        }),
                         at,
                     },
                     cx,
                 ),
-                7 => s.set_lifecycle(
-                    Lifecycle::Snoozed {
-                        until: until(Preset::Monday),
-                        at,
-                    },
-                    cx,
-                ),
-                8 | 9 => s.set_lifecycle(Lifecycle::Done, cx),
+                9 | 10 => s.set_lifecycle(Lifecycle::Done, cx),
                 _ => {}
             }
             cx.notify();
         });
     }
+    let ids: Vec<String> = sessions
+        .iter()
+        .map(|s| s.read_with(cx, |s, _| s.id.clone()))
+        .collect();
+    workspace.update(cx, |w, cx| {
+        w.groups = vec![wai_settings::SessionGroup {
+            name: "Release 0.34".into(),
+            collapsed: true,
+            sessions: ids[11..14].to_vec(),
+            color: 0,
+        }];
+        w.work_areas = vec![wai_settings::WorkArea {
+            name: "theme-import".into(),
+            collapsed: true,
+            panes: vec![ids[14].clone()],
+            focused: 0,
+        }];
+        cx.notify();
+    });
+    window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.open_draft(
+                    "claude".into(),
+                    Some("Split bottom bar items".into()),
+                    window,
+                    cx,
+                )
+            })
+        })
+        .ok();
     let shown = match kind {
-        "snoozed" => &sessions[6],
+        "snoozed" => &sessions[7],
         _ => &sessions[0],
     };
     window
@@ -946,7 +1064,7 @@ async fn lifecycle_shot(
     if kind == "snoozed" {
         window
             .update(cx, |_, window, cx| {
-                let done = sessions[4].clone();
+                let done = sessions[5].clone();
                 workspace.update(cx, |w, cx| w.mark_done(&done, window, cx))
             })
             .ok();
