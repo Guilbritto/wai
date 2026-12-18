@@ -497,9 +497,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `sidebar::tests::inbox_badge_counts_needs_you` (an approval and an error count 2; an idle, a done and a hidden one add nothing) passes; `rail_badge_counts_needs_you` still passes
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 59 `inbox_` tests pass (no silent deletions)
+- [x] `sidebar::tests::inbox_badge_counts_needs_you` (an approval and an error count 2; an idle, a done and a hidden one add nothing) passes; `rail_badge_counts_needs_you` still passes
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 59 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

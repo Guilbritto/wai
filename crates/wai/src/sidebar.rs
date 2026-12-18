@@ -488,7 +488,7 @@ impl Workspace {
         let theme = cx.theme();
         let panels = self.ext_host.read(cx).rail_panels();
         let needs_you = (self.visible_sessions())
-            .filter(|s| matches!(s.read(cx).status(), TurnState::NeedsYou))
+            .filter(|s| place(s.read(cx)) == Bucket::Needs)
             .count();
         let ring = theme.ring;
         let boreal = aurora::boreal(cx);
@@ -4414,5 +4414,30 @@ pub(crate) mod tests {
         ] {
             assert_eq!(title_weight(&detail(m, 0)), FontWeight::NORMAL);
         }
+    }
+
+    #[gpui_kit::test]
+    fn inbox_badge_counts_needs_you(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(5, cx);
+        assert_eq!(label("sessions-badge", cx), None);
+        park(&workspace, 0, Lifecycle::Active, TurnState::NeedsYou, cx);
+        park(
+            &workspace,
+            1,
+            Lifecycle::Active,
+            TurnState::Error("exit 1".into()),
+            cx,
+        );
+        park(&workspace, 2, Lifecycle::Active, TurnState::Idle, cx);
+        park(&workspace, 3, Lifecycle::Done, TurnState::NeedsYou, cx);
+        park(&workspace, 4, Lifecycle::Active, TurnState::NeedsYou, cx);
+        workspace.update(cx, |w, cx| {
+            let session = w.sessions[4].clone();
+            let ext = wai_ext::ExtId::new("ext").unwrap();
+            w.hidden.insert(session.entity_id(), ext);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(label("sessions-badge", cx).as_deref(), Some("2"));
     }
 }
