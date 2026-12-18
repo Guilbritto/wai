@@ -1710,7 +1710,7 @@ pub(crate) mod tests {
 
         assert_eq!(
             reply(&log, 1, cx)["result"],
-            json!([{"agent": "fake", "session": "fake-1", "title": null, "state": "idle", "hidden": false}])
+            json!([{"agent": "fake", "session": "fake-1", "title": null, "state": "idle", "hidden": false, "lifecycle": "active"}])
         );
         wait_until(cx, "the extension's turn", |cx| {
             matches!(items(&session, cx).last(), Some(ChatItem::Agent { .. }))
