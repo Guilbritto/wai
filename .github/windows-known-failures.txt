@@ -30,3 +30,7 @@ workspace::tests::workspace_follows_the_focused_session
 workspace::tests::switching_the_default_clears_the_old_history
 workspace::tests::switch_waits_for_the_default_agents_answer
 workspace::tests::top_bar_timer_clears_the_usage
+# session lifecycle (2026-12-18): its ~80 inbox tests each start fake agents; with them in the run,
+# every workspace agent test after them timed out on the Windows runner only (green without them
+# on b062a66 the same day), as with the browser and remote_ tests. They run on macOS.
+inbox_
