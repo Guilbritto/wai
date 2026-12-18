@@ -4420,7 +4420,7 @@ impl Workspace {
         self.ext_host
             .update(cx, |host, cx| host.set_project(project, cx));
         self.save_state(cx);
-        self.check_mcp(cx);
+        self.auto_check_mcp(cx);
         cx.notify();
     }
 

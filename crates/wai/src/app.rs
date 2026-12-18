@@ -246,7 +246,7 @@ pub fn run(
                     w.restore(window, cx);
                     // `restore` may have checked already, through `set_project`.
                     if matches!(w.mcp, crate::settings_view::claude::McpCheck::NotRun) {
-                        w.check_mcp(cx);
+                        w.auto_check_mcp(cx);
                     }
                     w.suggest_extensions(window, cx);
                     if w.settings_error.is_some() {

@@ -93,6 +93,17 @@ impl Workspace {
         }));
     }
 
+    /// The launch and project-change check: only while the bottom bar shows the MCP item, since
+    /// a hidden item's result shows nowhere until Settings asks for it.
+    pub(crate) fn auto_check_mcp(&mut self, cx: &mut Context<Self>) {
+        if self.shown("wai.mcp") {
+            self.check_mcp(cx);
+        } else {
+            self.mcp_task = None;
+            self.set_mcp(McpCheck::NotRun, cx);
+        }
+    }
+
     /// Records `check` and shows it in the open Settings page.
     pub(crate) fn set_mcp(&mut self, check: McpCheck, cx: &mut Context<Self>) {
         self.mcp = check.clone();
@@ -431,6 +442,32 @@ mod tests {
                 .iter()
                 .any(|(n, s)| n == "db" && s.1.contains("Failed"))
         });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn hidden_mcp_item_checks_only_when_shown_again(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (workspace, cx, tmp) = claude_ws(cx);
+        let bin = counting_claude(&tmp, false);
+        workspace.update(cx, |w, cx| {
+            w.claude_program = Some(bin);
+            w.toggle_hidden("wai.mcp", cx);
+        });
+        let other = tmp.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        workspace.update_in(cx, |w, window, cx| w.set_project(other, window, cx));
+        cx.run_until_parked();
+        assert_eq!(runs(&tmp), 0);
+        assert!(matches!(
+            workspace.read_with(cx, |w, _| w.mcp.clone()),
+            McpCheck::NotRun
+        ));
+        workspace.update(cx, |w, cx| w.toggle_hidden("wai.mcp", cx));
+        wait_until(cx, "the check on show", |cx| {
+            label("bottombar-mcp", cx).as_deref() == Some("MCP 1 · 1 failed")
+        });
+        assert_eq!(runs(&tmp), 1);
     }
 
     #[cfg(unix)]

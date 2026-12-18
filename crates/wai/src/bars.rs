@@ -607,6 +607,8 @@ impl Workspace {
             if self.tab_key(self.sidebar_tab, cx).as_deref() == Some(key) {
                 self.sidebar_tab = SidebarTab::Sessions;
             }
+        } else if key == "wai.mcp" && matches!(self.mcp, McpCheck::NotRun) {
+            self.check_mcp(cx);
         }
         if let Some(view) = &self.extensions {
             let hidden = self.hidden_items.clone();
