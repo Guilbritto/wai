@@ -867,6 +867,15 @@ Proof: run wai | topbar::tests::inbox_topbar_reads_marked_as_done ... ok
 **C82** - An approval whose request carries diffs for 2 files reads "Wants to edit 2 files" (LIFE-82, AC 16)
 Proof: run wai | sidebar::tests::inbox_row_reads_wants_to_edit_n_files ... ok
 
+**C85** - While a row's context menu is open, that row carries a `boreal` outline (LIFE-85, AC 17)
+Proof: run wai | sidebar::tests::inbox_row_under_an_open_menu_has_an_outline ... ok
+
+**C86** - The highlighted item of a row's menu and of its Snooze submenu is filled `boreal` with `on_boreal` text (LIFE-86, AC 18)
+Proof: run wai | sidebar::tests::inbox_row_menu_highlight_is_boreal ... ok
+
+**C87** - A row names its agent by its display name ("Claude"), not its id (LIFE-87, AC 19)
+Proof: run wai | sidebar::tests::inbox_row_names_the_agent_by_its_display_name ... ok
+
 ### P2: Why It Needs You
 
 **C70** - A session waiting on a question shows "Why It Needs You" with the row's words as a sentence and "<agent> waits for your answer." (LIFE-70, AC 1)
@@ -877,6 +886,12 @@ Proof: run wai | agents_view::tests::inbox_why_it_needs_you_shows_the_error ... 
 
 **C72** - A session waiting on nothing has no "Why It Needs You" section (LIFE-72, AC 3)
 Proof: run wai | agents_view::tests::inbox_no_why_section_without_a_wait ... ok
+
+**C83** - With a session that is not Snoozed open, the inspector's Agents section lists only that session's agent and subagents, and there is no Context section (LIFE-83, AC 4)
+Proof: run wai | agents_view::tests::inbox_inspector_lists_only_this_sessions_agents ... ok
+
+**C84** - With a Snoozed session open, the inspector shows the Snoozed section and nothing else (LIFE-84, AC 5)
+Proof: run wai | agents_view::tests::inbox_snoozed_inspector_shows_only_snoozed ... ok
 
 ### P2: Custom snooze
 
@@ -918,7 +933,7 @@ Proof: `grep -q "Menu submenu" docs/design-system.md && grep -q "Undo toast" doc
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18 - returned 616afdd; batch 3 (Phase 3, T14-T17) from 616afdd - returned df479e5; batch 4 (Phase 4, T18-T23) from df479e5 - returned 5d592ea (full wai suite then fixed in 58de9cd); batch 5 (Phases 5-6, T24-T28) from 58de9cd, 2026-12-18 - returned 6aeb0bc (pictures retaken at 1512x982 in b0c58da); Verifier and screens sub-agent (round 1) from d458568, 2026-12-18 - pending
+**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18 - returned 616afdd; batch 3 (Phase 3, T14-T17) from 616afdd - returned df479e5; batch 4 (Phase 4, T18-T23) from df479e5 - returned 5d592ea (full wai suite then fixed in 58de9cd); batch 5 (Phases 5-6, T24-T28) from 58de9cd, 2026-12-18 - returned 6aeb0bc (pictures retaken at 1512x982 in b0c58da); Verifier and screens sub-agent (round 1) from d458568, 2026-12-18 - returned verification.md (FAIL, F1-F10) and screens.md (4 pictures differ); fix pass 1 from 8235e3a - returned d803caf, 3e86955; screen review with the user (AD-009, LIFE-83 to LIFE-87) then fix pass 2 from <HEAD> - pending
 **Walked:** 2026-12-18, at b0c58da. wai is a native GPUI window, so no browser reaches it; each state a capture draws comes from the screenshot build, and the gestures (⌘E, the row menu, the Snooze submenu, Undo, Archive, the Custom… dialog) are driven by the window tests in `Run wai`. No click-through of the live app was done.
 - How to reach each state: `cargo build -p wai-agent --bin wai-fake-agent && CEF_PATH=$HOME/.local/share/cef cargo build -p wai --features screenshot`, then `bash /tmp/shot.sh <inbox|snoozed> <light|dark>`. The script makes a throwaway `HOME` with a `settings.toml` (`default_agent = "fake"`, `[theme] mode = "<light|dark>"`, `[updates] check = false`, the fake agent with `--sessions 10`), a throwaway `WAI_STATE_PATH` that pre-approves that agent, and runs `target/debug/wai` with `WAI_SHOT=captures/r01-<kind>-<mode>.running.png WAI_SHOT_SIZE=1512x982 WAI_SHOT_LIFECYCLE=<kind>`. The window opens on the display tall enough for 1512x982 (the external monitor, 1x), so the picture is 1512x982 px.
 - P1 Sections (r01-inbox): Needs You 3 (question, two permissions), Working 1, Active 2, Snoozed 2 ("Until tomorrow, 9:00", "Until Monday, 9:00"), Done 2 ("Marked as done"); the rail badge reads 3; the open session's question card; the inspector shows Why It Needs You.

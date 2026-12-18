@@ -43,3 +43,9 @@ Roadmap item R-01 (`docs/ROADMAP.md` on branch `docs/roadmap`). Mockups: `r01-in
 
 - **Question**: "R-01 menu da linha: o mockup desenha só Snooze, Mark as Done, Archive, Open to the Side e Rename…. O menu de hoje também tem Fork, Continue in terminal, Move to group, New group with this session e Remove from group, que o mockup não mostra. O que fazer com eles?"
 - **Answer**: "Ficam abaixo (Recomendado)". AD-008.
+
+### D9 Screen review, round 1
+
+- **Question** (2026-12-18, comparison page of the capture and the running app, items 7 to 13): "7 inspector: the capture shows only this session's agents and Why It Needs You, the app keeps Context and every session's agents; 8 question card; 9 status line ("Esc to stop"); 10 composer; 11 menu highlight (blue in the capture, grey in wai); 12 outline on the right-clicked row; 13 globe in the header. Keep the app (my suggestion) or build the capture?"
+- **Answer**: "7: o correto é do mockup; 8: sugestão; 9: sugestão; 10: sugestão; 11: foco azul; 12: azul; 13: Sugestão"
+- **So**: build 7, 11 and 12 as the capture draws them (LIFE-83 to LIFE-87); keep 8, 9, 10 and 13 as the app has them (Differences from the source).

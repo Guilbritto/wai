@@ -191,6 +191,9 @@ wai sorts open sessions only by what the agent is doing. A session that finished
 14. WHILE an open session is Active the activity viewer SHALL show the same words as its row (LIFE-68)
 15. WHILE an open session is Done the activity viewer SHALL read "Marked as done" (LIFE-69)
 16. WHILE a session waits on an approval whose request carries diffs for more than one file, its row SHALL read "Wants to edit <N> files" (LIFE-82)
+17. WHILE a row's context menu is open, that row SHALL carry a `boreal` outline, as in `captures/r01-inbox-light.png` (LIFE-85)
+18. WHILE the pointer or the keyboard is on an item of a row's menu or of its Snooze submenu, that item SHALL be filled `boreal` with `on_boreal` text and icon, as in `captures/r01-inbox-light.png` (LIFE-86)
+19. Each row SHALL name its agent as the agent's display name ("Claude"), not its id ("claude") (LIFE-87)
 
 **Independent Test**: Drive the fake agent through `--ask-permission`, `--ask-question`, `--crash-after` and a plain reply; each row reads as listed.
 
@@ -207,6 +210,8 @@ wai sorts open sessions only by what the agent is doing. A session that finished
 1. WHILE the open session waits on an approval or a question, the inspector SHALL show the section "Why It Needs You" with the row's words as a sentence followed by "<agent name> waits for your answer.", as in `captures/r01-inbox-light.png` (LIFE-70)
 2. WHILE the open session is in error, the inspector SHALL show "Why It Needs You" with the error text wai holds for the session (LIFE-71)
 3. WHILE the open session waits on nothing, the inspector SHALL show no "Why It Needs You" section (LIFE-72)
+4. WHILE a session that is not Snoozed is open, the inspector SHALL show an "Agents" section that lists only that session's agent and its subagents, each with its status glyph and status words, as in `captures/r01-inbox-light.png`, and no "Context" section and no list of other sessions (LIFE-83)
+5. WHILE a Snoozed session is open, the inspector SHALL show the Snoozed section and nothing else, as in `captures/r01-snoozed-light.png` (LIFE-84)
 
 **Independent Test**: Open a session on `--ask-question`; the inspector shows the section; answer it and the section goes.
 
@@ -372,6 +377,11 @@ wai sorts open sessions only by what the agent is doing. A session that finished
 | LIFE-80 | P3: Lifecycle for extensions | Design | Pending |
 | LIFE-81 | P3: Design system entries | Design | Pending |
 | LIFE-82 | P2: One status per row and its words | Design | Pending |
+| LIFE-83 | P2: Why It Needs You | Design | Pending |
+| LIFE-84 | P2: Why It Needs You | Design | Pending |
+| LIFE-85 | P2: One status per row and its words | Design | Pending |
+| LIFE-86 | P2: One status per row and its words | Design | Pending |
+| LIFE-87 | P2: One status per row and its words | Design | Pending |
 
 **Coverage:** 82 total, 0 mapped to tasks, 82 unmapped ⚠️
 
@@ -388,6 +398,10 @@ wai sorts open sessions only by what the agent is doing. A session that finished
 | Working row subtitle "wai, worktree theme-import" | What the agent does, as today | y - AD-007 |
 | Semibold titles on finished, unread rows ("Updater retries on 502", "Terminal tab reorder") | Semibold only while a session waits on an approval or a question | y - AD-007 |
 | Row menu with five items | The five items in the drawn order, then today's Fork, Continue in terminal and group items | y - AD-008 |
+| Question card with radio options, Decline and a blue Submit | wai's question card as it is (options in boxes, Submit, Decline, Cancel) | y - AD-009, user: "8: sugestão" |
+| Status line "Waiting for you 1:12" and "⌘. stops the turn" | wai's status line as it is: the turn's timer and "Esc to stop" | y - AD-009, user: "9: sugestão" |
+| Composer with an attach clip, "Default Mode", an "Opus" picker and a blue send | wai's composer as it is ("+", the terminal button, "Default", the stop button) | y - AD-009, user: "10: sugestão" |
+| Header icons: terminal, search, pull request, panel | Terminal, the native browser's globe, search, panel; the pull request icon arrives with R-03 | y - AD-009, user: "13: Sugestão" |
 
 ## Sources
 

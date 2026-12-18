@@ -66,4 +66,12 @@
 - **Decision**: The row menu lists Snooze, Mark as Done, Archive, Open to the Side and Rename… in the mockup's order, then today's Fork, Continue in terminal and group items.
 - **Rationale**: Asked "R-01 menu da linha: o mockup desenha só Snooze, Mark as Done, Archive, Open to the Side e Rename…. O menu de hoje também tem Fork, Continue in terminal, Move to group, New group with this session e Remove from group, que o mockup não mostra. O que fazer com eles?", the user picked "Ficam abaixo (Recomendado)".
 
+### AD-009: The R-01 screens keep wai's question card, status line, composer and header; the inspector and row menu follow the mockup
+
+- **Status**: active (AD-009)
+- **Date**: 2026-12-18
+- **Feature**: session-lifecycle
+- **Decision**: wai's question card, the status line under the transcript ("Esc to stop"), the composer and the header icons (with the native browser's globe) stay as they are. The inspector shows only the open session's agents (and Why It Needs You), or only the Snoozed section for a snoozed session; the row menu's highlight is `boreal`; the row under an open menu carries a `boreal` outline.
+- **Rationale**: Shown a page comparing the capture with the running app, items 7 to 13 with a suggestion each, the user answered "7: o correto é do mockup; 8: sugestão; 9: sugestão; 10: sugestão; 11: foco azul; 12: azul; 13: Sugestão".
+
 ## Handoff
