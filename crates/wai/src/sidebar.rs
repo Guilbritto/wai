@@ -1739,7 +1739,7 @@ impl Workspace {
                 .aria_label("In the terminal")
                 .test_support()
                 .into_any_element(),
-            false => status_glyph(s.status(), s.model.done, cx).into_any_element(),
+            false => status_glyph(s.status(), s.model.done, &self.spinning, cx).into_any_element(),
         };
         let needs = matches!(s.status(), TurnState::NeedsYou);
         let agent = s.agent.clone();
@@ -1887,7 +1887,7 @@ impl Workspace {
         let starting = draft.read(cx).starting.as_ref().map(|chat| chat.read(cx));
         let title = draft_title(draft, cx);
         let glyph = match starting {
-            Some(s) => status_glyph(s.status(), s.model.done, cx),
+            Some(s) => status_glyph(s.status(), s.model.done, &self.spinning, cx),
             None => draft_glyph(cx),
         };
         let line = match starting {
@@ -2242,19 +2242,37 @@ fn section_header(
 /// A session's state as a glyph (the mockup's `.st`, 18 px): a spinner while it works, a hand on
 /// an orange disc while it needs the user, a check on a green one when done, a cross on a red
 /// one when it failed, a bare ring when it has not run.
-pub(crate) fn status_glyph(state: &TurnState, done: bool, cx: &App) -> Div {
-    let disc = |fill: Hsla, name: Lucide| {
-        let mark = Icon::new(name)
-            .size(px(11.))
-            .text_color(aurora::on_boreal(cx));
-        glyph_box().bg(fill).child(mark)
-    };
+pub(crate) fn status_glyph(
+    state: &TurnState,
+    done: bool,
+    spinning: &Entity<Spinning>,
+    cx: &App,
+) -> Div {
+    let disc = |fill, name| disc_glyph(fill, name, cx);
     match state {
-        TurnState::Working => glyph_box().child(Spinner::new().xsmall().color(aurora::ceu(cx))),
+        TurnState::Working => glyph_box().child(spinning.clone()),
         TurnState::NeedsYou => disc(aurora::brasa(cx), Lucide::Hand),
         TurnState::Error(_) => disc(aurora::erro(cx), Lucide::X),
         TurnState::Idle if done => disc(aurora::ok(cx), Lucide::Check),
         TurnState::Idle => ring_glyph(cx),
+    }
+}
+
+/// A status glyph's mark on a `fill` disc.
+pub(crate) fn disc_glyph(fill: Hsla, name: Lucide, cx: &App) -> Div {
+    let mark = Icon::new(name)
+        .size(px(11.))
+        .text_color(aurora::on_boreal(cx));
+    glyph_box().bg(fill).child(mark)
+}
+
+/// The working spinner as a view of its own: each frame of its turn redraws only it, not the
+/// workspace around it. One serves every glyph; no two of them may share a parent element id.
+pub(crate) struct Spinning;
+
+impl Render for Spinning {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        Spinner::new().xsmall().color(aurora::ceu(cx))
     }
 }
 

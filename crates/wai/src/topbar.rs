@@ -5,7 +5,6 @@
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -132,7 +131,6 @@ impl Workspace {
             )
         });
         let working = matches!(session.map(|s| s.status()), Some(TurnState::Working));
-        let accent = aurora::ceu(cx);
         let status = self
             .shown("wai.status")
             .then_some(state)
@@ -145,9 +143,7 @@ impl Workspace {
                     .h(px(34.))
                     .px(px(8.))
                     .gap(px(4.))
-                    .when(working, |el| {
-                        el.child(Spinner::new().xsmall().color(accent))
-                    })
+                    .when(working, |el| el.child(self.spinning.clone()))
                     .child(div().min_w_0().truncate().child(said))
                     .children(figure.map(|f| {
                         div()

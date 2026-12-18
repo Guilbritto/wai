@@ -662,9 +662,13 @@ impl ChatSession {
                 false => (aurora::boreal(cx), aurora::nevoa(cx)),
             };
             let mark = match waiting {
-                true => crate::sidebar::status_glyph(&TurnState::NeedsYou, false, cx)
-                    .flex_none()
-                    .into_any_element(),
+                true => crate::sidebar::disc_glyph(
+                    aurora::brasa(cx),
+                    gpui_kit::assets::IconName::Hand,
+                    cx,
+                )
+                .flex_none()
+                .into_any_element(),
                 false => gpui_kit::component::Icon::new(gpui_kit::assets::IconName::LoaderCircle)
                     .size(px(12.))
                     .flex_none()

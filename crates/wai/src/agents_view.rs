@@ -12,7 +12,7 @@ use crate::app::ToggleAgents;
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::chat::{ChatSession, TurnState, elapsed as elapsed_label, tokens};
-use crate::sidebar::{SidebarTab, panel_title};
+use crate::sidebar::{SidebarTab, Spinning, panel_title};
 use crate::workspace::{Dragged, DraggedSession, Pane, Workspace};
 
 /// A card was clicked: show this session in the focused pane.
@@ -21,6 +21,8 @@ pub struct ShowSession(pub Entity<ChatSession>);
 pub struct AgentsView {
     sessions: Vec<Entity<ChatSession>>,
     _watching: Vec<Subscription>,
+    /// The cards' working spinner: see `Spinning`.
+    spinning: Entity<Spinning>,
 }
 
 impl EventEmitter<ShowSession> for AgentsView {}
@@ -106,10 +108,11 @@ pub fn context_fraction(used: u64, size: u64) -> f32 {
 }
 
 impl AgentsView {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             sessions: Vec::new(),
             _watching: Vec::new(),
+            spinning: cx.new(|_| Spinning),
         }
     }
 
@@ -163,7 +166,12 @@ impl AgentsView {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(crate::sidebar::status_glyph(&m.state, m.done, cx))
+                    .child(crate::sidebar::status_glyph(
+                        &m.state,
+                        m.done,
+                        &self.spinning,
+                        cx,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -182,12 +190,19 @@ impl AgentsView {
                     .text_color(theme.muted_foreground)
                     .child(format!("+{more} more"))
             }))
-            .children(subagents.iter().map(|(state, line)| {
+            .children(subagents.iter().enumerate().map(|(k, (state, line))| {
+                // Its own id: the card's spinners must not share a parent (`Spinning`).
                 h_flex()
+                    .id(("agent-subagent", k))
                     .gap_2()
                     .text_xs()
                     .text_color(theme.foreground)
-                    .child(crate::sidebar::status_glyph(state, false, cx))
+                    .child(crate::sidebar::status_glyph(
+                        state,
+                        false,
+                        &self.spinning,
+                        cx,
+                    ))
                     .child(div().flex_1().min_w_0().truncate().child(line.clone()))
             }))
             .children(m.current_tool().map(|t| {

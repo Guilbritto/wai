@@ -332,6 +332,8 @@ pub struct Workspace {
     pub(crate) extensions: Option<Entity<ExtensionsView>>,
     /// The enabled extensions' processes.
     pub(crate) ext_host: Entity<ExtHost>,
+    /// Every working glyph's spinner: see `Spinning`.
+    pub(crate) spinning: Entity<crate::sidebar::Spinning>,
     /// The wai account (Settings > Account).
     pub(crate) account: Entity<crate::account::Account>,
     /// This wai holds the instance lock: it alone runs the settings sync (one owner per install).
@@ -573,7 +575,7 @@ impl Workspace {
                 this.open_file(path.clone(), Some(*line), window, cx)
             },
         );
-        let agents = cx.new(|_| AgentsView::new());
+        let agents = cx.new(AgentsView::new);
         let open_session = cx.subscribe_in(
             &agents,
             window,
@@ -621,6 +623,7 @@ impl Workspace {
             search,
             extensions: None,
             ext_host,
+            spinning: cx.new(|_| crate::sidebar::Spinning),
             watch: None,
             settings_watch: None,
             settings_view: None,
