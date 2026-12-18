@@ -52,6 +52,8 @@ const LIST_MIN_WIDTH: f32 = 160.;
 const LOG_LINE: f32 = 18.;
 /// A `kv` key's width.
 const KV_KEY: f32 = 120.;
+/// How many times a collapsed bubble's "!" hops before it rests.
+const BUBBLE_HOPS: u32 = 3;
 /// A drawer's width when it gives none, and how long it takes to slide in and out.
 const DRAWER_WIDTH: f32 = 480.;
 const DRAWER_IN: Duration = Duration::from_millis(220);
@@ -807,17 +809,19 @@ impl ExtPanel {
         let opacity = look.pop.clamp(0.01, 1.) * (1. - look.leave) * if typing { 0.25 } else { 1. };
         let shown: String = bubble.text().chars().take(look.chars).collect();
         let body = match collapsed {
-            true => div()
-                .relative()
-                .child("!")
-                .with_animation(
-                    "panel-bubble-bounce",
-                    Animation::new(Duration::from_millis(900))
-                        .repeat()
-                        .with_easing(bounce(ease_in_out)),
-                    |el, d| el.top(px(-3. * d)),
-                )
-                .into_any_element(),
+            // A few hops, then still: a repeating one redrew the panel every frame while collapsed.
+            true => {
+                let hop = bounce(ease_in_out);
+                div()
+                    .relative()
+                    .child("!")
+                    .with_animation(
+                        "panel-bubble-bounce",
+                        Animation::new(Duration::from_millis(900) * BUBBLE_HOPS),
+                        move |el, d| el.top(px(-3. * hop((d * BUBBLE_HOPS as f32).fract()))),
+                    )
+                    .into_any_element()
+            }
             false => div().child(shown).into_any_element(),
         };
         let (hover_id, click_id) = (id.to_string(), id.to_string());
