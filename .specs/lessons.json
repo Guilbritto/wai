@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 24,
+  "next_id": 33,
   "lessons": [
     {
       "id": "L-001",
@@ -418,6 +418,168 @@
       ],
       "created": "2026-12-13T20:38:47Z",
       "last_seen": "2026-12-13T20:38:47Z"
+    },
+    {
+      "id": "L-024",
+      "key": "weak_test::give test fixtures a display label that differs from their id so a test can tell which one is shown",
+      "text": "Give test fixtures a display label that differs from their id so a test can tell which one is shown",
+      "signal": "weak_test",
+      "scope": "tests",
+      "status": "candidate",
+      "features": [
+        "session-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F1 (C70) (tests)"
+      ],
+      "created": "2026-12-18T18:43:02Z",
+      "last_seen": "2026-12-18T18:43:02Z"
+    },
+    {
+      "id": "L-025",
+      "key": "weak_test::assert the rendered glyph for each variant not only the variant name",
+      "text": "Assert the rendered glyph for each variant, not only the variant name",
+      "signal": "weak_test",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "session-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F2 (C55) (ui)"
+      ],
+      "created": "2026-12-18T18:43:02Z",
+      "last_seen": "2026-12-18T18:43:02Z"
+    },
+    {
+      "id": "L-026",
+      "key": "weak_test::assert a timed ui event just before and just after its stated duration not within a wide window",
+      "text": "Assert a timed UI event just before and just after its stated duration, not within a wide window",
+      "signal": "weak_test",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "session-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F3 (C20) (ui)"
+      ],
+      "created": "2026-12-18T18:43:02Z",
+      "last_seen": "2026-12-18T18:43:02Z"
+    },
+    {
+      "id": "L-027",
+      "key": "weak_test::test a menu through its rendered items every item s exact label order enabled state and shortcut",
+      "text": "Test a menu through its rendered items: every item's exact label, order, enabled state and shortcut",
+      "signal": "weak_test",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "session-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F4 F5 F6 (C14 C27-C30) (ui)"
+      ],
+      "created": "2026-12-18T18:43:02Z",
+      "last_seen": "2026-12-18T18:43:02Z"
+    },
+    {
+      "id": "L-028",
+      "key": "weak_test::cover every state of a label mapping not a sample of them",
+      "text": "Cover every state of a label mapping, not a sample of them",
+      "signal": "weak_test",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "session-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F7 (C68) (ui)"
+      ],
+      "created": "2026-12-18T18:43:02Z",
+      "last_seen": "2026-12-18T18:43:02Z"
+    },
+    {
+      "id": "L-029",
+      "key": "weak_test::compare against a literal expected value at a fixed clock never against the function under test",
+      "text": "Compare against a literal expected value at a fixed clock, never against the function under test",
+      "signal": "weak_test",
+      "scope": "tests",
+      "status": "candidate",
+      "features": [
+        "session-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F8 (C41) (tests)"
+      ],
+      "created": "2026-12-18T18:43:02Z",
+      "last_seen": "2026-12-18T18:43:02Z"
+    },
+    {
+      "id": "L-030",
+      "key": "weak_test::assert absence before and presence after an action by id",
+      "text": "Assert absence before and presence after an action, by id",
+      "signal": "weak_test",
+      "scope": "tests",
+      "status": "candidate",
+      "features": [
+        "session-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F9 (C48) (tests)"
+      ],
+      "created": "2026-12-18T18:43:02Z",
+      "last_seen": "2026-12-18T18:43:02Z"
+    },
+    {
+      "id": "L-031",
+      "key": "weak_test::assert a control s tooltip as well as its accessible label",
+      "text": "Assert a control's tooltip as well as its accessible label",
+      "signal": "weak_test",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "session-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F10 (C49) (ui)"
+      ],
+      "created": "2026-12-18T18:43:02Z",
+      "last_seen": "2026-12-18T18:43:02Z"
+    },
+    {
+      "id": "L-032",
+      "key": "spec_deviation::take screen captures with the mockup s extensions and window size so environment rows do not hide real differences",
+      "text": "Take screen captures with the mockup's extensions and window size so environment rows do not hide real differences",
+      "signal": "spec_deviation",
+      "scope": "screenshots",
+      "status": "candidate",
+      "features": [
+        "session-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "screens.md round 2 (C1 C2 C39 C40) (screenshots)"
+      ],
+      "created": "2026-12-18T18:43:02Z",
+      "last_seen": "2026-12-18T18:43:02Z"
     }
   ]
 }

@@ -152,6 +152,60 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: verification.md finding 8 (SYNC-07) (spec)
 - last seen: 2026-12-13T20:38:47Z
 
+### L-024 - Give test fixtures a display label that differs from their id so a test can tell which one is shown
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
+- features: session-lifecycle
+- evidence: verification.md F1 (C70) (tests)
+- last seen: 2026-12-18T18:43:02Z
+
+### L-025 - Assert the rendered glyph for each variant, not only the variant name
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: session-lifecycle
+- evidence: verification.md F2 (C55) (ui)
+- last seen: 2026-12-18T18:43:02Z
+
+### L-026 - Assert a timed UI event just before and just after its stated duration, not within a wide window
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: session-lifecycle
+- evidence: verification.md F3 (C20) (ui)
+- last seen: 2026-12-18T18:43:02Z
+
+### L-027 - Test a menu through its rendered items: every item's exact label, order, enabled state and shortcut
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: session-lifecycle
+- evidence: verification.md F4 F5 F6 (C14 C27-C30) (ui)
+- last seen: 2026-12-18T18:43:02Z
+
+### L-028 - Cover every state of a label mapping, not a sample of them
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: session-lifecycle
+- evidence: verification.md F7 (C68) (ui)
+- last seen: 2026-12-18T18:43:02Z
+
+### L-029 - Compare against a literal expected value at a fixed clock, never against the function under test
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
+- features: session-lifecycle
+- evidence: verification.md F8 (C41) (tests)
+- last seen: 2026-12-18T18:43:02Z
+
+### L-030 - Assert absence before and presence after an action, by id
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
+- features: session-lifecycle
+- evidence: verification.md F9 (C48) (tests)
+- last seen: 2026-12-18T18:43:02Z
+
+### L-031 - Assert a control's tooltip as well as its accessible label
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: session-lifecycle
+- evidence: verification.md F10 (C49) (ui)
+- last seen: 2026-12-18T18:43:02Z
+
+### L-032 - Take screen captures with the mockup's extensions and window size so environment rows do not hide real differences
+- signal: `spec_deviation` · recurrence: 1 feature(s) · scope: `screenshots` · harmful: 0
+- features: session-lifecycle
+- evidence: screens.md round 2 (C1 C2 C39 C40) (screenshots)
+- last seen: 2026-12-18T18:43:02Z
+
 ## Quarantined (failed when applied - ignore)
 
 A confirmed lesson that recurred alongside failure. Kept for the maintainer to review.
