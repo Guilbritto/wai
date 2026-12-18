@@ -120,9 +120,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `lifecycle::tests::hour_is_sixty_minutes_ahead`, `evening_is_six_pm_today`, `evening_is_none_from_six_pm` (17:59 gives 18:00, 18:00 and 23:00 give `None`), `tomorrow_is_nine_am_next_day` (also from 23:30), `monday_is_next_monday_nine_am` (from a Wednesday, a Sunday and a Monday) and `custom_needs_a_minute_ahead` (59 s refused, 60 s accepted) pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- lifecycle::`
-- [ ] Test count: 9 tests pass (no silent deletions)
+- [x] `lifecycle::tests::hour_is_sixty_minutes_ahead`, `evening_is_six_pm_today`, `evening_is_none_from_six_pm` (17:59 gives 18:00, 18:00 and 23:00 give `None`), `tomorrow_is_nine_am_next_day` (also from 23:30), `monday_is_next_monday_nine_am` (from a Wednesday, a Sunday and a Monday) and `custom_needs_a_minute_ahead` (59 s refused, 60 s accepted) pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- lifecycle::`
+- [x] Test count: 9 tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
