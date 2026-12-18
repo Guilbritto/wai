@@ -922,6 +922,22 @@ async fn lifecycle_shot(
             subagent: None,
         })
     };
+    // A finished conversation: the prompt, one read-only tool row, the agent's reply.
+    let talk = |prompt: &str, row: &str, reply: &str| {
+        use crate::chat::ChatItem;
+        let mut read = tool("r1", wai_agent::ToolStatus::Completed, Vec::new());
+        if let ChatItem::Tool(t) = &mut read {
+            t.title = row.into();
+            t.kind = "read".into();
+        }
+        [
+            ChatItem::User {
+                text: prompt.into(),
+            },
+            read,
+            ChatItem::Agent { text: reply.into() },
+        ]
+    };
     let sessions: Vec<_> = workspace.read_with(cx, |w, _| w.sessions.clone());
     for (ix, (session, title)) in sessions.iter().zip(titles).enumerate() {
         session.update(cx, |s, cx| {
@@ -934,8 +950,8 @@ async fn lifecycle_shot(
                 _ => TurnState::Idle,
             };
             s.since = ago(match ix {
-                0 => 72,
-                1 => 42,
+                0 => 70,
+                1 => 40,
                 2 => 300,
                 3 => 42,
                 4 => 41 * 60,
@@ -945,11 +961,37 @@ async fn lifecycle_shot(
                 8 => 2 * 3600,
                 _ => 3 * 86400,
             });
+            if ix == 7 {
+                s.model.items = Vec::from(talk(
+                    "Bump GPUI to 0.4 once the IME crash fix is released.",
+                    "Checked the GPUI releases",
+                    "The IME fix is merged upstream, but 0.4.0 is not tagged yet. There is nothing to bump until the tag exists, so I stopped here.",
+                ));
+            }
             match ix {
-                0 => s.model.on_question(wai_agent::QuestionRequest {
+                0 => {
+                    s.model.items = Vec::from(talk(
+                        "Write the release notes for 0.34 from the pull requests merged since 0.33.",
+                        "Read 14 merged pull requests",
+                        "I grouped the 14 pull requests into fixes, the Familiar and extensions. I asked a subagent to check how the last three releases were written before I draft.",
+                    ));
+                    s.model.subagents.push(crate::chat::Subagent {
+                        id: "explore".into(),
+                        title: "Explore".into(),
+                        kind: Some("Explore".into()),
+                        state: wai_agent::SubagentState::NeedsYou,
+                        used: None,
+                        started: ago(70).unwrap_or_else(std::time::Instant::now),
+                        ended: None,
+                        turn: 0,
+                        said: Vec::new(),
+                        plan: Vec::new(),
+                        can_stop: false,
+                    });
+                    s.model.on_question(wai_agent::QuestionRequest {
                     id: 1,
                     session: s.id.clone(),
-                    message: "Explore asks which changelog format to follow".into(),
+                    message: "which changelog format to follow".into(),
                     fields: vec![wai_agent::QuestionField {
                         key: "format".into(),
                         title: "Which changelog format?".into(),
@@ -975,8 +1017,9 @@ async fn lifecycle_shot(
                             .to_vec(),
                         ),
                     }],
-                    subagent: None,
-                }),
+                    subagent: Some("explore".into()),
+                    });
+                }
                 1 => {
                     s.model.items.push(tool(
                         "t1",
@@ -994,12 +1037,32 @@ async fn lifecycle_shot(
                     });
                 }
                 4 => {
+                    // "Finished, 3 files changed" counts only a completed turn's diffs under an
+                    // Edits block, after a user message.
+                    use crate::chat::{ChatItem, EditedFile};
                     s.model.done = true;
+                    // The history the fake agent resumed would make this the second turn.
+                    s.model.items = vec![ChatItem::User {
+                        text: "Retry the updater on a 502.".into(),
+                    }];
                     s.model.items.push(tool(
                         "t4",
                         wai_agent::ToolStatus::Completed,
                         vec![diff("a.rs"), diff("b.rs"), diff("c.rs")],
                     ));
+                    s.model.items.push(ChatItem::Edits {
+                        turn: 0,
+                        files: ["a.rs", "b.rs", "c.rs"]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(step, path)| EditedFile {
+                                path: path.into(),
+                                steps: vec![step],
+                                reverted: 0,
+                                failed: None,
+                            })
+                            .collect(),
+                    });
                 }
                 5 => s.model.done = true,
                 6 => s.model.plan_written = true,
@@ -1017,6 +1080,7 @@ async fn lifecycle_shot(
                 9 | 10 => s.set_lifecycle(Lifecycle::Done, cx),
                 _ => {}
             }
+            s.sync_all(cx);
             cx.notify();
         });
     }

@@ -1164,6 +1164,15 @@ impl ChatSession {
         }));
     }
 
+    /// Brings every row up to date after the screenshot harness filled the transcript by hand.
+    #[cfg(feature = "screenshot")]
+    pub(crate) fn sync_all(&mut self, cx: &mut Context<Self>) {
+        self.sync_rows(None, cx);
+        for ix in 0..self.model.items.len() {
+            self.sync_row(ix, cx);
+        }
+    }
+
     /// Brings a row's derived state up to date: the markdown delta, or the diffs.
     fn sync_row(&mut self, ix: usize, cx: &mut Context<Self>) {
         match &self.model.items[ix] {
