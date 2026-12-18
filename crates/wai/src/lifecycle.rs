@@ -60,6 +60,68 @@ pub fn custom_ok(at: DateTime<Local>, now: DateTime<Local>) -> bool {
     at - now >= Duration::seconds(60)
 }
 
+fn local(t: i64, now: DateTime<Local>) -> DateTime<Local> {
+    DateTime::from_timestamp(t, 0).map_or(now, |d| d.with_timezone(&Local))
+}
+
+fn clock(t: DateTime<Local>) -> String {
+    t.format("%-H:%M").to_string()
+}
+
+fn weekday_or_date(t: DateTime<Local>, days: i64) -> String {
+    t.format(if (2..=6).contains(&days) {
+        "%A"
+    } else {
+        "%b %-d"
+    })
+    .to_string()
+}
+
+/// "today", "tomorrow", a weekday within the next 6 days, else "Dec 24".
+fn day_ahead(t: DateTime<Local>, now: DateTime<Local>) -> String {
+    match (t.date_naive() - now.date_naive()).num_days() {
+        0 => "today".into(),
+        1 => "tomorrow".into(),
+        days => weekday_or_date(t, days),
+    }
+}
+
+/// "Today", "Yesterday", a weekday within the last 6 days, else "Dec 2".
+fn day_behind(t: DateTime<Local>, now: DateTime<Local>) -> String {
+    match (now.date_naive() - t.date_naive()).num_days() {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        days => weekday_or_date(t, days),
+    }
+}
+
+/// The row's subtitle: "Until tomorrow, 9:00".
+pub fn row_until(until: i64, now: DateTime<Local>) -> String {
+    let t = local(until, now);
+    format!("Until {}, {}", day_ahead(t, now), clock(t))
+}
+
+/// The snooze banner: "Snoozed until tomorrow at 9:00."
+pub fn banner(until: i64, now: DateTime<Local>) -> String {
+    let t = local(until, now);
+    format!("Snoozed until {} at {}.", day_ahead(t, now), clock(t))
+}
+
+/// The topbar status: "Snoozed until 16:20" today, "Snoozed until tomorrow" otherwise.
+pub fn topbar(until: i64, now: DateTime<Local>) -> String {
+    let t = local(until, now);
+    match day_ahead(t, now).as_str() {
+        "today" => format!("Snoozed until {}", clock(t)),
+        day => format!("Snoozed until {day}"),
+    }
+}
+
+/// When it was snoozed, for the inspector: "Today, 16:20".
+pub fn snoozed_on(at: i64, now: DateTime<Local>) -> String {
+    let t = local(at, now);
+    format!("{}, {}", day_behind(t, now), clock(t))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +213,74 @@ mod tests {
         assert_eq!(name(&Lifecycle::Snoozed { until: 2, at: 1 }), "snoozed");
         assert_eq!(name(&Lifecycle::Done), "done");
         assert_eq!(Lifecycle::default(), Lifecycle::Active);
+    }
+
+    // now is Wednesday 2026-12-16 10:00.
+    #[test]
+    fn day_words_ahead() {
+        let now = at(16, 10, 0);
+        assert_eq!(day_ahead(at(16, 18, 0), now), "today");
+        assert_eq!(day_ahead(at(17, 9, 0), now), "tomorrow");
+        assert_eq!(day_ahead(at(18, 9, 0), now), "Friday");
+        assert_eq!(day_ahead(at(22, 9, 0), now), "Tuesday");
+        assert_eq!(day_ahead(at(24, 9, 0), now), "Dec 24");
+        assert_eq!(day_ahead(at(23, 9, 0), now), "Dec 23");
+    }
+
+    #[test]
+    fn day_words_behind() {
+        let now = at(16, 10, 0);
+        assert_eq!(day_behind(at(16, 8, 0), now), "Today");
+        assert_eq!(day_behind(at(15, 8, 0), now), "Yesterday");
+        assert_eq!(day_behind(at(12, 8, 0), now), "Saturday");
+        assert_eq!(day_behind(at(10, 8, 0), now), "Thursday");
+        assert_eq!(day_behind(at(9, 8, 0), now), "Dec 9");
+        assert_eq!(day_behind(at(2, 8, 0), now), "Dec 2");
+    }
+
+    #[test]
+    fn row_until_reads_until_day_time() {
+        let now = at(16, 10, 0);
+        assert_eq!(
+            row_until(at(17, 9, 0).timestamp(), now),
+            "Until tomorrow, 9:00"
+        );
+        assert_eq!(
+            row_until(at(16, 18, 5).timestamp(), now),
+            "Until today, 18:05"
+        );
+    }
+
+    #[test]
+    fn banner_reads_snoozed_until_day_at_time() {
+        let now = at(16, 10, 0);
+        assert_eq!(
+            banner(at(17, 9, 0).timestamp(), now),
+            "Snoozed until tomorrow at 9:00."
+        );
+    }
+
+    #[test]
+    fn topbar_reads_time_today_or_day() {
+        let now = at(16, 10, 0);
+        assert_eq!(
+            topbar(at(16, 16, 20).timestamp(), now),
+            "Snoozed until 16:20"
+        );
+        assert_eq!(
+            topbar(at(17, 9, 0).timestamp(), now),
+            "Snoozed until tomorrow"
+        );
+        assert_eq!(
+            topbar(at(18, 9, 0).timestamp(), now),
+            "Snoozed until Friday"
+        );
+    }
+
+    #[test]
+    fn snoozed_on_reads_day_and_time() {
+        let now = at(16, 17, 0);
+        assert_eq!(snoozed_on(at(16, 16, 20).timestamp(), now), "Today, 16:20");
+        assert_eq!(snoozed_on(at(15, 8, 5).timestamp(), now), "Yesterday, 8:05");
     }
 }

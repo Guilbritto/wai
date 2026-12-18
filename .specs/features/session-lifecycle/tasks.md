@@ -140,9 +140,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `lifecycle::tests::day_words_ahead` (today, tomorrow, Friday, `Dec 24`), `day_words_behind` (Today, Yesterday, a weekday, `Dec 2`), `row_until_reads_until_day_time`, `banner_reads_snoozed_until_day_at_time`, `topbar_reads_time_today_or_day` and `snoozed_on_reads_day_and_time` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- lifecycle::`
-- [ ] Test count: 15 tests pass (no silent deletions)
+- [x] `lifecycle::tests::day_words_ahead` (today, tomorrow, Friday, `Dec 24`), `day_words_behind` (Today, Yesterday, a weekday, `Dec 2`), `row_until_reads_until_day_time`, `banner_reads_snoozed_until_day_at_time`, `topbar_reads_time_today_or_day` and `snoozed_on_reads_day_and_time` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- lifecycle::`
+- [x] Test count: 15 tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
