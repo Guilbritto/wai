@@ -617,8 +617,8 @@ T27 → T28
 
 **Done when**:
 
-- [ ] The four headings `Menu submenu`, `Undo toast`, `Date and time dialog`, `Snooze banner` are in the doc
-- [ ] `**Build**` line passes
+- [x] The four headings `Menu submenu`, `Undo toast`, `Date and time dialog`, `Snooze banner` are in the doc
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build
