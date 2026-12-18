@@ -11,9 +11,7 @@ use wai_agent::{ConfigCategory, PlanEntry, SubagentState};
 use crate::app::ToggleAgents;
 use crate::appearance::fonts;
 use crate::aurora;
-use crate::chat::{
-    ChatItem, ChatSession, DiffLine, TurnState, bounded_diff, elapsed as elapsed_label, tokens,
-};
+use crate::chat::{ChatSession, TurnState, elapsed as elapsed_label, tokens};
 use crate::sidebar::{SidebarTab, panel_title};
 use crate::workspace::{Dragged, DraggedSession, Pane, Workspace};
 
@@ -455,26 +453,7 @@ fn context_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
 
 /// Proposed changes: the files this session edited, with their added and removed lines.
 fn changes_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
-    let mut files: Vec<(std::path::PathBuf, usize, usize)> = Vec::new();
-    for item in &s.model.items {
-        let ChatItem::Edits { turn, .. } = item else {
-            continue;
-        };
-        for diff in s.model.turn_edits(*turn) {
-            let (mut add, mut del) = (0, 0);
-            for line in bounded_diff(diff.old_text.as_deref().unwrap_or(""), &diff.new_text) {
-                match line {
-                    DiffLine::Text(t) if t.starts_with('+') => add += 1,
-                    DiffLine::Text(t) if t.starts_with('-') => del += 1,
-                    _ => {}
-                }
-            }
-            match files.iter_mut().find(|(p, ..)| *p == diff.path) {
-                Some(f) => (f.1, f.2) = (f.1 + add, f.2 + del),
-                None => files.push((diff.path.clone(), add, del)),
-            }
-        }
-    }
+    let files = s.changed_files();
     if files.is_empty() {
         return None;
     }

@@ -28,7 +28,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use similar::{ChangeTag, TextDiff};
-use wai_agent::{FileDiff, Location};
+use wai_agent::{FileDiff, Location, ToolStatus};
 
 use super::model::{ChatItem, EditedFile, ToolItem, TurnState};
 use super::permission::OnOpen;
@@ -52,6 +52,50 @@ pub enum DiffLine {
     Text(String),
     /// More lines followed `MAX_DIFF_LINES`: the view offers "Open file to see all".
     Truncated,
+}
+
+/// The files the edit blocks name, each with its added and removed lines, in the order first
+/// edited. `counts(ix, k)` is diff `k` of tool row `ix` as its view counted it: a repaint never
+/// diffs.
+pub fn changed_files(
+    items: &[ChatItem],
+    counts: impl Fn(usize, usize) -> Option<(usize, usize)>,
+) -> Vec<(PathBuf, usize, usize)> {
+    let turns: Vec<usize> = (items.iter())
+        .filter_map(|item| match item {
+            ChatItem::Edits { turn, .. } => Some(*turn),
+            _ => None,
+        })
+        .collect();
+    let mut files: Vec<(PathBuf, usize, usize)> = Vec::new();
+    // As `ChatModel::turn_steps`: turn `n` follows the `n + 1`th user message.
+    let mut users = 0;
+    for (ix, item) in items.iter().enumerate() {
+        let tool = match item {
+            ChatItem::User { .. } => {
+                users += 1;
+                continue;
+            }
+            ChatItem::Tool(t)
+                if t.status == ToolStatus::Completed
+                    && users > 0
+                    && turns.contains(&(users - 1)) =>
+            {
+                t
+            }
+            _ => continue,
+        };
+        for (k, diff) in tool.diffs.iter().enumerate() {
+            let Some((add, del)) = counts(ix, k) else {
+                continue;
+            };
+            match files.iter_mut().find(|(p, ..)| *p == diff.path) {
+                Some(f) => (f.1, f.2) = (f.1 + add, f.2 + del),
+                None => files.push((diff.path.clone(), add, del)),
+            }
+        }
+    }
+    files
 }
 
 /// The unified diff of `old` and `new` with 3 lines of context, computed within 200 ms and cut at
@@ -312,6 +356,13 @@ fn only_on_lines(hay: &str, needle: &str) -> Option<usize> {
 }
 
 impl ChatSession {
+    /// `changed_files` of this transcript, as its rows counted them.
+    pub(crate) fn changed_files(&self) -> Vec<(PathBuf, usize, usize)> {
+        changed_files(&self.model.items, |ix, k| {
+            self.diffs.get(&ix)?.get(k).map(|d| d.counts())
+        })
+    }
+
     /// Opens `path`, which the agent may have named relative to the session's folder.
     pub(super) fn open(&mut self, (path, line): &(PathBuf, u32), cx: &mut Context<Self>) {
         let path = self.cwd.join(path);
@@ -834,6 +885,41 @@ mod tests {
         assert_eq!(
             undo_snippet("x = 1", Some("x = 0"), "x = 1"),
             Ok("x = 0".into())
+        );
+    }
+
+    /// Only turns with an edits block count; a file edited twice sums, in first-edit order.
+    #[test]
+    fn changed_files_sum_the_views_counts() {
+        use crate::chat::ChatItem;
+        let user = || ChatItem::User { text: "go".into() };
+        let edits = |turn| ChatItem::Edits {
+            turn,
+            files: vec![],
+        };
+        let mut pending = tool(&["c.rs"], vec![]);
+        pending.status = ToolStatus::Pending;
+        let items = [
+            user(),
+            ChatItem::Tool(tool(&["a.rs", "b.rs"], vec![])),
+            ChatItem::Tool(pending),
+            ChatItem::Tool(tool(&["a.rs"], vec![])),
+            edits(0),
+            user(),
+            ChatItem::Tool(tool(&["d.rs"], vec![])),
+        ];
+        let counts = |ix, k| match (ix, k) {
+            (1, 0) => Some((1, 2)),
+            (1, 1) => Some((3, 4)),
+            (3, 0) => Some((10, 20)),
+            _ => Some((100, 100)),
+        };
+        let files = super::changed_files(&items, counts);
+        let path = |p: &str| std::path::PathBuf::from(p);
+        assert_eq!(
+            files,
+            [(path("a.rs"), 11, 22), (path("b.rs"), 3, 4)],
+            "c.rs is not done, d.rs's turn has no block"
         );
     }
 

@@ -132,6 +132,11 @@ impl DiffView {
         }
     }
 
+    /// Its added and removed lines.
+    pub fn counts(&self) -> (usize, usize) {
+        (self.added, self.removed)
+    }
+
     /// `id` sets this diff apart from its siblings; its path and "Open file to see all" open the
     /// file at the first change. `pager` adds "N of M" arrows to the file row.
     pub fn render(
