@@ -915,8 +915,12 @@ Proof: `grep -q "Menu submenu" docs/design-system.md && grep -q "Undo toast" doc
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18 - returned 616afdd; batch 3 (Phase 3, T14-T17) from 616afdd - returned df479e5; batch 4 (Phase 4, T18-T23) from df479e5 - returned 5d592ea (full wai suite then fixed in 58de9cd); batch 5 (Phases 5-6, T24-T28) from 58de9cd, 2026-12-18 - pending
-**Walked:** none
+**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18 - returned 616afdd; batch 3 (Phase 3, T14-T17) from 616afdd - returned df479e5; batch 4 (Phase 4, T18-T23) from df479e5 - returned 5d592ea (full wai suite then fixed in 58de9cd); batch 5 (Phases 5-6, T24-T28) from 58de9cd, 2026-12-18 - returned 6aeb0bc (pictures retaken at 1512x982 in b0c58da)
+**Walked:** 2026-12-18, at b0c58da. wai is a native GPUI window, so no browser reaches it; each state a capture draws comes from the screenshot build, and the gestures (⌘E, the row menu, the Snooze submenu, Undo, Archive, the Custom… dialog) are driven by the window tests in `Run wai`. No click-through of the live app was done.
+- How to reach each state: `cargo build -p wai-agent --bin wai-fake-agent && CEF_PATH=$HOME/.local/share/cef cargo build -p wai --features screenshot`, then `bash /tmp/shot.sh <inbox|snoozed> <light|dark>`. The script makes a throwaway `HOME` with a `settings.toml` (`default_agent = "fake"`, `[theme] mode = "<light|dark>"`, `[updates] check = false`, the fake agent with `--sessions 10`), a throwaway `WAI_STATE_PATH` that pre-approves that agent, and runs `target/debug/wai` with `WAI_SHOT=captures/r01-<kind>-<mode>.running.png WAI_SHOT_SIZE=1512x982 WAI_SHOT_LIFECYCLE=<kind>`. The window opens on the display tall enough for 1512x982 (the external monitor, 1x), so the picture is 1512x982 px.
+- P1 Sections (r01-inbox): Needs You 3 (question, two permissions), Working 1, Active 2, Snoozed 2 ("Until tomorrow, 9:00", "Until Monday, 9:00"), Done 2 ("Marked as done"); the rail badge reads 3; the open session's question card; the inspector shows Why It Needs You.
+- P1 Snooze menu (r01-inbox): an Active row's menu open with Snooze, Mark as Done ⌘E, Archive, Open to the Side, Rename…, then today's items; the Snooze submenu lists For 1 Hour, Until This Evening 18:00, Until Tomorrow 9:00, Until Monday 9:00, Custom….
+- P1 Snoozed session (r01-snoozed): a snoozed session open with its banner and placeholder, and the Undo toast of another session marked done.
 
 ---
 
