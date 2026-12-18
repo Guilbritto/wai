@@ -48,6 +48,7 @@ use crate::files::{FileTree, OpenFile};
 use crate::git;
 use crate::icon_theme::ActiveIcons;
 use crate::layout::{self, Slot, Zone};
+use crate::lifecycle::{self, Lifecycle, unix_now};
 use crate::notify::{self, NotifyKind, should_notify};
 use crate::search_view::{OpenMatch, SearchView};
 use crate::settings_view::{
@@ -1126,8 +1127,17 @@ impl Workspace {
             let shell = self.shell.clone();
             // A new session in the terminal that never got a message has no conversation yet.
             let resume = saved.terminal && crate::elsewhere::has_transcript(&self.claude_home, id);
+            let lifecycle = match (saved.snoozed_until, saved.done) {
+                (Some(until), _) => Lifecycle::Snoozed {
+                    until,
+                    at: saved.snoozed_at.unwrap_or(until),
+                },
+                (None, true) => Lifecycle::Done,
+                (None, false) => Lifecycle::Active,
+            };
             session.update(cx, |s, cx| {
                 s.model.name = saved.name;
+                s.model.lifecycle = lifecycle::restored(lifecycle, unix_now());
                 if saved.terminal {
                     // Never loaded, so nothing to close in the agent: `claude --resume` takes it
                     // over. ponytail: starts now, not when shown; make it lazy like a chat if
@@ -1290,9 +1300,15 @@ impl Workspace {
                 title: (s.in_terminal())
                     .then(|| s.model.shown_title().map(str::to_string))
                     .flatten(),
-                done: false,
-                snoozed_until: None,
-                snoozed_at: None,
+                done: s.model.lifecycle == Lifecycle::Done,
+                snoozed_until: match s.model.lifecycle {
+                    Lifecycle::Snoozed { until, .. } => Some(until),
+                    _ => None,
+                },
+                snoozed_at: match s.model.lifecycle {
+                    Lifecycle::Snoozed { at, .. } => Some(at),
+                    _ => None,
+                },
             }
         });
         let unrestored = self.unrestored.iter().cloned();
@@ -1577,6 +1593,10 @@ impl Workspace {
                         session: s.id.clone(),
                         state: state_name(s.status()).into(),
                     });
+                }
+                ChatEvent::LifecycleChanged => {
+                    this.save_state(cx);
+                    return cx.notify();
                 }
                 ChatEvent::ItemsChanged(ix) => return this.feed_session(session, *ix, cx),
                 ChatEvent::PermissionAsked(_)
@@ -10756,5 +10776,123 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    use crate::lifecycle::{Lifecycle, unix_now};
+
+    fn lifecycle_of(
+        workspace: &Entity<Workspace>,
+        id: &str,
+        cx: &mut VisualTestContext,
+    ) -> Lifecycle {
+        workspace.read_with(cx, |w, cx| {
+            let session = w.session("fake", id, cx).expect("the session is open");
+            session.read(cx).model.lifecycle
+        })
+    }
+
+    fn off_screen(id: &str) -> OpenSession {
+        saved("fake", id, 99)
+    }
+
+    /// LIFE-52: a snoozed session keeps its wake time and snooze moment, a done one stays done,
+    /// whether the file came from the last launch or from a change made while running.
+    #[gpui_kit::test]
+    fn inbox_lifecycle_survives_a_relaunch(cx: &mut TestAppContext, relaunch: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let (until, at) = (unix_now() + 7200, unix_now() - 60);
+        let snoozed = OpenSession {
+            snoozed_until: Some(until),
+            snoozed_at: Some(at),
+            ..off_screen("snoozed")
+        };
+        let done = OpenSession {
+            done: true,
+            ..off_screen("done")
+        };
+        let state = AppState {
+            open_sessions: vec![snoozed, done, off_screen("active")],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
+        launch(&workspace, cx);
+        let parked = Lifecycle::Snoozed { until, at };
+        assert_eq!(lifecycle_of(&workspace, "snoozed", cx), parked);
+        assert_eq!(lifecycle_of(&workspace, "done", cx), Lifecycle::Done);
+        assert_eq!(lifecycle_of(&workspace, "active", cx), Lifecycle::Active);
+
+        // A change while running reaches the file.
+        let active = workspace.read_with(cx, |w, cx| w.session("fake", "active", cx).unwrap());
+        active.update(cx, |s, cx| s.set_lifecycle(Lifecycle::Done, cx));
+        let saved_state = AppState::load(&path).open_sessions;
+        let find = |id: &str| saved_state.iter().find(|s| s.session_id == id).unwrap();
+        assert_eq!(find("snoozed").snoozed_until, Some(until));
+        assert_eq!(find("snoozed").snoozed_at, Some(at));
+        assert!(!find("snoozed").done);
+        assert!(find("done").done);
+        assert!(find("active").done, "the change was saved");
+
+        let (workspace, cx) = open_at(relaunch, fake_settings(""), Some(path));
+        launch(&workspace, cx);
+        assert_eq!(lifecycle_of(&workspace, "snoozed", cx), parked);
+        assert_eq!(lifecycle_of(&workspace, "done", cx), Lifecycle::Done);
+        assert_eq!(lifecycle_of(&workspace, "active", cx), Lifecycle::Done);
+    }
+
+    /// LIFE-53: a wake time that passed while wai was closed relaunches Active.
+    #[gpui_kit::test]
+    fn inbox_a_passed_snooze_relaunches_active(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let lapsed = OpenSession {
+            snoozed_until: Some(unix_now() - 5),
+            snoozed_at: Some(unix_now() - 3600),
+            ..off_screen("lapsed")
+        };
+        let state = AppState {
+            open_sessions: vec![lapsed],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
+        launch(&workspace, cx);
+        assert_eq!(lifecycle_of(&workspace, "lapsed", cx), Lifecycle::Active);
+        let kept = AppState::load(&path).open_sessions;
+        assert_eq!(kept[0].snoozed_until, None);
+        assert_eq!(kept[0].snoozed_at, None);
+    }
+
+    /// LIFE-54: a state file written before the lifecycle fields existed restores Active.
+    #[gpui_kit::test]
+    fn inbox_an_old_state_file_relaunches_active(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let old =
+            r#"{"open_sessions":[{"agent":"fake","session_id":"old","cwd":"/tmp","pane":99}]}"#;
+        std::fs::write(&path, old).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path));
+        launch(&workspace, cx);
+        assert_eq!(lifecycle_of(&workspace, "old", cx), Lifecycle::Active);
+    }
+
+    /// LIFE-51: a session ended while Done, resumed from History, opens Active.
+    #[gpui_kit::test]
+    fn inbox_a_resumed_history_session_is_active(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, history_settings(1));
+        let rows = load_history(&workspace, 1, cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(&rows[0], false, window, cx)));
+        let session = pane_session(&workspace, 0, cx);
+        session.update(cx, |s, cx| s.set_lifecycle(Lifecycle::Done, cx));
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.end_session(&session, window, cx)));
+        assert_eq!(workspace.read_with(cx, |w, _| w.sessions.len()), 0);
+
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(&rows[0], false, window, cx)));
+        assert_eq!(lifecycle_of(&workspace, &rows[0].id, cx), Lifecycle::Active);
     }
 }

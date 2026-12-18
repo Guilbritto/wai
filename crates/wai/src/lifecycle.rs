@@ -16,6 +16,11 @@ pub enum Lifecycle {
     Done,
 }
 
+/// The wall clock in Unix seconds.
+pub fn unix_now() -> i64 {
+    Local::now().timestamp()
+}
+
 pub fn name(l: &Lifecycle) -> &'static str {
     match l {
         Lifecycle::Active => "active",

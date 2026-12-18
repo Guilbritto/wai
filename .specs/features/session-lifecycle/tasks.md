@@ -220,9 +220,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `workspace::tests::inbox_lifecycle_survives_a_relaunch` (a snoozed one keeps `until` and `at`, a done one stays done), `inbox_a_passed_snooze_relaunches_active`, `inbox_an_old_state_file_relaunches_active` and `inbox_a_resumed_history_session_is_active` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 15 `inbox_` tests pass (no silent deletions)
+- [x] `workspace::tests::inbox_lifecycle_survives_a_relaunch` (a snoozed one keeps `until` and `at`, a done one stays done), `inbox_a_passed_snooze_relaunches_active`, `inbox_an_old_state_file_relaunches_active` and `inbox_a_resumed_history_session_is_active` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 15 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -915,7 +915,7 @@ Proof: `grep -q "Menu submenu" docs/design-system.md && grep -q "Undo toast" doc
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** batch 1 (Phase 1, T1-T6) from HEAD 31400c5, 2026-12-18 - pending
+**Dispatched:** batch 1 (Phase 1, T1-T6) from 31400c5 - returned fde1a18; batch 2 (Phase 2, T7-T13) from fde1a18, 2026-12-18 - pending
 **Walked:** none
 
 ---
