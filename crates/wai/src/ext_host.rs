@@ -755,7 +755,8 @@ impl ExtHost {
             ExtEvent::Crashed { stderr_tail, .. } => ExtStatus::Crashed(stderr_tail),
             ExtEvent::Render { panel, tree } => {
                 let panel = self.panels.iter().find(|p| p.ext == *id && p.id == panel);
-                if let Some(panel) = panel {
+                // An unchanged tree skips the update, which alone would redraw the panel.
+                if let Some(panel) = panel.filter(|p| !p.view.read(cx).shows(&tree)) {
                     #[cfg(feature = "demo")]
                     if let Ok(now) =
                         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)

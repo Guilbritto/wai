@@ -261,6 +261,12 @@ impl ExtPanel {
         }
     }
 
+    /// Whether `tree` is the one drawn with none waiting, so setting it would change nothing.
+    pub(crate) fn shows(&self, tree: &Result<Node, TooLarge>) -> bool {
+        self.drawer.leaving.is_none()
+            && matches!((&self.tree, tree), (Some(Ok(old)), Ok(new)) if **old == *new)
+    }
+
     pub fn set_tree(&mut self, tree: Result<Node, TooLarge>, cx: &mut Context<Self>) {
         // A drawer sliding out is drawn from the tree it is in; the newest tree waits for the end.
         if self.drawer.leaving.is_some() {
@@ -2898,6 +2904,19 @@ mod tests {
     }
 
     /// Each kind of bad node is drawn as one muted line; the good ones around it still show.
+    #[gpui_kit::test]
+    fn shows_only_the_drawn_tree(cx: &mut TestAppContext) {
+        let (panel, cx) = panel_window(cx);
+        let a = json!({"type": "text", "text": "a"});
+        let shows = |tree: &Value, cx: &mut VisualTestContext| {
+            panel.read_with(cx, |p, _| p.shows(&panel::parse(tree)))
+        };
+        assert!(!shows(&a, cx));
+        show(&panel, a.clone(), cx);
+        assert!(shows(&a, cx));
+        assert!(!shows(&json!({"type": "text", "text": "b"}), cx));
+    }
+
     #[gpui_kit::test]
     fn unknown_node_renders_placeholder(cx: &mut TestAppContext) {
         let (panel, cx) = panel_window(cx);
