@@ -378,9 +378,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `api_is_1_24` renamed `api_is_1_25` and passes; `api_versions` accepts 1.25 and calls 1.26 newer
-- [ ] Gate check passes: `cargo test -p wai-ext --test host --test manifest`
-- [ ] Test count: same count as before (one renamed)
+- [x] `api_is_1_24` renamed `api_is_1_25` and passes; `api_versions` accepts 1.25 and calls 1.26 newer
+- [x] Gate check passes: `cargo test -p wai-ext --test host --test manifest`
+- [x] Test count: same count as before (one renamed)
 
 **Tests**: unit
 **Gate**: full

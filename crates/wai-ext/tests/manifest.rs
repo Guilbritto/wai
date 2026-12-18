@@ -544,17 +544,18 @@ fn api_versions() {
     assert!(with_api("\"1.22\"", "").is_ok());
     assert!(with_api("\"1.23\"", "").is_ok());
     assert!(with_api("\"1.24\"", "").is_ok());
-    let newer = with_api("\"1.25\"", "").unwrap_err();
+    assert!(with_api("\"1.25\"", "").is_ok());
+    let newer = with_api("\"1.26\"", "").unwrap_err();
     assert_eq!(
         newer.to_string(),
-        "Go Tools needs a newer wai (extension API 1.25; this wai has 1.24)"
+        "Go Tools needs a newer wai (extension API 1.26; this wai has 1.25)"
     );
     // Even when the newer API's fields would fail the strict parse.
     assert_eq!(
         with_api("\"2.0\"", "\nfuture = true\n")
             .unwrap_err()
             .to_string(),
-        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.24)"
+        "Go Tools needs a newer wai (extension API 2.0; this wai has 1.25)"
     );
     // Numeric, not lexical: 1.100 is newer than 1.20, and 1.9 older.
     assert!(matches!(
@@ -791,13 +792,13 @@ fn mentions_permission_parses() {
 }
 
 #[test]
-fn api_is_1_24() {
-    assert_eq!(API, "1.24");
+fn api_is_1_25() {
+    assert_eq!(API, "1.25");
     let with_api = |api: &str| parse(&format!("api = \"{api}\"\n{FULL}"));
-    assert!(with_api("1.24").is_ok());
+    assert!(with_api("1.25").is_ok());
     assert_eq!(
-        with_api("1.25").unwrap_err().to_string(),
-        "Go Tools needs a newer wai (extension API 1.25; this wai has 1.24)"
+        with_api("1.26").unwrap_err().to_string(),
+        "Go Tools needs a newer wai (extension API 1.26; this wai has 1.25)"
     );
 }
 
@@ -824,7 +825,7 @@ fn sync_files_need_api_1_23() {
     }
     // Newer than this wai: refused as too new, like any newer manifest.
     assert!(matches!(
-        synced(Some("1.25"), r#"["config.json"]"#),
+        synced(Some("1.26"), r#"["config.json"]"#),
         Err(ManifestError::TooOld { .. })
     ));
     // No [sync]: nothing synced.
@@ -1044,7 +1045,7 @@ fn icon_needs_api_1_24() {
         );
     }
     assert!(matches!(
-        iconed(Some("1.25"), "icon.png"),
+        iconed(Some("1.26"), "icon.png"),
         Err(ManifestError::TooOld { .. })
     ));
     assert_eq!(parse(FULL).unwrap().icon, None);
