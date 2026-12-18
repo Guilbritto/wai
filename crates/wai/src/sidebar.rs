@@ -116,29 +116,111 @@ pub(crate) fn initials(title: &str) -> String {
     letters.to_uppercase()
 }
 
-/// What a session row says on its second line.
+/// What a session row says on its second line: one status, the highest that holds.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Detail {
     Doing(String),
-    Permission(String),
-    Question(String),
-    Done,
+    Edit { who: Option<String>, file: String },
+    Approval { who: Option<String>, title: String },
+    Question { who: Option<String>, text: String },
+    Finished(usize),
+    PlanWritten,
+    MarkedDone,
+    Until(String),
     Idle,
     Exited,
     Draft,
 }
 
-pub(crate) fn detail(m: &ChatModel) -> Detail {
+/// The row's status: Done and Snoozed first, then approval, question, error, working, plan
+/// written, finished (with `files` changed) and idle.
+pub(crate) fn detail(m: &ChatModel, files: usize) -> Detail {
+    match m.lifecycle {
+        Lifecycle::Done => return Detail::MarkedDone,
+        Lifecycle::Snoozed { until, .. } => {
+            return Detail::Until(crate::lifecycle::row_until(until, chrono::Local::now()));
+        }
+        Lifecycle::Active => {}
+    }
     match &m.state {
         TurnState::Working => Detail::Doing(m.activity().unwrap_or_else(|| "Thinking…".into())),
-        TurnState::NeedsYou => match m.waiting.first() {
-            Some(ChatItem::Permission { request, .. }) => Detail::Permission(request.title.clone()),
-            Some(ChatItem::Question { request, .. }) => Detail::Question(request.message.clone()),
-            _ => Detail::Doing(m.activity().unwrap_or_default()),
-        },
-        TurnState::Idle if m.done => Detail::Done,
-        TurnState::Idle => Detail::Idle,
+        TurnState::NeedsYou => {
+            let who = |id: &Option<String>| {
+                let sub = m.subagents.iter().find(|s| Some(&s.id) == id.as_ref());
+                sub.map(|s| s.title.clone())
+            };
+            let unprefixed = |text: &str, who: &Option<String>| match who {
+                Some(name) => text
+                    .strip_prefix(&format!("{name}: "))
+                    .unwrap_or(text)
+                    .to_string(),
+                None => text.to_string(),
+            };
+            let permission = m.waiting.iter().find_map(|i| match i {
+                ChatItem::Permission { request, .. } => Some(request),
+                _ => None,
+            });
+            let question = m.waiting.iter().find_map(|i| match i {
+                ChatItem::Question { request, .. } => Some(request),
+                _ => None,
+            });
+            match (permission, question) {
+                (Some(request), _) => {
+                    let who = who(&request.subagent);
+                    match &request.diff {
+                        Some(diff) => Detail::Edit {
+                            file: (diff.path.file_name())
+                                .map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
+                            who,
+                        },
+                        None => Detail::Approval {
+                            title: unprefixed(&request.title, &who),
+                            who,
+                        },
+                    }
+                }
+                (None, Some(request)) => {
+                    let who = who(&request.subagent);
+                    Detail::Question {
+                        text: unprefixed(&request.message, &who),
+                        who,
+                    }
+                }
+                _ => Detail::Doing(m.activity().unwrap_or_default()),
+            }
+        }
         TurnState::Error(_) => Detail::Exited,
+        TurnState::Idle if m.plan_written => Detail::PlanWritten,
+        TurnState::Idle if m.done => Detail::Finished(files),
+        TurnState::Idle => Detail::Idle,
+    }
+}
+
+/// A row's status in plain words.
+pub(crate) fn words(detail: &Detail) -> String {
+    let lead = |who: &Option<String>, wants: String| match who {
+        Some(name) => format!("{name} {wants}"),
+        None => {
+            let mut chars = wants.chars();
+            chars
+                .next()
+                .map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
+        }
+    };
+    match detail {
+        Detail::Doing(text) => text.clone(),
+        Detail::Edit { who, file } => lead(who, format!("wants to edit {file}")),
+        Detail::Approval { who, title } => lead(who, format!("wants approval: {title}")),
+        Detail::Question { who, text } => lead(who, format!("asks: {text}")),
+        Detail::Finished(0) => "Finished".into(),
+        Detail::Finished(1) => "Finished, 1 file changed".into(),
+        Detail::Finished(n) => format!("Finished, {n} files changed"),
+        Detail::PlanWritten => "Plan written".into(),
+        Detail::MarkedDone => "Marked as done".into(),
+        Detail::Until(text) => text.clone(),
+        Detail::Idle => "Idle".into(),
+        Detail::Exited => "Agent exited, restart to continue".into(),
+        Detail::Draft => "Not started".into(),
     }
 }
 
@@ -1793,7 +1875,7 @@ impl Workspace {
         });
         let detail = line_two(
             ("open-detail", ix),
-            detail(&s.model),
+            detail(&s.model, s.changed_files().len()),
             live_subagents(&s.model),
             cx,
         );
@@ -1932,7 +2014,7 @@ impl Workspace {
         let line = match starting {
             Some(s) => line_two(
                 ("draft-detail", ix),
-                detail(&s.model),
+                detail(&s.model, s.changed_files().len()),
                 live_subagents(&s.model),
                 cx,
             ),
@@ -2409,23 +2491,13 @@ fn chip_button(id: impl Into<ElementId>, icon: IconName, tip: &'static str) -> B
 /// then its live subagents. Its accessible name is the whole line.
 fn line_two(id: impl Into<ElementId>, detail: Detail, live: usize, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let exited = matches!(detail, Detail::Exited);
-    let hold = matches!(detail, Detail::Permission(_) | Detail::Question(_));
-    let (lead, rest) = match detail {
-        Detail::Doing(text) => ("", text),
-        Detail::Permission(title) => ("Permission:", format!(" {title}")),
-        Detail::Question(text) => ("Question:", format!(" {text}")),
-        Detail::Done => ("✓ Done", String::new()),
-        Detail::Idle => ("", "Idle".into()),
-        Detail::Exited => ("Agent exited", String::new()),
-        Detail::Draft => ("", "Not started".into()),
-    };
-    let text = format!("{lead}{}", rest.replace('\n', " "));
+    let hold = matches!(
+        detail,
+        Detail::Edit { .. } | Detail::Approval { .. } | Detail::Question { .. }
+    );
+    let text = words(&detail).replace('\n', " ");
     // Extra facts are their own elements, not joined by a middle dot.
     let mut extras = Vec::new();
-    if exited {
-        extras.push("Restart".to_string());
-    }
     match live {
         0 => {}
         1 => extras.push("1 subagent".into()),
@@ -2531,7 +2603,7 @@ pub(crate) mod tests {
 
     use std::time::Duration;
 
-    use super::{Detail, TurnState, detail, initials, relative_date, short_age};
+    use super::{Detail, TurnState, detail, initials, relative_date, short_age, words};
     use crate::agents::RegistryEvent;
     use crate::chat::{ChatModel, ChatSession};
     use crate::lifecycle::Lifecycle;
@@ -2577,11 +2649,11 @@ pub(crate) mod tests {
     #[test]
     fn detail_says_what_the_session_does() {
         let mut m = ChatModel::default();
-        assert_eq!(detail(&m), Detail::Idle);
+        assert_eq!(detail(&m, 0), Detail::Idle);
         m.done = true;
-        assert_eq!(detail(&m), Detail::Done);
+        assert_eq!(detail(&m, 0), Detail::Finished(0));
         m.state = TurnState::Working;
-        assert_eq!(detail(&m), Detail::Doing("Thinking…".into()));
+        assert_eq!(detail(&m, 0), Detail::Doing("Thinking…".into()));
         m.on_permission(PermissionRequest {
             id: 1,
             session: "s".into(),
@@ -2595,11 +2667,16 @@ pub(crate) mod tests {
             }],
             subagent: None,
         });
-        assert_eq!(detail(&m), Detail::Permission("Write notes.md".into()));
+        let approval = Detail::Approval {
+            who: None,
+            title: "Write notes.md".into(),
+        };
+        assert_eq!(detail(&m, 0), approval);
+        assert_eq!(words(&approval), "Wants approval: Write notes.md");
         m.waiting.clear();
-        assert_eq!(detail(&m), Detail::Doing("Waiting for you…".into()));
+        assert_eq!(detail(&m, 0), Detail::Doing("Waiting for you…".into()));
         m.state = TurnState::Error("exit 1".into());
-        assert_eq!(detail(&m), Detail::Exited);
+        assert_eq!(detail(&m, 0), Detail::Exited);
     }
 
     /// History has its own tab: its rows and the "All projects" switch show only there.
@@ -3398,7 +3475,7 @@ pub(crate) mod tests {
         });
         assert_eq!(
             label(("open-detail", 0usize), cx).as_deref(),
-            Some("✓ Done")
+            Some("Finished")
         );
     }
 
@@ -3414,7 +3491,7 @@ pub(crate) mod tests {
             session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
         });
         let detail = label(("open-detail", 0usize), cx).unwrap();
-        assert!(detail.starts_with("Permission: "), "{detail:?}");
+        assert_eq!(detail, "Wants to edit notes.md");
         menu_item(open_row(0), "New group with this session", cx);
         type_name("Mine", "enter", cx);
         assert_eq!(label(("group-needs", 0usize), cx), None);
@@ -3969,5 +4046,242 @@ pub(crate) mod tests {
         park(&workspace, 0, snoozed(100), TurnState::Idle, cx);
         assert_eq!(label("sec-snoozed", cx), None);
         assert!(y_of(open_row(0), cx) > y_of(work_area(0), cx));
+    }
+
+    fn request(title: &str, diff: bool, subagent: Option<&str>) -> PermissionRequest {
+        PermissionRequest {
+            id: 1,
+            session: "s".into(),
+            tool_call_id: "t".into(),
+            title: title.into(),
+            diff: diff.then(|| wai_agent::FileDiff {
+                path: "src/notes.md".into(),
+                old_text: None,
+                new_text: String::new(),
+            }),
+            options: vec![],
+            subagent: subagent.map(str::to_string),
+        }
+    }
+
+    fn asking(message: &str) -> wai_agent::QuestionRequest {
+        wai_agent::QuestionRequest {
+            id: 2,
+            session: "s".into(),
+            message: message.into(),
+            fields: vec![],
+            subagent: None,
+        }
+    }
+
+    fn row_words(ix: usize, cx: &mut VisualTestContext) -> String {
+        label(("open-detail", ix), cx).unwrap()
+    }
+
+    #[test]
+    fn inbox_row_status_follows_the_ladder() {
+        let mut m = ChatModel::default();
+        assert_eq!(detail(&m, 0), Detail::Idle);
+        m.done = true;
+        assert_eq!(detail(&m, 3), Detail::Finished(3));
+        m.plan_written = true;
+        assert_eq!(detail(&m, 3), Detail::PlanWritten);
+        m.state = TurnState::Working;
+        assert!(matches!(detail(&m, 3), Detail::Doing(_)));
+        m.state = TurnState::Error("exit 1".into());
+        assert_eq!(detail(&m, 3), Detail::Exited);
+        m.state = TurnState::Idle;
+        m.on_question(asking("Which one?"));
+        assert!(matches!(detail(&m, 3), Detail::Question { .. }));
+        m.on_permission(request("Run ls", false, None));
+        assert!(
+            matches!(detail(&m, 3), Detail::Approval { .. }),
+            "approval first"
+        );
+        m.state = TurnState::Idle;
+        m.lifecycle = Lifecycle::Snoozed { until: 1, at: 0 };
+        assert!(matches!(detail(&m, 3), Detail::Until(_)));
+        m.lifecycle = Lifecycle::Done;
+        assert_eq!(detail(&m, 3), Detail::MarkedDone);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_reads_wants_to_edit_file(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings("--ask-permission"));
+        let session = start_now(&workspace, cx);
+        cx.simulate_input("edit");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "needs you", |cx| {
+            session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
+        });
+        assert_eq!(row_words(0, cx), "Wants to edit notes.md");
+    }
+
+    #[test]
+    fn inbox_row_reads_wants_approval_title() {
+        let mut m = ChatModel::default();
+        m.on_permission(request("Run ls", false, None));
+        assert_eq!(words(&detail(&m, 0)), "Wants approval: Run ls");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_reads_asks_question(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings("--ask-question"));
+        let session = start_now(&workspace, cx);
+        let question = |cx: &mut VisualTestContext| {
+            session.read_with(cx, |s, _| match s.model.waiting.first() {
+                Some(crate::chat::ChatItem::Question { request, .. }) => {
+                    Some(request.message.clone())
+                }
+                _ => None,
+            })
+        };
+        cx.simulate_input("ask");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "the question", |cx| question(cx).is_some());
+        let asked = question(cx).unwrap();
+        assert_eq!(
+            row_words(0, cx),
+            format!("Asks: {}", asked.replace('\n', " "))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_leads_with_the_subagent(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings("--subagent --ask-permission"));
+        let session = start_now(&workspace, cx);
+        cx.simulate_input("go");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "the subagent's request", |cx| {
+            session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
+        });
+        let row = row_words(0, cx);
+        assert!(
+            row.starts_with("Explore the code wants to edit "),
+            "{row:?}"
+        );
+
+        let who = Some("Explore".to_string());
+        let approval = Detail::Approval {
+            who: who.clone(),
+            title: "Run ls".into(),
+        };
+        let question = Detail::Question {
+            who,
+            text: "Which?".into(),
+        };
+        assert_eq!(words(&approval), "Explore wants approval: Run ls");
+        assert_eq!(words(&question), "Explore asks: Which?");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_reads_agent_exited(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        park(
+            &workspace,
+            0,
+            Lifecycle::Active,
+            TurnState::Error("exit 1".into()),
+            cx,
+        );
+        assert_eq!(row_words(0, cx), "Agent exited, restart to continue");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_reads_finished_with_files(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+        let flags = |files: &[&std::path::Path]| {
+            let edits = files.iter().map(|f| format!("--edit {}", f.display()));
+            edits.collect::<Vec<_>>().join(" ")
+        };
+        let (workspace, cx) = open(cx, fake_settings(&flags(&[&a, &b])));
+        let session = start_now(&workspace, cx);
+        cx.simulate_input("go");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "the first request", |cx| {
+            session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
+        });
+        while session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou) {
+            click("perm-allow_once", cx);
+            wait_until(cx, "the next step", |cx| {
+                session.read_with(cx, |s, _| s.model.state != TurnState::NeedsYou)
+                    || !session.read_with(cx, |s, _| s.model.waiting.is_empty())
+            });
+        }
+        wait_until(cx, "the turn's end", |cx| {
+            session.read_with(cx, |s, _| s.model.state == TurnState::Idle && s.model.done)
+        });
+        assert_eq!(row_words(0, cx), "Finished, 2 files changed");
+        assert_eq!(words(&Detail::Finished(1)), "Finished, 1 file changed");
+        assert_eq!(words(&Detail::Finished(2)), "Finished, 2 files changed");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_reads_finished(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_now(&workspace, cx);
+        cx.simulate_input("go");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "the turn's end", |cx| {
+            session.read_with(cx, |s, _| s.model.state == TurnState::Idle && s.model.done)
+        });
+        assert_eq!(row_words(0, cx), "Finished");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_reads_plan_written(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        session.update(cx, |s, cx| {
+            s.model.done = true;
+            s.model.plan_written = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(row_words(0, cx), "Plan written");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_reads_what_the_agent_does(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings("--steps 1 --chunk-delay-ms 300"));
+        let session = start_now(&workspace, cx);
+        cx.simulate_input("go");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "the tool", |cx| {
+            let doing = session.read_with(cx, |s, _| s.model.activity().unwrap_or_default());
+            doing.starts_with("Read")
+        });
+        let doing = session.read_with(cx, |s, _| s.model.activity().unwrap());
+        assert!(row_words(0, cx).starts_with(&doing));
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_reads_idle(cx: &mut TestAppContext) {
+        let (_workspace, cx) = with_idle(1, cx);
+        assert_eq!(row_words(0, cx), "Idle");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_done_row_reads_marked_as_done(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        park(&workspace, 0, Lifecycle::Done, TurnState::Idle, cx);
+        assert_eq!(row_words(0, cx), "Marked as done");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_snoozed_row_reads_until(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        let until = crate::lifecycle::unix_now() + 3600;
+        park(&workspace, 0, snoozed(until), TurnState::Idle, cx);
+        let want = crate::lifecycle::row_until(until, chrono::Local::now());
+        assert_eq!(row_words(0, cx), want);
+        assert!(want.starts_with("Until "));
     }
 }

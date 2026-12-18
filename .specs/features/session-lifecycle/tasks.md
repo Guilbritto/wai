@@ -457,9 +457,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `sidebar::tests::inbox_row_status_follows_the_ladder`, `inbox_row_reads_wants_to_edit_file`, `inbox_row_reads_wants_approval_title`, `inbox_row_reads_asks_question`, `inbox_row_leads_with_the_subagent` (`--subagent`), `inbox_row_reads_agent_exited`, `inbox_row_reads_finished_with_files` (2 files and 1 file), `inbox_row_reads_finished`, `inbox_row_reads_plan_written`, `inbox_row_reads_what_the_agent_does`, `inbox_row_reads_idle`, `inbox_done_row_reads_marked_as_done` and `inbox_snoozed_row_reads_until` pass; `detail_says_what_the_session_does` and `rows_say_what_sessions_do` updated to the new words
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 56 `inbox_` tests pass (no silent deletions)
+- [x] `sidebar::tests::inbox_row_status_follows_the_ladder`, `inbox_row_reads_wants_to_edit_file`, `inbox_row_reads_wants_approval_title`, `inbox_row_reads_asks_question`, `inbox_row_leads_with_the_subagent` (`--subagent`), `inbox_row_reads_agent_exited`, `inbox_row_reads_finished_with_files` (2 files and 1 file), `inbox_row_reads_finished`, `inbox_row_reads_plan_written`, `inbox_row_reads_what_the_agent_does`, `inbox_row_reads_idle`, `inbox_done_row_reads_marked_as_done` and `inbox_snoozed_row_reads_until` pass; `detail_says_what_the_session_does` and `rows_say_what_sessions_do` updated to the new words
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 56 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
