@@ -24,7 +24,7 @@ pub use wai_settings::canonical;
 use wai_settings::{SessionGroup, WorkArea};
 
 use crate::agents::AgentStatus;
-use crate::app::{FilterSessions, NewSession, ToggleAgents, ToggleSidebar};
+use crate::app::{FilterSessions, NewSession, ToggleAgents, ToggleDone, ToggleSidebar};
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::bars::{HideEntry, hide_menu};
@@ -1984,7 +1984,7 @@ impl Workspace {
                         )))
                     })
                     .child(
-                        chip_button(("open-close", ix), IconName::Close, "End session").on_click(
+                        chip_button(("open-close", ix), IconName::Close, "Archive").on_click(
                             cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.close_session(&end, window, cx)
@@ -1992,11 +1992,11 @@ impl Workspace {
                         ),
                     ),
             )
-            .context_menu(move |menu, _, cx| {
+            .context_menu(move |menu, window, cx| {
                 let Some(w) = workspace.upgrade() else {
                     return menu;
                 };
-                w.read(cx).session_menu(menu, &w, &menu_session, cx)
+                Workspace::session_menu(menu, &w, &menu_session, window, cx)
             })
     }
 
@@ -2078,25 +2078,90 @@ impl Workspace {
             ))
     }
 
-    /// An open session's menu: rename, fork, and moving it between groups.
+    /// An open session's menu: snooze, done and archive, then rename, fork, and moving it between
+    /// groups.
     fn session_menu(
-        &self,
         menu: PopupMenu,
         workspace: &Entity<Self>,
         session: &Entity<ChatSession>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
+        let this = workspace.read(cx);
+        let (names, can_fork_here) = (
+            this.groups
+                .iter()
+                .map(|g| g.name.clone())
+                .collect::<Vec<_>>(),
+            this.can_fork(&session.read(cx).agent, cx),
+        );
+        let current = this.group_of(&session.read(cx).id);
         let s = session.read(cx);
+        let (lifecycle, waiting, can_done) = (
+            s.model.lifecycle,
+            matches!(s.model.state, TurnState::NeedsYou),
+            Workspace::can_be_done(s),
+        );
         let (agent, id, cwd) = (s.agent.clone(), s.id.clone(), s.cwd.clone());
         let agent_id = agent.clone();
         let title = s.model.shown_title().map(str::to_string);
-        let current = self.group_of(&id);
         let renamed = session.clone();
+        let menu = if waiting {
+            menu.item(PopupMenuItem::new("Snooze").disabled(true))
+        } else {
+            let (workspace, session) = (workspace.clone(), session.clone());
+            menu.submenu("Snooze", window, cx, move |menu, _, _| {
+                let session = session.clone();
+                menu.item(item(&workspace, "Custom…", move |w, window, cx| {
+                    w.custom_snooze(&session, window, cx)
+                }))
+            })
+        };
         let menu = menu
-            .item(item(workspace, "Rename", move |w, window, cx| {
+            .when(matches!(lifecycle, Lifecycle::Snoozed { .. }), |menu| {
+                let session = session.clone();
+                menu.item(item(workspace, "Wake Now", move |w, _, cx| {
+                    w.wake(&session, cx)
+                }))
+            })
+            .item({
+                let session = session.clone();
+                let done = matches!(lifecycle, Lifecycle::Done);
+                item(
+                    workspace,
+                    if done {
+                        "Mark as Active"
+                    } else {
+                        "Mark as Done"
+                    },
+                    move |w, window, cx| {
+                        if done {
+                            w.wake(&session, cx)
+                        } else {
+                            w.mark_done(&session, window, cx)
+                        }
+                    },
+                )
+                .disabled(!done && !can_done)
+                .action(Box::new(ToggleDone))
+            })
+            .item({
+                let session = session.clone();
+                item(workspace, "Archive", move |w, window, cx| {
+                    w.close_session(&session, window, cx)
+                })
+            })
+            .separator()
+            .item({
+                let session = session.clone();
+                item(workspace, "Open to the Side", move |w, window, cx| {
+                    w.show(session.clone(), true, window, cx)
+                })
+            })
+            .item(item(workspace, "Rename…", move |w, window, cx| {
                 w.rename(Renamed::Session(renamed.clone()), window, cx)
             }))
-            .when(self.can_fork(&agent, cx), |menu| {
+            .when(can_fork_here, |menu| {
                 let (id, cwd) = (id.clone(), cwd.clone());
                 menu.item(item(workspace, "Fork", move |w, window, cx| {
                     let (agent, id, title) = (agent.clone(), id.clone(), title.clone());
@@ -2112,12 +2177,13 @@ impl Workspace {
                 ))
             })
             .separator();
-        let groups = self.groups.iter().enumerate();
-        let menu = groups
+        let menu = names
+            .iter()
+            .enumerate()
             .filter(|(ix, _)| Some(*ix) != current)
-            .fold(menu, |menu, (ix, group)| {
+            .fold(menu, |menu, (ix, name)| {
                 let id = id.clone();
-                let label = format!("Move to {}", group.name);
+                let label = format!("Move to {name}");
                 menu.item(item(workspace, label, move |w, _, cx| {
                     w.move_to_group(&id, Some(ix), cx)
                 }))
@@ -3263,7 +3329,7 @@ pub(crate) mod tests {
         let name = |cx: &mut VisualTestContext| session.read_with(cx, |s, _| s.model.name.clone());
         assert_eq!(label(open_row(0), cx).as_deref(), Some("Session 0"));
 
-        menu_item(open_row(0), "Rename", cx);
+        menu_item(open_row(0), "Rename…", cx);
         type_name("Mine", "enter", cx);
         assert_eq!(name(cx).as_deref(), Some("Mine"));
         assert_eq!(label(open_row(0), cx).as_deref(), Some("Mine"));
@@ -3303,7 +3369,7 @@ pub(crate) mod tests {
         assert!(workspace.read_with(cx, |w, _| w.renaming.is_none()));
         assert_eq!(name(cx).as_deref(), Some("Mine"));
 
-        menu_item(open_row(0), "Rename", cx);
+        menu_item(open_row(0), "Rename…", cx);
         type_name("", "enter", cx);
         assert_eq!(name(cx), None);
         assert_eq!(label(open_row(0), cx).as_deref(), Some("From the agent"));
@@ -3483,7 +3549,7 @@ pub(crate) mod tests {
         }
         start_now(&workspace, cx);
 
-        menu_item(open_row(0), "Rename", cx);
+        menu_item(open_row(0), "Rename…", cx);
         type_name("Mine", "enter", cx);
         footer_item("New Group", cx);
         type_name("Review", "enter", cx);
@@ -3861,7 +3927,7 @@ pub(crate) mod tests {
             cx.simulate_keystrokes("tab");
         }
         let focused = button(cx);
-        assert_eq!(focused.focused(), Some(true), "Tab reaches End session");
+        assert_eq!(focused.focused(), Some(true), "Tab reaches Archive");
         assert!(focused.visible(), "shown while focused: {focused:?}");
     }
 
@@ -4414,6 +4480,208 @@ pub(crate) mod tests {
         ] {
             assert_eq!(title_weight(&detail(m, 0)), FontWeight::NORMAL);
         }
+    }
+
+    fn open_menu(target: impl Into<ElementId>, cx: &mut VisualTestContext) {
+        let at = center_of(target, cx);
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    /// The open menu's items, top to bottom, with whether each is disabled.
+    fn menu_entries(cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let mut items: Vec<_> = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            items.sort_by(|a, b| {
+                (a.bounds().origin.y)
+                    .partial_cmp(&b.bounds().origin.y)
+                    .unwrap()
+            });
+            (items.iter())
+                .map(|i| {
+                    (
+                        i.label().unwrap_or_default().to_string(),
+                        i.disabled() == Some(true),
+                    )
+                })
+                .collect()
+        })
+    }
+
+    fn menu_names(cx: &mut VisualTestContext) -> Vec<String> {
+        menu_entries(cx).into_iter().map(|(n, _)| n).collect()
+    }
+
+    /// Clicks the open menu's `name` item, as a person would.
+    fn click_entry(name: &str, cx: &mut VisualTestContext) {
+        let at = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let mut items: Vec<_> = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            items.retain(|i| i.label().is_some_and(|l| l.starts_with(name)));
+            items
+                .first()
+                .unwrap_or_else(|| panic!("{name}"))
+                .bounds()
+                .center()
+        });
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    fn lifecycle_at(
+        workspace: &Entity<Workspace>,
+        ix: usize,
+        cx: &mut VisualTestContext,
+    ) -> Lifecycle {
+        workspace.read_with(cx, |w, cx| w.sessions[ix].read(cx).model.lifecycle)
+    }
+
+    fn focus_session(workspace: &Entity<Workspace>, ix: usize, cx: &mut VisualTestContext) {
+        let session = workspace.read_with(cx, |w, _| w.sessions[ix].clone());
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.show(session, false, window, cx)));
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn inbox_row_menu_lists_lifecycle_items_first(cx: &mut TestAppContext) {
+        let (_workspace, cx) = with_idle(1, cx);
+        open_menu(open_row(0), cx);
+        let names = menu_names(cx);
+        let at = |name: &str| names.iter().position(|n| n.starts_with(name)).unwrap();
+        assert!(at("Snooze") < at("Mark as Done"), "{names:?}");
+        assert!(at("Mark as Done") < at("Archive"), "{names:?}");
+        assert!(at("Archive") < at("Open to the Side"), "{names:?}");
+        assert!(at("Open to the Side") < at("Rename"), "{names:?}");
+        assert!(
+            at("Rename") < at("New group with this session"),
+            "{names:?}"
+        );
+        let shortcut = cx.update(|window, _| window.bindings_for_action(&crate::app::ToggleDone));
+        assert!(!shortcut.is_empty(), "the menu's action has its shortcut");
+        assert!(
+            !names.iter().any(|n| n.starts_with("Wake Now")),
+            "{names:?}"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn inbox_mark_as_done_from_the_menu(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        menu_item(open_row(0), "Mark as Done", cx);
+        assert_eq!(lifecycle_at(&workspace, 0, cx), Lifecycle::Done);
+        assert_eq!(section_of(0, cx), "sec-done");
+        assert_eq!(row_words(0, cx), "Marked as done");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_done_is_disabled_while_working_or_waiting(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        focus_session(&workspace, 0, cx);
+        for state in [TurnState::Working, TurnState::NeedsYou] {
+            park(&workspace, 0, Lifecycle::Active, state.clone(), cx);
+            open_menu(open_row(0), cx);
+            click_entry("Mark as Done", cx);
+            assert_eq!(
+                lifecycle_at(&workspace, 0, cx),
+                Lifecycle::Active,
+                "menu {state:?}"
+            );
+            cx.simulate_keystrokes("escape");
+            cx.simulate_keystrokes("secondary-e");
+            assert_eq!(
+                lifecycle_at(&workspace, 0, cx),
+                Lifecycle::Active,
+                "{state:?}"
+            );
+        }
+    }
+
+    #[gpui_kit::test]
+    fn inbox_done_row_offers_mark_as_active(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        park(&workspace, 0, Lifecycle::Done, TurnState::Idle, cx);
+        open_menu(open_row(0), cx);
+        let names = menu_names(cx);
+        assert!(
+            names.iter().any(|n| n.starts_with("Mark as Active")),
+            "{names:?}"
+        );
+        assert!(
+            !names.iter().any(|n| n.starts_with("Mark as Done")),
+            "{names:?}"
+        );
+        cx.simulate_keystrokes("escape");
+        menu_item(open_row(0), "Mark as Active", cx);
+        assert_eq!(lifecycle_at(&workspace, 0, cx), Lifecycle::Active);
+        park(&workspace, 0, Lifecycle::Done, TurnState::Idle, cx);
+        focus_session(&workspace, 0, cx);
+        cx.simulate_keystrokes("secondary-e");
+        assert_eq!(lifecycle_at(&workspace, 0, cx), Lifecycle::Active);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_snooze_is_disabled_while_waiting(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        open_menu(open_row(0), cx);
+        click_entry("Snooze", cx);
+        assert!(
+            menu_names(cx).iter().any(|n| n == "Custom…"),
+            "the submenu opens"
+        );
+        cx.simulate_keystrokes("escape");
+        park(&workspace, 0, Lifecycle::Active, TurnState::NeedsYou, cx);
+        open_menu(open_row(0), cx);
+        click_entry("Snooze", cx);
+        assert!(
+            !menu_names(cx).iter().any(|n| n == "Custom…"),
+            "it opens nothing"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn inbox_snoozed_row_menu_offers_wake_now(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        park(
+            &workspace,
+            0,
+            snoozed(crate::lifecycle::unix_now() + 3600),
+            TurnState::Idle,
+            cx,
+        );
+        open_menu(open_row(0), cx);
+        let names = menu_names(cx);
+        assert_eq!(names[1], "Wake Now", "{names:?}");
+        cx.simulate_keystrokes("escape");
+        menu_item(open_row(0), "Wake Now", cx);
+        assert_eq!(lifecycle_at(&workspace, 0, cx), Lifecycle::Active);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_archive_ends_the_session(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        menu_item(open_row(0), "Archive", cx);
+        assert_eq!(workspace.read_with(cx, |w, _| w.sessions.len()), 0);
+        press("seg-history", cx);
+        assert!(
+            label(("history", 0usize), cx).is_some(),
+            "it lists in History"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn inbox_close_button_is_named_archive(cx: &mut TestAppContext) {
+        let (_workspace, cx) = with_idle(1, cx);
+        let close = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window
+                .find(("open-close", 0usize))
+                .label()
+                .map(|l| l.to_string())
+        });
+        assert_eq!(close.as_deref(), Some("Archive"));
     }
 
     #[gpui_kit::test]

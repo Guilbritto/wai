@@ -8627,7 +8627,7 @@ pub(crate) mod tests {
         cx.update(|window, _| {
             window.find_by_label("This session is still working");
             window.find_by_label("Archiving it stops its turn. Archive it anyway?");
-            window.find_by_label("Archive");
+            assert_eq!(window.find("confirm").label(), Some("Archive"));
         });
         click("cancel", cx);
         assert_eq!(workspace.read_with(cx, |w, _| w.sessions.len()), 1);
@@ -9040,7 +9040,7 @@ pub(crate) mod tests {
         cx.update(|window, cx| {
             window.render_frame(cx);
             assert!(window.try_find_by_label("Continue in terminal").is_none());
-            assert!(window.try_find_by_label("Rename").is_some());
+            assert!(window.try_find_by_label("Rename…").is_some());
         });
     }
 

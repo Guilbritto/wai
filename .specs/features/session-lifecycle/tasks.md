@@ -517,9 +517,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `sidebar::tests::inbox_row_menu_lists_lifecycle_items_first`, `inbox_mark_as_done_from_the_menu` (the row moves to Done reading "Marked as done"), `inbox_done_is_disabled_while_working_or_waiting` (menu item disabled and ⌘E ignored), `inbox_done_row_offers_mark_as_active` (menu label with ⌘E; picking it and ⌘E make it Active), `inbox_snooze_is_disabled_while_waiting`, `inbox_snoozed_row_menu_offers_wake_now`, `inbox_archive_ends_the_session` (the session lists in History) and `inbox_close_button_is_named_archive` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 67 `inbox_` tests pass (no silent deletions)
+- [x] `sidebar::tests::inbox_row_menu_lists_lifecycle_items_first`, `inbox_mark_as_done_from_the_menu` (the row moves to Done reading "Marked as done"), `inbox_done_is_disabled_while_working_or_waiting` (menu item disabled and ⌘E ignored), `inbox_done_row_offers_mark_as_active` (menu label with ⌘E; picking it and ⌘E make it Active), `inbox_snooze_is_disabled_while_waiting`, `inbox_snoozed_row_menu_offers_wake_now`, `inbox_archive_ends_the_session` (the session lists in History) and `inbox_close_button_is_named_archive` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 67 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
