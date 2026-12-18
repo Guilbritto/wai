@@ -338,9 +338,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `workspace::tests::inbox_custom_snooze_opens_prefilled`, `inbox_custom_snooze_disables_a_moment_under_a_minute`, `inbox_custom_snooze_applies_the_moment` and `inbox_custom_snooze_cancel_keeps_the_lifecycle` (Cancel and Escape) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 29 `inbox_` tests pass (no silent deletions)
+- [x] `workspace::tests::inbox_custom_snooze_opens_prefilled`, `inbox_custom_snooze_disables_a_moment_under_a_minute`, `inbox_custom_snooze_applies_the_moment` and `inbox_custom_snooze_cancel_keeps_the_lifecycle` (Cancel and Escape) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 29 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

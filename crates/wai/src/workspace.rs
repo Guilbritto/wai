@@ -2815,6 +2815,7 @@ impl Workspace {
     }
 
     /// Snoozes `session` until `until`, replacing any snooze it had.
+    #[allow(dead_code)] // TEMP: the row menu and the banner call it later
     pub(crate) fn snooze(
         &mut self,
         session: &Entity<ChatSession>,
@@ -2824,6 +2825,87 @@ impl Workspace {
         let at = unix_now();
         session.update(cx, |s, cx| {
             s.set_lifecycle(Lifecycle::Snoozed { until, at }, cx)
+        });
+    }
+
+    /// Custom…: a dialog with one date-and-time field (tomorrow 9:00 to start); Snooze applies
+    /// the moment once it is a minute ahead, Cancel and Escape change nothing.
+    #[allow(dead_code)] // TEMP: the row menu and the banner call it later
+    pub(crate) fn custom_snooze(
+        &mut self,
+        session: &Entity<ChatSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = chrono::Local::now();
+        let start = lifecycle::preset_until(lifecycle::Preset::Tomorrow, now)
+            .unwrap_or(now + chrono::Duration::days(1));
+        self.custom_snooze_from(session, start, window, cx);
+    }
+
+    /// `custom_snooze` starting the field at `start`.
+    #[allow(dead_code)] // TEMP: the row menu and the banner call it later
+    fn custom_snooze_from(
+        &mut self,
+        session: &Entity<ChatSession>,
+        start: chrono::DateTime<chrono::Local>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_kit::component::Disableable as _;
+        use gpui_kit::component::date_picker::{DatePicker, DatePickerState};
+        use gpui_kit::component::time_field::TimePrecision;
+        let picker =
+            cx.new(|cx| DatePickerState::new(window, cx).time_precision(TimePrecision::Minute));
+        picker.update(cx, |p, cx| p.set_date_time(start.naive_local(), window, cx));
+        // The field changing redraws the dialog, so Snooze follows the moment.
+        window
+            .observe(&picker, cx, |_, window, _| window.refresh())
+            .detach();
+        let (this, session) = (cx.entity().downgrade(), session.clone());
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let moment = picker
+                .read(cx)
+                .date_time()
+                .start()
+                .and_then(|t| t.and_local_timezone(chrono::Local).single());
+            let ok = moment.is_some_and(|at| lifecycle::custom_ok(at, chrono::Local::now()));
+            let shown = moment.map_or(String::new(), |at| at.format("%Y-%m-%d %H:%M").to_string());
+            let field = div()
+                .id("custom-snooze-moment")
+                .aria_label(shown)
+                .test_support()
+                .w_full()
+                .child(DatePicker::new(&picker));
+            let (this, session) = (this.clone(), session.clone());
+            let snooze = campo::primary(
+                Button::new("custom-snooze-apply")
+                    .label("Snooze")
+                    .disabled(!ok)
+                    .on_click(move |_, window, cx| {
+                        let Some(at) = moment else { return };
+                        window.close_dialog(cx);
+                        this.update(cx, |this, cx| this.snooze(&session, at.timestamp(), cx))
+                            .ok();
+                    }),
+                cx,
+            );
+            let cancel = campo::flat(
+                campo::button(
+                    Button::new("custom-snooze-cancel")
+                        .label("Cancel")
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    cx,
+                ),
+                cx,
+            );
+            let heading = div()
+                .id("custom-snooze-title")
+                .aria_label("Snooze until")
+                .test_support()
+                .child("Snooze until");
+            campo::alert(dialog, Lucide::Clock, heading, field, cx)
+                .footer(campo::alert_actions([snooze, cancel], cx))
         });
     }
 
@@ -11236,5 +11318,91 @@ pub(crate) mod tests {
             Lifecycle::Snoozed { until, .. } => assert_eq!(until, second),
             other => panic!("expected a snooze, got {other:?}"),
         }
+    }
+
+    fn custom_snooze_open(
+        workspace: &Entity<Workspace>,
+        id: &str,
+        ahead: Option<chrono::Duration>,
+        cx: &mut VisualTestContext,
+    ) {
+        let session = workspace.read_with(cx, |w, cx| w.session("fake", id, cx).unwrap());
+        workspace.update_in(cx, |w, window, cx| match ahead {
+            None => w.custom_snooze(&session, window, cx),
+            Some(d) => w.custom_snooze_from(&session, chrono::Local::now() + d, window, cx),
+        });
+        cx.run_until_parked();
+    }
+
+    fn custom_dialog_open(cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find("custom-snooze-title".to_string()).is_some()
+        })
+    }
+
+    fn snooze_disabled(cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("custom-snooze-apply").disabled() == Some(true)
+        })
+    }
+
+    /// LIFE-73: Custom… opens a date-and-time field reading tomorrow 9:00, with Snooze ready.
+    #[gpui_kit::test]
+    fn inbox_custom_snooze_opens_prefilled(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        custom_snooze_open(&workspace, "def", None, cx);
+        assert!(custom_dialog_open(cx));
+        let tomorrow = (chrono::Local::now().date_naive() + chrono::Duration::days(1))
+            .format("%Y-%m-%d 09:00")
+            .to_string();
+        assert_eq!(label("custom-snooze-moment", cx), Some(tomorrow));
+        assert!(!snooze_disabled(cx));
+    }
+
+    /// LIFE-74: a moment under a minute ahead leaves Snooze disabled, and clicking it does nothing.
+    #[gpui_kit::test]
+    fn inbox_custom_snooze_disables_a_moment_under_a_minute(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        custom_snooze_open(&workspace, "def", Some(chrono::Duration::seconds(30)), cx);
+        assert!(snooze_disabled(cx));
+        click("custom-snooze-apply", cx);
+        assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Active);
+        assert!(custom_dialog_open(cx), "the dialog stays open");
+    }
+
+    /// LIFE-75: Snooze snoozes the session until the moment and closes the dialog.
+    #[gpui_kit::test]
+    fn inbox_custom_snooze_applies_the_moment(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        let start = chrono::Local::now() + chrono::Duration::hours(2);
+        custom_snooze_open(&workspace, "def", Some(chrono::Duration::hours(2)), cx);
+        assert!(!snooze_disabled(cx));
+        click("custom-snooze-apply", cx);
+        match lifecycle_of(&workspace, "def", cx) {
+            Lifecycle::Snoozed { until, .. } => {
+                // The field keeps minutes: the moment is the start, cut to its minute.
+                assert!((start.timestamp() - 59..=start.timestamp()).contains(&until));
+            }
+            other => panic!("expected a snooze, got {other:?}"),
+        }
+        assert!(!custom_dialog_open(cx));
+    }
+
+    /// LIFE-76: Cancel and Escape close the dialog and leave the lifecycle as it was.
+    #[gpui_kit::test]
+    fn inbox_custom_snooze_cancel_keeps_the_lifecycle(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        custom_snooze_open(&workspace, "def", None, cx);
+        click("custom-snooze-cancel", cx);
+        assert!(!custom_dialog_open(cx));
+        assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Active);
+
+        custom_snooze_open(&workspace, "def", None, cx);
+        assert!(custom_dialog_open(cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!custom_dialog_open(cx));
+        assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Active);
     }
 }

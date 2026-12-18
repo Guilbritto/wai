@@ -1075,7 +1075,6 @@ impl ChatSession {
         result
     }
 
-    #[allow(dead_code)] // TEMP: the workspace calls it from T9 on
     pub fn set_lifecycle(&mut self, l: Lifecycle, cx: &mut Context<Self>) {
         self.update_model(cx, |m| m.set_lifecycle(l));
         cx.notify();
