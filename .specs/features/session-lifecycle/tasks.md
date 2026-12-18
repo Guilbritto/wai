@@ -200,9 +200,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `chat::view::tests::inbox_an_approval_wakes_a_snooze` (`--ask-permission`), `inbox_a_question_wakes_a_snooze` (`--ask-question`), `inbox_an_error_wakes_a_snooze` (`--crash-after`), `inbox_a_request_makes_done_active` (approval, question, error on a Done session), `inbox_opening_keeps_the_snooze` and `inbox_a_lifecycle_change_is_emitted` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 11 `inbox_` tests pass (no silent deletions)
+- [x] `chat::view::tests::inbox_an_approval_wakes_a_snooze` (`--ask-permission`), `inbox_a_question_wakes_a_snooze` (`--ask-question`), `inbox_an_error_wakes_a_snooze` (`--crash-after`), `inbox_a_request_makes_done_active` (approval, question, error on a Done session), `inbox_opening_keeps_the_snooze` and `inbox_a_lifecycle_change_is_emitted` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 11 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

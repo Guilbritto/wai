@@ -1,4 +1,6 @@
 //! A session's lifecycle: whether it is in play, parked until a time, or put away.
+// TEMP: the sidebar, workspace and topbar tasks (T7 onward) call these; drop with the last caller.
+#![allow(dead_code)]
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveTime};
 

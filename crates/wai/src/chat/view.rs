@@ -25,6 +25,7 @@ use super::permission::DiffView;
 use super::question::QuestionForm;
 use crate::agents::AgentRegistry;
 use crate::git::Head;
+use crate::lifecycle::Lifecycle;
 use crate::terminal_view::{TerminalExited, TerminalView};
 
 /// How often a streaming message takes its new text. Each push costs a parse and a window
@@ -46,6 +47,8 @@ fn next_binding() -> u64 {
 #[derive(Debug)]
 pub enum ChatEvent {
     StateChanged,
+    /// The session's lifecycle changed: Done, Snoozed or Active.
+    LifecycleChanged,
     TitleChanged,
     /// The agent gave or loaded this session's id.
     Bound,
@@ -1042,6 +1045,7 @@ impl ChatSession {
     ) -> R {
         let (state, title) = (self.model.state.clone(), self.model.title.clone());
         let rows = (self.model.items.len(), self.model.waiting.len());
+        let rev = self.model.lifecycle_rev;
         let result = f(&mut self.model);
         // New rows, and the waiting cards after them, which move as rows join.
         let (items, waiting) = (self.model.items.len(), self.model.waiting.len());
@@ -1049,6 +1053,16 @@ impl ChatSession {
             for ix in rows.0.min(items)..items + waiting {
                 cx.emit(ChatEvent::ItemsChanged(ix));
             }
+        }
+        // A request for the user wakes it; `load` sets `Working`, so opening one never does.
+        if self.model.state != state
+            && matches!(self.model.state, TurnState::NeedsYou | TurnState::Error(_))
+            && self.model.lifecycle != Lifecycle::Active
+        {
+            self.model.set_lifecycle(Lifecycle::Active);
+        }
+        if self.model.lifecycle_rev != rev {
+            cx.emit(ChatEvent::LifecycleChanged);
         }
         if self.model.state != state {
             self.since = Some(Instant::now());
@@ -1059,6 +1073,12 @@ impl ChatSession {
             cx.emit(ChatEvent::TitleChanged);
         }
         result
+    }
+
+    #[allow(dead_code)] // TEMP: the workspace calls it from T9 on
+    pub fn set_lifecycle(&mut self, l: Lifecycle, cx: &mut Context<Self>) {
+        self.update_model(cx, |m| m.set_lifecycle(l));
+        cx.notify();
     }
 
     /// The status line's clock: ticks at `tick_period` while a turn runs, restarting only when
@@ -1409,6 +1429,7 @@ mod tests {
         ChatItem, EditedFile, NoticeKind, Subagent, TurnState, UNSUPPORTED_QUESTION,
     };
     use crate::git::tests::{git, repo_with, submodule_worktree};
+    use crate::lifecycle::Lifecycle;
     use crate::notify;
     use crate::sidebar::canonical;
     use crate::workspace::tests::{
@@ -5245,5 +5266,131 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(asked.get(), 1);
         assert!(!session.read_with(cx, |s, _| s.in_terminal()));
+    }
+
+    const SNOOZED: Lifecycle = Lifecycle::Snoozed {
+        until: i64::MAX / 2,
+        at: 1,
+    };
+
+    fn lifecycle(session: &Entity<ChatSession>, cx: &mut VisualTestContext) -> Lifecycle {
+        session.read_with(cx, |s, _| s.model.lifecycle)
+    }
+
+    /// Sends a prompt and sets `l` while the agent still works (its steps are slow), so the
+    /// request it asks next, or the crash, reaches a session in `l`.
+    fn park_while_working(session: &Entity<ChatSession>, l: Lifecycle, cx: &mut VisualTestContext) {
+        send("go", cx);
+        assert_eq!(state(session, cx), TurnState::Working);
+        session.update(cx, |s, cx| s.set_lifecycle(l, cx));
+        assert_eq!(lifecycle(session, cx), l);
+    }
+
+    const SLOW: &str = "--steps 1 --chunk-delay-ms 400";
+
+    #[gpui_kit::test]
+    fn inbox_an_approval_wakes_a_snooze(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(&format!("--ask-permission {SLOW}")));
+        let session = start_session(&workspace, cx);
+        park_while_working(&session, SNOOZED, cx);
+        wait_until(cx, "the permission card", |cx| {
+            state(&session, cx) == TurnState::NeedsYou
+        });
+        assert_eq!(lifecycle(&session, cx), Lifecycle::Active);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_a_question_wakes_a_snooze(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(&format!("--ask-question {SLOW}")));
+        let session = start_session(&workspace, cx);
+        park_while_working(&session, SNOOZED, cx);
+        wait_until(cx, "the question card", |cx| {
+            state(&session, cx) == TurnState::NeedsYou
+        });
+        assert_eq!(lifecycle(&session, cx), Lifecycle::Active);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_an_error_wakes_a_snooze(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings("--crash-after 1 --chunk-delay-ms 400"));
+        let session = start_session(&workspace, cx);
+        park_while_working(&session, SNOOZED, cx);
+        wait_until(cx, "the error", |cx| {
+            matches!(state(&session, cx), TurnState::Error(_))
+        });
+        assert_eq!(lifecycle(&session, cx), Lifecycle::Active);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_a_request_makes_done_active(
+        cx: &mut TestAppContext,
+        qx: &mut TestAppContext,
+        ex: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(&format!("--ask-permission {SLOW}")));
+        let session = start_session(&workspace, cx);
+        park_while_working(&session, Lifecycle::Done, cx);
+        wait_until(cx, "the permission card", |cx| {
+            state(&session, cx) == TurnState::NeedsYou
+        });
+        assert_eq!(lifecycle(&session, cx), Lifecycle::Active, "approval");
+
+        let (workspace, qx) = open(qx, fake_settings(&format!("--ask-question {SLOW}")));
+        let session = start_session(&workspace, qx);
+        park_while_working(&session, Lifecycle::Done, qx);
+        wait_until(qx, "the question card", |cx| {
+            state(&session, cx) == TurnState::NeedsYou
+        });
+        assert_eq!(lifecycle(&session, qx), Lifecycle::Active, "question");
+
+        let (workspace, ex) = open(ex, fake_settings("--crash-after 1 --chunk-delay-ms 400"));
+        let session = start_session(&workspace, ex);
+        park_while_working(&session, Lifecycle::Done, ex);
+        wait_until(ex, "the error", |cx| {
+            matches!(state(&session, cx), TurnState::Error(_))
+        });
+        assert_eq!(lifecycle(&session, ex), Lifecycle::Active, "error");
+    }
+
+    #[gpui_kit::test]
+    fn inbox_opening_keeps_the_snooze(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        session.update(cx, |s, cx| s.set_lifecycle(SNOOZED, cx));
+        cx.update(|window, cx| session.update(cx, |s, cx| s.load(false, window, cx)));
+        assert_eq!(state(&session, cx), TurnState::Working, "the load replays");
+        wait_until(cx, "the load", |cx| state(&session, cx) == TurnState::Idle);
+        assert_eq!(lifecycle(&session, cx), SNOOZED);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_a_lifecycle_change_is_emitted(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(&format!("--ask-permission {SLOW}")));
+        let session = start_session(&workspace, cx);
+        let emitted = Rc::new(RefCell::new(0));
+        cx.update(|_, cx| {
+            let emitted = emitted.clone();
+            cx.subscribe(&session, move |_, event: &ChatEvent, _| {
+                if matches!(event, ChatEvent::LifecycleChanged) {
+                    *emitted.borrow_mut() += 1;
+                }
+            })
+            .detach()
+        });
+        session.update(cx, |s, cx| s.set_lifecycle(Lifecycle::Done, cx));
+        assert_eq!(*emitted.borrow(), 1);
+        // The message wakes it (2), the snooze follows (3), and a request wakes it again (4).
+        park_while_working(&session, SNOOZED, cx);
+        assert_eq!(*emitted.borrow(), 3);
+        wait_until(cx, "the permission card", |cx| {
+            state(&session, cx) == TurnState::NeedsYou
+        });
+        assert_eq!(*emitted.borrow(), 4);
     }
 }
