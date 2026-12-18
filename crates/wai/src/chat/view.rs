@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -233,6 +233,8 @@ pub struct ChatSession {
     pub(super) sub_texts: HashMap<(String, usize), Markdown>,
     /// Per `Tool` row.
     pub(super) diffs: HashMap<usize, Vec<DiffView>>,
+    /// What each row's `diffs` were built from: see `diff_key`.
+    diff_keys: HashMap<usize, u64>,
     /// Per waiting `Permission` card, by request id.
     pub(super) card_diffs: HashMap<u64, Vec<DiffView>>,
     /// The file of a waiting card's diff the pager shows, by request id.
@@ -358,6 +360,7 @@ impl ChatSession {
             texts: HashMap::new(),
             sub_texts: HashMap::new(),
             diffs: HashMap::new(),
+            diff_keys: HashMap::new(),
             card_diffs: HashMap::new(),
             diff_page: HashMap::new(),
             open_thoughts: HashSet::new(),
@@ -1141,6 +1144,8 @@ impl ChatSession {
         match &self.model.items[ix] {
             ChatItem::Agent { text } | ChatItem::Thought { text } => {
                 match self.texts.get_mut(&ix) {
+                    // Even an empty update marks the view changed: its row would be drawn again.
+                    Some(md) if md.pushed == text.len() => {}
                     Some(md) => {
                         let delta = &text[md.pushed..];
                         md.state.update(cx, |state, cx| state.push_str(delta, cx));
@@ -1154,8 +1159,12 @@ impl ChatSession {
                 }
             }
             ChatItem::Tool(tool) => {
-                let diffs = diff_views(&tool.diffs, &tool.locations, &self.cwd);
-                self.diffs.insert(ix, diffs);
+                // Most updates only move the status: the views stay, nothing is diffed again.
+                let key = diff_key(&tool.diffs, &tool.locations);
+                if self.diff_keys.insert(ix, key) != Some(key) {
+                    let diffs = diff_views(&tool.diffs, &tool.locations, &self.cwd);
+                    self.diffs.insert(ix, diffs);
+                }
                 // A subagent's answer is shown as Markdown in its drawer.
                 if tool.kind == "subagent" && !tool.text.is_empty() {
                     sync_markdown(&mut self.texts, ix, &tool.text, cx);
@@ -1266,6 +1275,7 @@ impl ChatSession {
         self.texts.clear();
         self.sub_texts.clear();
         self.diffs.clear();
+        self.diff_keys.clear();
         self.card_diffs.clear();
         self.open_thoughts.clear();
         self.open_steps.clear();
@@ -1351,6 +1361,19 @@ pub(super) fn tick_period(state: &TurnState) -> Option<Duration> {
     }
 }
 
+/// A hash of what a tool row's diff views are built from: its diffs, and the locations that
+/// place their Open.
+fn diff_key(diffs: &[FileDiff], locations: &[Location]) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    for d in diffs {
+        (&d.path, &d.old_text, &d.new_text).hash(&mut hasher);
+    }
+    for l in locations {
+        (&l.path, l.line).hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 /// A tool call's diffs, each opening at its line (`open_line`).
 fn diff_views(diffs: &[FileDiff], locations: &[Location], cwd: &Path) -> Vec<DiffView> {
     let view = |k| DiffView::new(&diffs[k], cwd, open_line(locations, diffs, k));
@@ -1365,7 +1388,7 @@ mod tests {
     use std::rc::Rc;
     use std::time::{Duration, Instant};
 
-    use super::{tick_period, until_next_tick};
+    use super::{diff_key, tick_period, until_next_tick};
     use crate::chat::PromptTyping;
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::test::TestWindowExt as _;
@@ -3131,6 +3154,24 @@ mod tests {
             let (a, b) = (card_bounds(k, cx), card_bounds(k + 1, cx));
             assert!((b.top() - a.bottom()).abs() < px(0.5), "{k}: {a:?} {b:?}");
         }
+    }
+
+    /// A status-only update keeps a row's diff views; new text or a moved location rebuilds them.
+    #[test]
+    fn diff_key_changes_with_what_the_views_show() {
+        let diff = |new: &str| wai_agent::FileDiff {
+            path: "a.rs".into(),
+            old_text: Some("a\n".into()),
+            new_text: new.into(),
+        };
+        let at = |line| Location {
+            path: "a.rs".into(),
+            line: Some(line),
+        };
+        let key = diff_key(&[diff("b\n")], &[at(1)]);
+        assert_eq!(key, diff_key(&[diff("b\n")], &[at(1)]));
+        assert_ne!(key, diff_key(&[diff("c\n")], &[at(1)]));
+        assert_ne!(key, diff_key(&[diff("b\n")], &[at(2)]));
     }
 
     #[test]
