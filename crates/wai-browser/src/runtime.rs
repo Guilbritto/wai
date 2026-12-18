@@ -8,6 +8,9 @@ use cef::*;
 
 /// Longest gap between two `do_message_loop_work` calls, whatever CEF scheduled.
 const MAX_WAIT: Duration = Duration::from_millis(33);
+/// The same with no page open: CEF still schedules its own work, the fallback need not wake 30
+/// times a second.
+const IDLE_WAIT: Duration = Duration::from_secs(1);
 
 /// CEF running in this process, pumped from GPUI's main thread.
 pub struct Runtime {
@@ -158,6 +161,7 @@ impl Runtime {
     /// Runs CEF's work on GPUI's main thread when CEF asks for it, and at least every `MAX_WAIT`.
     pub fn drive(&mut self, cx: &mut gpui_kit::App) {
         let pump = self.pump.clone();
+        let browsers = self.browsers.0.clone();
         self.driver = Some(cx.spawn(async move |cx| {
             let mut next = Instant::now();
             loop {
@@ -183,7 +187,11 @@ impl Runtime {
                     }
                     None => {
                         do_message_loop_work();
-                        next = Instant::now() + MAX_WAIT;
+                        let wait = match browsers.borrow().is_empty() {
+                            true => IDLE_WAIT,
+                            false => MAX_WAIT,
+                        };
+                        next = Instant::now() + wait;
                     }
                 }
             }
