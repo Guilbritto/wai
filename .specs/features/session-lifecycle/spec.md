@@ -190,6 +190,7 @@ wai sorts open sessions only by what the agent is doing. A session that finished
 13. WHILE a session waits on an approval or a question its title SHALL be semibold, and every other row's title regular (LIFE-67)
 14. WHILE an open session is Active the activity viewer SHALL show the same words as its row (LIFE-68)
 15. WHILE an open session is Done the activity viewer SHALL read "Marked as done" (LIFE-69)
+16. WHILE a session waits on an approval whose request carries diffs for more than one file, its row SHALL read "Wants to edit <N> files" (LIFE-82)
 
 **Independent Test**: Drive the fake agent through `--ask-permission`, `--ask-question`, `--crash-after` and a plain reply; each row reads as listed.
 
@@ -370,8 +371,9 @@ wai sorts open sessions only by what the agent is doing. A session that finished
 | LIFE-79 | P3: Lifecycle for extensions | Design | Pending |
 | LIFE-80 | P3: Lifecycle for extensions | Design | Pending |
 | LIFE-81 | P3: Design system entries | Design | Pending |
+| LIFE-82 | P2: One status per row and its words | Design | Pending |
 
-**Coverage:** 81 total, 0 mapped to tasks, 81 unmapped ⚠️
+**Coverage:** 82 total, 0 mapped to tasks, 82 unmapped ⚠️
 
 ---
 

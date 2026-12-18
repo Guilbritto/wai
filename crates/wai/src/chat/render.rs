@@ -927,7 +927,7 @@ impl ChatSession {
                 .small()
                 .map(|b| campo::button(b, cx))
                 .dropdown_menu(move |menu, _, _| {
-                    crate::sidebar::snooze_menu(menu, &workspace, &session, chrono::Local::now())
+                    crate::sidebar::snooze_menu(menu, &workspace, &session, crate::sidebar::now())
                 })
         });
         Some(
@@ -956,6 +956,10 @@ impl ChatSession {
                         .test_support()
                         .flex_1()
                         .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap_x_1()
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(said))
                         .child(div().text_color(aurora::nevoa(cx)).child(early)),
                 )

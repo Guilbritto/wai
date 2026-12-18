@@ -2985,9 +2985,11 @@ impl Workspace {
                 let heading = heading.clone();
                 let note = "A new message makes it active again.";
                 v_flex()
+                    .min_w_0()
                     .child(
                         div()
                             .id("undo-heading")
+                            .truncate()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .aria_label(heading.clone())
@@ -3002,22 +3004,20 @@ impl Workspace {
                             .test_support()
                             .child(note),
                     )
-                    .child(
-                        div()
-                            .pt(px(8.))
-                            .child(Button::new("undo").label("Undo").on_click(
-                                move |_, window, cx| {
-                                    session
-                                        .update(cx, |s, cx| {
-                                            if s.model.lifecycle_rev == rev {
-                                                s.set_lifecycle(before, cx);
-                                            }
-                                        })
-                                        .ok();
-                                    notice.update(cx, |n, cx| n.dismiss(window, cx));
-                                },
-                            )),
-                    )
+                    .child(h_flex().pt(px(8.)).child(
+                        campo::button(Button::new("undo").label("Undo").small(), cx).on_click(
+                            move |_, window, cx| {
+                                session
+                                    .update(cx, |s, cx| {
+                                        if s.model.lifecycle_rev == rev {
+                                            s.set_lifecycle(before, cx);
+                                        }
+                                    })
+                                    .ok();
+                                notice.update(cx, |n, cx| n.dismiss(window, cx));
+                            },
+                        ),
+                    ))
                     .into_any_element()
             });
         window.push_notification(notice, cx);
@@ -11234,7 +11234,11 @@ pub(crate) mod tests {
 
     /// Lets `secs` of the toast list's 50 ms clock pass.
     fn pass(secs: u64, cx: &mut VisualTestContext) {
-        for _ in 0..secs * 20 {
+        pass_ms(secs * 1000, cx)
+    }
+
+    fn pass_ms(ms: u64, cx: &mut VisualTestContext) {
+        for _ in 0..ms / 50 {
             cx.executor().advance_clock(Duration::from_millis(50));
             cx.run_until_parked();
         }
@@ -11301,10 +11305,13 @@ pub(crate) mod tests {
     #[gpui_kit::test]
     fn inbox_the_undo_toast_closes_after_5s(cx: &mut TestAppContext) {
         let (_workspace, cx) = marked_done(cx);
-        pass(4, cx);
-        assert!(toast_shows("undo", cx), "still there at 4 s");
-        pass(2, cx);
-        assert!(!toast_shows("undo", cx), "gone after 5 s");
+        pass_ms(4900, cx);
+        assert!(toast_shows("undo", cx), "still there at 4.9 s");
+        pass_ms(800, cx);
+        assert!(
+            !toast_shows("undo", cx),
+            "gone at 5.7 s, after its 200 ms exit"
+        );
     }
 
     /// LIFE-11: a snoozed session whose time has passed is active within a minute; one whose

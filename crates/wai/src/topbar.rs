@@ -49,7 +49,7 @@ fn status_words(s: &ChatSession) -> Option<String> {
         return None;
     }
     Some(match s.model.lifecycle {
-        Lifecycle::Snoozed { until, .. } => lifecycle::topbar(until, chrono::Local::now()),
+        Lifecycle::Snoozed { until, .. } => lifecycle::topbar(until, crate::sidebar::now()),
         _ => words(&detail(&s.model, s.changed_files().len())),
     })
 }
@@ -429,7 +429,7 @@ mod tests {
 
     use crate::chat::TurnState;
     use crate::lifecycle::{self, Lifecycle};
-    use crate::sidebar::tests::{label, with_sessions};
+    use crate::sidebar::tests::{label, pin_clock, with_sessions};
     use crate::workspace::Workspace;
     use crate::workspace::tests::wait_until;
 
@@ -468,37 +468,84 @@ mod tests {
     #[gpui_kit::test]
     fn inbox_topbar_reads_snoozed_until(cx: &mut TestAppContext) {
         let (workspace, cx) = shown_session(cx);
-        // Later today the activity viewer gives the time; three days ahead, the weekday.
-        let soon = lifecycle::unix_now() + 3600;
-        let far = lifecycle::unix_now() + 3 * 86_400;
-        for until in [soon, far] {
+        let now = pin_clock(10, 0);
+        let moment = |days: i64, h: u32| {
+            let day = (now + chrono::Duration::days(days)).date_naive();
+            let t = day.and_hms_opt(h, 30, 0).unwrap();
+            t.and_local_timezone(chrono::Local).unwrap().timestamp()
+        };
+        for (until, said) in [
+            (moment(0, 15), "Snoozed until 15:30"),
+            (moment(1, 9), "Snoozed until tomorrow"),
+            (moment(3, 9), "Snoozed until Saturday"),
+        ] {
             set(
                 &workspace,
                 Lifecycle::Snoozed { until, at: 0 },
                 TurnState::Idle,
                 cx,
             );
-            assert_eq!(status(cx), lifecycle::topbar(until, chrono::Local::now()));
+            assert_eq!(status(cx), said);
         }
-        let weekday = (chrono::Local::now() + chrono::Duration::days(3)).format("%A");
-        assert_eq!(status(cx), format!("Snoozed until {weekday}"));
     }
 
+    /// Every word of the ladder, read in the topbar as the row reads it.
     #[gpui_kit::test]
     fn inbox_topbar_reads_the_row_words(cx: &mut TestAppContext) {
+        use crate::sidebar::tests::{asking, request, row_words};
+
         let (workspace, cx) = shown_session(cx);
-        assert_eq!(status(cx), "Idle");
         let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
-        session.update(cx, |s, _| s.model.done = true);
+        let flags = |done: bool, plan: bool, cx: &mut VisualTestContext| {
+            session.update(cx, |s, _| {
+                s.model.waiting.clear();
+                s.model.done = done;
+                s.model.plan_written = plan;
+            });
+        };
+        let same = |said: &str, cx: &mut VisualTestContext| {
+            assert_eq!(status(cx), said);
+            assert_eq!(row_words(0, cx), said);
+        };
+        flags(false, false, cx);
         set(&workspace, Lifecycle::Active, TurnState::Idle, cx);
-        assert_eq!(status(cx), "Finished");
+        same("Idle", cx);
+        session.update(cx, |s, _| {
+            s.model.on_permission(request("Run ls", false, None))
+        });
+        set(&workspace, Lifecycle::Active, TurnState::NeedsYou, cx);
+        same("Wants approval: Run ls", cx);
+        flags(false, false, cx);
+        session.update(cx, |s, _| s.model.on_question(asking("Which one?")));
+        set(&workspace, Lifecycle::Active, TurnState::NeedsYou, cx);
+        same("Asks: Which one?", cx);
+        flags(false, false, cx);
         set(
             &workspace,
             Lifecycle::Active,
             TurnState::Error("exit 1".into()),
             cx,
         );
-        assert_eq!(status(cx), "Agent exited, restart to continue");
+        same("Agent exited, restart to continue", cx);
+        set(&workspace, Lifecycle::Active, TurnState::Working, cx);
+        same("Thinking…", cx);
+        flags(true, true, cx);
+        set(&workspace, Lifecycle::Active, TurnState::Idle, cx);
+        same("Plan written", cx);
+        flags(true, false, cx);
+        set(&workspace, Lifecycle::Active, TurnState::Idle, cx);
+        same("Finished", cx);
+        set(&workspace, Lifecycle::Done, TurnState::Idle, cx);
+        same("Marked as done", cx);
+        let until = lifecycle::unix_now() + 3600;
+        set(
+            &workspace,
+            Lifecycle::Snoozed { until, at: 0 },
+            TurnState::Idle,
+            cx,
+        );
+        assert!(status(cx).starts_with("Snoozed until "), "{}", status(cx));
+        assert!(row_words(0, cx).starts_with("Until "));
     }
 
     #[gpui_kit::test]

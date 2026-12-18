@@ -864,6 +864,9 @@ Proof: run wai | topbar::tests::inbox_topbar_reads_the_row_words ... ok
 **C69** - The activity viewer of a Done session reads "Marked as done" (LIFE-69, AC 15)
 Proof: run wai | topbar::tests::inbox_topbar_reads_marked_as_done ... ok
 
+**C82** - An approval whose request carries diffs for 2 files reads "Wants to edit 2 files" (LIFE-82, AC 16)
+Proof: run wai | sidebar::tests::inbox_row_reads_wants_to_edit_n_files ... ok
+
 ### P2: Why It Needs You
 
 **C70** - A session waiting on a question shows "Why It Needs You" with the row's words as a sentence and "<agent> waits for your answer." (LIFE-70, AC 1)

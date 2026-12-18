@@ -405,7 +405,10 @@ fn why_text(s: &ChatSession) -> Option<String> {
     if !said.ends_with(['.', '?', '!']) {
         said.push('.');
     }
-    Some(format!("{said} {} waits for your answer.", s.agent))
+    Some(format!(
+        "{said} {} waits for your answer.",
+        wai_settings::agent_label(&s.agent)
+    ))
 }
 
 /// "Why It Needs You": under the Agents cards, only while the session waits on the user.
@@ -982,19 +985,21 @@ mod tests {
     fn inbox_why_it_needs_you_for_a_question(cx: &mut TestAppContext) {
         let (workspace, cx) = ask_a_question(cx);
         let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
-        let (asked, agent) = session.read_with(cx, |s, _| {
+        session.update(cx, |s, cx| {
+            s.agent = "claude".into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let asked = session.read_with(cx, |s, _| {
             let Some(crate::chat::ChatItem::Question { request, .. }) = s.model.waiting.first()
             else {
                 panic!("no question");
             };
-            (request.message.replace('\n', " "), s.agent.clone())
+            request.message.replace('\n', " ")
         });
         let said = why(cx).expect("the section is shown");
         assert!(said.starts_with(&format!("Asks: {asked}")), "{said}");
-        assert!(
-            said.ends_with(&format!("{agent} waits for your answer.")),
-            "{said}"
-        );
+        assert!(said.ends_with(" Claude waits for your answer."), "{said}");
     }
 
     #[gpui_kit::test]

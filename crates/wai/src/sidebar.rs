@@ -138,7 +138,7 @@ pub(crate) fn detail(m: &ChatModel, files: usize) -> Detail {
     match m.lifecycle {
         Lifecycle::Done => return Detail::MarkedDone,
         Lifecycle::Snoozed { until, .. } => {
-            return Detail::Until(crate::lifecycle::row_until(until, chrono::Local::now()));
+            return Detail::Until(crate::lifecycle::row_until(until, now()));
         }
         Lifecycle::Active => {}
     }
@@ -167,7 +167,19 @@ pub(crate) fn detail(m: &ChatModel, files: usize) -> Detail {
             match (permission, question) {
                 (Some(request), _) => {
                     let who = who(&request.subagent);
+                    let files = m.items.iter().rev().find_map(|item| match item {
+                        ChatItem::Tool(t) if t.id == request.tool_call_id => {
+                            let paths: std::collections::HashSet<_> =
+                                t.diffs.iter().map(|d| &d.path).collect();
+                            Some(paths.len())
+                        }
+                        _ => None,
+                    });
                     match &request.diff {
+                        _ if files > Some(1) => Detail::Edit {
+                            file: format!("{} files", files.unwrap_or_default()),
+                            who,
+                        },
                         Some(diff) => Detail::Edit {
                             file: (diff.path.file_name())
                                 .map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
@@ -2107,12 +2119,20 @@ impl Workspace {
         let title = s.model.shown_title().map(str::to_string);
         let renamed = session.clone();
         let menu = if waiting {
-            menu.item(PopupMenuItem::new("Snooze").disabled(true))
+            menu.item(
+                PopupMenuItem::new("Snooze")
+                    .icon(Lucide::Clock)
+                    .disabled(true),
+            )
         } else {
             let (workspace, session) = (workspace.clone(), session.clone());
-            menu.submenu("Snooze", window, cx, move |menu, _, _| {
-                snooze_menu(menu, &workspace, &session, chrono::Local::now())
-            })
+            menu.submenu_with_icon(
+                Some(Lucide::Clock.into()),
+                "Snooze",
+                window,
+                cx,
+                move |menu, _, _| snooze_menu(menu, &workspace, &session, now()),
+            )
         };
         let menu = menu
             .when(matches!(lifecycle, Lifecycle::Snoozed { .. }), |menu| {
@@ -2139,6 +2159,7 @@ impl Workspace {
                         }
                     },
                 )
+                .icon(Lucide::CircleCheck)
                 .disabled(!done && !can_done)
                 .action(Box::new(ToggleDone))
             })
@@ -2147,6 +2168,7 @@ impl Workspace {
                 item(workspace, "Archive", move |w, window, cx| {
                     w.close_session(&session, window, cx)
                 })
+                .icon(Lucide::Archive)
             })
             .separator()
             .item({
@@ -2154,10 +2176,14 @@ impl Workspace {
                 item(workspace, "Open to the Side", move |w, window, cx| {
                     w.show(session.clone(), true, window, cx)
                 })
+                .icon(Lucide::PanelRight)
             })
-            .item(item(workspace, "Rename…", move |w, window, cx| {
-                w.rename(Renamed::Session(renamed.clone()), window, cx)
-            }))
+            .item(
+                item(workspace, "Rename…", move |w, window, cx| {
+                    w.rename(Renamed::Session(renamed.clone()), window, cx)
+                })
+                .icon(Lucide::Pencil),
+            )
             .when(can_fork_here, |menu| {
                 let (id, cwd) = (id.clone(), cwd.clone());
                 menu.item(item(workspace, "Fork", move |w, window, cx| {
@@ -2475,6 +2501,10 @@ pub(crate) fn row_glyph(
                     .text_color(aurora::ok(cx)),
             ),
         ),
+        Detail::Question { .. } => (
+            "Question",
+            disc_glyph(aurora::brasa(cx), Lucide::MessageCircleQuestionMark, cx),
+        ),
         Detail::PlanWritten => (
             "Plan written",
             ring_glyph(cx).child(mark(Lucide::FileText, aurora::nevoa(cx))),
@@ -2699,15 +2729,45 @@ fn light(
     }
 }
 
-/// The Snooze presets with their labels, and whether each still lies ahead at `now`.
-fn snooze_presets(now: chrono::DateTime<chrono::Local>) -> [(Preset, &'static str, bool); 4] {
+/// The Snooze presets with their label, the time it shows at the row's end, and whether each
+/// still lies ahead at `now`.
+fn snooze_presets(
+    now: chrono::DateTime<chrono::Local>,
+) -> [(Preset, &'static str, Option<&'static str>, bool); 4] {
     [
-        (Preset::Hour, "For 1 Hour"),
-        (Preset::Evening, "Until This Evening 18:00"),
-        (Preset::Tomorrow, "Until Tomorrow 9:00"),
-        (Preset::Monday, "Until Monday 9:00"),
+        (Preset::Hour, "For 1 Hour", None),
+        (Preset::Evening, "Until This Evening", Some("18:00")),
+        (Preset::Tomorrow, "Until Tomorrow", Some("9:00")),
+        (Preset::Monday, "Until Monday", Some("9:00")),
     ]
-    .map(|(preset, label)| (preset, label, preset_until(preset, now).is_some()))
+    .map(|(preset, label, time)| (preset, label, time, preset_until(preset, now).is_some()))
+}
+
+/// The wall clock the row menu and the Snooze presets read; a test pins it.
+pub(crate) fn now() -> chrono::DateTime<chrono::Local> {
+    #[cfg(test)]
+    if let Some(at) = tests::CLOCK.with(|c| c.get()) {
+        return at;
+    }
+    chrono::Local::now()
+}
+
+/// A preset row: its name at the start, its time in the muted colour at the end. The inner node
+/// carries the row's accessible name, as a plain item would.
+fn timed_item(name: &'static str, time: Option<&'static str>) -> PopupMenuItem {
+    let said = time.map_or(name.to_string(), |t| format!("{name} {t}"));
+    PopupMenuItem::element(move |_, cx| {
+        h_flex()
+            .id(SharedString::from(said.clone()))
+            .test_support()
+            .role(Role::MenuItem)
+            .aria_label(said.clone())
+            .flex_1()
+            .justify_between()
+            .gap_3()
+            .child(name)
+            .children(time.map(|t| div().text_color(aurora::nevoa(cx)).child(t)))
+    })
 }
 
 /// The Snooze submenu: the presets, then Custom… (the banner reuses it).
@@ -2719,21 +2779,27 @@ pub(crate) fn snooze_menu(
 ) -> PopupMenu {
     let menu = snooze_presets(now)
         .into_iter()
-        .fold(menu, |menu, (preset, label, ahead)| {
-            let session = session.clone();
+        .fold(menu, |menu, (preset, name, time, ahead)| {
+            let (session, workspace) = (session.clone(), workspace.downgrade());
             menu.item(
-                item(workspace, label, move |w, _, cx| {
-                    if let Some(at) = preset_until(preset, chrono::Local::now()) {
-                        w.snooze(&session, at.timestamp(), cx)
-                    }
-                })
-                .disabled(!ahead),
+                timed_item(name, time)
+                    .on_click(move |_, _, cx| {
+                        if let Some(at) = preset_until(preset, self::now()) {
+                            workspace
+                                .update(cx, |w, cx| w.snooze(&session, at.timestamp(), cx))
+                                .ok();
+                        }
+                    })
+                    .disabled(!ahead),
             )
         })
         .separator();
     let session = session.clone();
-    menu.item(item(workspace, "Custom…", move |w, window, cx| {
-        w.custom_snooze(&session, window, cx)
+    let workspace = workspace.downgrade();
+    menu.item(timed_item("Custom…", None).on_click(move |_, window, cx| {
+        workspace
+            .update(cx, |w, cx| w.custom_snooze(&session, window, cx))
+            .ok();
     }))
 }
 
@@ -2766,6 +2832,21 @@ pub(crate) mod tests {
     use wai_settings::{AppState, SessionGroup, Settings, WorkArea};
 
     use std::time::Duration;
+
+    thread_local! {
+        pub(super) static CLOCK: std::cell::Cell<Option<chrono::DateTime<chrono::Local>>> =
+            const { std::cell::Cell::new(None) };
+    }
+
+    /// Pins the clock the menus and words read to Wed 2030-07-17 at `h:m`, local time.
+    pub(crate) fn pin_clock(h: u32, m: u32) -> chrono::DateTime<chrono::Local> {
+        use chrono::TimeZone as _;
+        let at = chrono::Local
+            .with_ymd_and_hms(2030, 7, 17, h, m, 0)
+            .unwrap();
+        CLOCK.with(|c| c.set(Some(at)));
+        at
+    }
 
     use super::{
         Detail, TurnState, detail, initials, relative_date, short_age, title_weight, words,
@@ -4214,7 +4295,7 @@ pub(crate) mod tests {
         assert!(y_of(open_row(0), cx) > y_of(work_area(0), cx));
     }
 
-    fn request(title: &str, diff: bool, subagent: Option<&str>) -> PermissionRequest {
+    pub(crate) fn request(title: &str, diff: bool, subagent: Option<&str>) -> PermissionRequest {
         PermissionRequest {
             id: 1,
             session: "s".into(),
@@ -4230,7 +4311,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn asking(message: &str) -> wai_agent::QuestionRequest {
+    pub(crate) fn asking(message: &str) -> wai_agent::QuestionRequest {
         wai_agent::QuestionRequest {
             id: 2,
             session: "s".into(),
@@ -4240,7 +4321,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn row_words(ix: usize, cx: &mut VisualTestContext) -> String {
+    pub(crate) fn row_words(ix: usize, cx: &mut VisualTestContext) -> String {
         label(("open-detail", ix), cx).unwrap()
     }
 
@@ -4282,6 +4363,39 @@ pub(crate) mod tests {
             session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
         });
         assert_eq!(row_words(0, cx), "Wants to edit notes.md");
+    }
+
+    #[test]
+    fn inbox_row_reads_wants_to_edit_n_files() {
+        use crate::chat::{ChatItem, ToolItem};
+        use wai_agent::ToolStatus;
+        let diff = |path: &str| wai_agent::FileDiff {
+            path: path.into(),
+            old_text: None,
+            new_text: String::new(),
+        };
+        let tool = |diffs: Vec<wai_agent::FileDiff>| {
+            ChatItem::Tool(ToolItem {
+                id: "t".into(),
+                title: "Edit".into(),
+                kind: "edit".into(),
+                status: ToolStatus::InProgress,
+                text: String::new(),
+                diffs,
+                locations: vec![],
+                first_sight: vec![],
+                expanded: false,
+                subagent: None,
+            })
+        };
+        let mut m = ChatModel::default();
+        m.items.push(tool(vec![diff("a.rs"), diff("b.rs")]));
+        m.on_permission(request("Edit", true, None));
+        assert_eq!(words(&detail(&m, 0)), "Wants to edit 2 files");
+        m.waiting.clear();
+        m.items = vec![tool(vec![diff("src/notes.md")])];
+        m.on_permission(request("Edit", true, None));
+        assert_eq!(words(&detail(&m, 0)), "Wants to edit notes.md");
     }
 
     #[test]
@@ -4477,6 +4591,19 @@ pub(crate) mod tests {
         flags(true, true, cx);
         park(&workspace, 0, Lifecycle::Active, TurnState::Idle, cx);
         assert_eq!(glyph(cx), "Plan written");
+        flags(false, false, cx);
+        session.update(cx, |s, _| {
+            s.model.on_permission(request("Run ls", false, None))
+        });
+        park(&workspace, 0, Lifecycle::Active, TurnState::NeedsYou, cx);
+        assert_eq!(glyph(cx), "Needs you", "an approval keeps the hand");
+        session.update(cx, |s, _| {
+            s.model.waiting.clear();
+            s.model.on_question(asking("Which?"));
+        });
+        park(&workspace, 0, Lifecycle::Active, TurnState::NeedsYou, cx);
+        assert_eq!(glyph(cx), "Question", "a question has its own glyph");
+        session.update(cx, |s, _| s.model.waiting.clear());
         park(&workspace, 0, snoozed(i64::MAX), TurnState::Idle, cx);
         assert_eq!(glyph(cx), "Snoozed");
         park(&workspace, 0, Lifecycle::Done, TurnState::Idle, cx);
@@ -4585,13 +4712,22 @@ pub(crate) mod tests {
         let (_workspace, cx) = with_idle(1, cx);
         open_menu(open_row(0), cx);
         let names = menu_names(cx);
-        let at = |name: &str| names.iter().position(|n| n.starts_with(name)).unwrap();
-        assert!(at("Snooze") < at("Mark as Done"), "{names:?}");
-        assert!(at("Mark as Done") < at("Archive"), "{names:?}");
-        assert!(at("Archive") < at("Open to the Side"), "{names:?}");
-        assert!(at("Open to the Side") < at("Rename"), "{names:?}");
+        assert_eq!(
+            names[..6],
+            [
+                "Snooze",
+                "Mark as Done",
+                "Archive",
+                "",
+                "Open to the Side",
+                "Rename…"
+            ],
+            "{names:?}"
+        );
         assert!(
-            at("Rename") < at("New group with this session"),
+            names[6..]
+                .iter()
+                .any(|n| n == "New group with this session"),
             "{names:?}"
         );
         let shortcut = cx.update(|window, _| window.bindings_for_action(&crate::app::ToggleDone));
@@ -4697,8 +4833,17 @@ pub(crate) mod tests {
     #[gpui_kit::test]
     fn inbox_archive_ends_the_session(cx: &mut TestAppContext) {
         let (workspace, cx) = with_idle(1, cx);
+        let id = workspace.read_with(cx, |w, cx| w.sessions[0].read(cx).id.clone());
+        let listed = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, _| w.history_rows().iter().any(|r| r.id == id))
+        };
+        // A listing from before the session was archived does not hold it yet.
+        workspace.update(cx, |w, _| w.history.retain(|(_, r)| r.id != id));
+        assert!(!listed(&workspace, cx), "History lacks it before");
         menu_item(open_row(0), "Archive", cx);
         assert_eq!(workspace.read_with(cx, |w, _| w.sessions.len()), 0);
+        workspace.update(cx, |w, cx| w.refresh_history(cx));
+        wait_until(cx, "the history", |cx| listed(&workspace, cx));
         press("seg-history", cx);
         assert!(
             label(("history", 0usize), cx).is_some(),
@@ -4709,14 +4854,16 @@ pub(crate) mod tests {
     #[gpui_kit::test]
     fn inbox_close_button_is_named_archive(cx: &mut TestAppContext) {
         let (_workspace, cx) = with_idle(1, cx);
-        let close = cx.update(|window, cx| {
+        let (name, tip) = cx.update(|window, cx| {
             window.render_frame(cx);
-            window
-                .find(("open-close", 0usize))
-                .label()
-                .map(|l| l.to_string())
+            let close = window.find(("open-close", 0usize));
+            (
+                close.label().map(|l| l.to_string()),
+                close.description().map(|d| d.to_string()),
+            )
         });
-        assert_eq!(close.as_deref(), Some("Archive"));
+        assert_eq!(name.as_deref(), Some("Archive"));
+        assert_eq!(tip.as_deref(), Some("Archive"), "the tooltip");
     }
 
     #[gpui_kit::test]
@@ -4764,6 +4911,54 @@ pub(crate) mod tests {
         assert!((before + 3600..=after + 3600).contains(&until), "{until}");
     }
 
+    /// Opens the row menu's Snooze submenu and picks `name`.
+    fn pick_snooze(name: &str, cx: &mut VisualTestContext) {
+        open_menu(open_row(0), cx);
+        click_entry("Snooze", cx);
+        click_entry(name, cx);
+    }
+
+    #[gpui_kit::test]
+    fn inbox_each_snooze_preset_sets_its_own_moment(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        let now = super::tests::pin_clock(10, 0);
+        for (name, preset) in [
+            ("For 1 Hour", Preset::Hour),
+            ("Until This Evening", Preset::Evening),
+            ("Until Tomorrow", Preset::Tomorrow),
+            ("Until Monday", Preset::Monday),
+        ] {
+            park(&workspace, 0, Lifecycle::Active, TurnState::Idle, cx);
+            pick_snooze(name, cx);
+            let Lifecycle::Snoozed { until, .. } = lifecycle_at(&workspace, 0, cx) else {
+                panic!("{name}: not snoozed");
+            };
+            let want = crate::lifecycle::preset_until(preset, now).unwrap();
+            assert_eq!(until, want.timestamp(), "{name}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn inbox_evening_item_is_disabled_from_six_pm(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        super::tests::pin_clock(18, 0);
+        pick_snooze("Until This Evening", cx);
+        assert_eq!(lifecycle_at(&workspace, 0, cx), Lifecycle::Active);
+        // The menu is still there and the other presets still work.
+        click_entry("Until Tomorrow", cx);
+        assert!(matches!(
+            lifecycle_at(&workspace, 0, cx),
+            Lifecycle::Snoozed { .. }
+        ));
+        park(&workspace, 0, Lifecycle::Active, TurnState::Idle, cx);
+        super::tests::pin_clock(17, 59);
+        pick_snooze("Until This Evening", cx);
+        assert!(matches!(
+            lifecycle_at(&workspace, 0, cx),
+            Lifecycle::Snoozed { .. }
+        ));
+    }
+
     #[test]
     fn inbox_evening_is_disabled_from_six_pm() {
         use chrono::TimeZone as _;
@@ -4775,13 +4970,10 @@ pub(crate) mod tests {
         let evening = |now| super::snooze_presets(now)[1];
         assert_eq!(
             evening(at(18, 0)),
-            (Preset::Evening, "Until This Evening 18:00", false)
+            (Preset::Evening, "Until This Evening", Some("18:00"), false)
         );
-        assert_eq!(
-            evening(at(17, 59)),
-            (Preset::Evening, "Until This Evening 18:00", true)
-        );
-        assert!(super::snooze_presets(at(18, 0))[2..].iter().all(|p| p.2));
+        assert!(evening(at(17, 59)).3);
+        assert!(super::snooze_presets(at(18, 0))[2..].iter().all(|p| p.3));
     }
 
     #[gpui_kit::test]
