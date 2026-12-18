@@ -1855,14 +1855,20 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let s = session.read(cx);
+        let status = detail(&s.model, s.changed_files().len());
         let glyph = match s.in_terminal() {
             true => (terminal_glyph(cx).id(("open-terminal", ix)))
                 .aria_label("In the terminal")
                 .test_support()
                 .into_any_element(),
-            false => status_glyph(s.status(), s.model.done, &self.spinning, cx).into_any_element(),
+            false => {
+                let (name, glyph) = row_glyph(&status, s.status(), &self.spinning, cx);
+                (glyph.id(("open-glyph", ix)))
+                    .aria_label(name)
+                    .test_support()
+                    .into_any_element()
+            }
         };
-        let needs = matches!(s.status(), TurnState::NeedsYou);
         let agent = s.agent.clone();
         let title = session_title(s).to_string();
         // ponytail: repainted by the sessions' own ticks, so an idle row's time moves only when
@@ -1875,7 +1881,7 @@ impl Workspace {
         });
         let detail = line_two(
             ("open-detail", ix),
-            detail(&s.model, s.changed_files().len()),
+            status.clone(),
             live_subagents(&s.model),
             cx,
         );
@@ -1913,7 +1919,7 @@ impl Workspace {
                         .text_size(fonts::ui(cx, 13.))
                         .line_height(px(18.))
                         .text_color(fg)
-                        .when(needs, |el| el.font_weight(FontWeight::SEMIBOLD))
+                        .font_weight(title_weight(&status))
                         .child(title.clone()),
                 ),
             })
@@ -2379,6 +2385,63 @@ pub(crate) fn status_glyph(
     }
 }
 
+/// A session row's glyph and its name: the lifecycle and the turn's outcome first (a clock when
+/// Snoozed, an outlined check when Done, a document when a plan is written, a filled check when
+/// finished), else the turn's state.
+pub(crate) fn row_glyph(
+    detail: &Detail,
+    state: &TurnState,
+    spinning: &Entity<Spinning>,
+    cx: &App,
+) -> (&'static str, Div) {
+    let mark = |name, color| Icon::new(name).size(px(11.)).text_color(color);
+    match detail {
+        Detail::Until(_) => (
+            "Snoozed",
+            glyph_box().child(
+                Icon::new(Lucide::Clock)
+                    .size(px(16.))
+                    .text_color(aurora::nevoa(cx)),
+            ),
+        ),
+        Detail::MarkedDone => (
+            "Done",
+            glyph_box().child(
+                Icon::new(Lucide::CircleCheck)
+                    .size(px(16.))
+                    .text_color(aurora::ok(cx)),
+            ),
+        ),
+        Detail::PlanWritten => (
+            "Plan written",
+            ring_glyph(cx).child(mark(Lucide::FileText, aurora::nevoa(cx))),
+        ),
+        Detail::Finished(_) => (
+            "Finished",
+            status_glyph(&TurnState::Idle, true, spinning, cx),
+        ),
+        _ => {
+            let name = match state {
+                TurnState::Working => "Working",
+                TurnState::NeedsYou => "Needs you",
+                TurnState::Error(_) => "Error",
+                TurnState::Idle => "Idle",
+            };
+            (name, status_glyph(state, false, spinning, cx))
+        }
+    }
+}
+
+/// Only a row waiting on an approval or a question has a semibold title.
+pub(crate) fn title_weight(detail: &Detail) -> FontWeight {
+    match detail {
+        Detail::Edit { .. } | Detail::Approval { .. } | Detail::Question { .. } => {
+            FontWeight::SEMIBOLD
+        }
+        _ => FontWeight::NORMAL,
+    }
+}
+
 /// A status glyph's mark on a `fill` disc.
 pub(crate) fn disc_glyph(fill: Hsla, name: Lucide, cx: &App) -> Div {
     let mark = Icon::new(name)
@@ -2603,7 +2666,9 @@ pub(crate) mod tests {
 
     use std::time::Duration;
 
-    use super::{Detail, TurnState, detail, initials, relative_date, short_age, words};
+    use super::{
+        Detail, TurnState, detail, initials, relative_date, short_age, title_weight, words,
+    };
     use crate::agents::RegistryEvent;
     use crate::chat::{ChatModel, ChatSession};
     use crate::lifecycle::Lifecycle;
@@ -4283,5 +4348,71 @@ pub(crate) mod tests {
         let want = crate::lifecycle::row_until(until, chrono::Local::now());
         assert_eq!(row_words(0, cx), want);
         assert!(want.starts_with("Until "));
+    }
+
+    #[gpui_kit::test]
+    fn inbox_each_status_has_its_glyph(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        let glyph = |cx: &mut VisualTestContext| label(("open-glyph", 0usize), cx).unwrap();
+        let flags = |done: bool, plan: bool, cx: &mut VisualTestContext| {
+            session.update(cx, |s, _| {
+                s.model.done = done;
+                s.model.plan_written = plan;
+            });
+        };
+        for (state, name) in [
+            (TurnState::Working, "Working"),
+            (TurnState::NeedsYou, "Needs you"),
+            (TurnState::Error("exit 1".into()), "Error"),
+            (TurnState::Idle, "Idle"),
+        ] {
+            park(&workspace, 0, Lifecycle::Active, state, cx);
+            assert_eq!(glyph(cx), name);
+        }
+        flags(true, false, cx);
+        park(&workspace, 0, Lifecycle::Active, TurnState::Idle, cx);
+        assert_eq!(glyph(cx), "Finished");
+        flags(true, true, cx);
+        park(&workspace, 0, Lifecycle::Active, TurnState::Idle, cx);
+        assert_eq!(glyph(cx), "Plan written");
+        park(&workspace, 0, snoozed(i64::MAX), TurnState::Idle, cx);
+        assert_eq!(glyph(cx), "Snoozed");
+        park(&workspace, 0, Lifecycle::Done, TurnState::Idle, cx);
+        assert_eq!(glyph(cx), "Done");
+    }
+
+    #[test]
+    fn inbox_only_waiting_titles_are_semibold() {
+        use gpui_kit::FontWeight;
+        let mut waiting = ChatModel::default();
+        waiting.on_permission(request("Run ls", false, None));
+        let mut edit = ChatModel::default();
+        edit.on_permission(request("Write", true, None));
+        let mut asking_model = ChatModel::default();
+        asking_model.on_question(asking("Which?"));
+        for m in [&waiting, &edit, &asking_model] {
+            assert_eq!(title_weight(&detail(m, 0)), FontWeight::SEMIBOLD);
+        }
+        let mut errored = ChatModel::default();
+        errored.state = TurnState::Error("exit 1".into());
+        let mut working = ChatModel::default();
+        working.state = TurnState::Working;
+        let mut finished = ChatModel::default();
+        finished.done = true;
+        let mut snoozed_model = ChatModel::default();
+        snoozed_model.lifecycle = Lifecycle::Snoozed { until: 1, at: 0 };
+        let mut done = ChatModel::default();
+        done.lifecycle = Lifecycle::Done;
+        for m in [
+            &errored,
+            &working,
+            &finished,
+            &snoozed_model,
+            &done,
+            &ChatModel::default(),
+        ] {
+            assert_eq!(title_weight(&detail(m, 0)), FontWeight::NORMAL);
+        }
     }
 }

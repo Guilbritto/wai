@@ -477,9 +477,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `sidebar::tests::inbox_each_status_has_its_glyph` (the glyph per `Detail`) and `inbox_only_waiting_titles_are_semibold` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 58 `inbox_` tests pass (no silent deletions)
+- [x] `sidebar::tests::inbox_each_status_has_its_glyph` (the glyph per `Detail`) and `inbox_only_waiting_titles_are_semibold` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 58 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
