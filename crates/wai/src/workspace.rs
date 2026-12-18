@@ -63,6 +63,7 @@ use crate::update::{self, Outcome, UpdateStatus};
 use crate::{aurora, campo};
 
 pub(crate) const CHOOSE_AI: &str = "Choose an AI to start a session.";
+const WAKE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 const SIDEBAR_WIDTH: f32 = 264.;
 const TERMINAL_HEIGHT: f32 = 288.;
 pub const MAX_PANES: usize = 4;
@@ -588,6 +589,16 @@ impl Workspace {
         );
         // Every pane change notifies: a session it hid closes its drawer.
         let drawers = cx.observe_self(|this, cx| this.close_hidden_drawers(cx));
+        // A snoozed session wakes within WAKE_EVERY of its time, by the wall clock.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(WAKE_EVERY).await;
+                if this.update(cx, |this, cx| this.wake_due(cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
             project,
             project_branch: None,
@@ -2803,6 +2814,40 @@ impl Workspace {
         self.close_pane(self.focused_pane, window, cx);
     }
 
+    /// Snoozes `session` until `until`, replacing any snooze it had.
+    pub(crate) fn snooze(
+        &mut self,
+        session: &Entity<ChatSession>,
+        until: i64,
+        cx: &mut Context<Self>,
+    ) {
+        let at = unix_now();
+        session.update(cx, |s, cx| {
+            s.set_lifecycle(Lifecycle::Snoozed { until, at }, cx)
+        });
+    }
+
+    /// Makes `session` active again.
+    pub(crate) fn wake(&mut self, session: &Entity<ChatSession>, cx: &mut Context<Self>) {
+        session.update(cx, |s, cx| s.set_lifecycle(Lifecycle::Active, cx));
+    }
+
+    /// Wakes every session whose snooze time has passed.
+    fn wake_due(&mut self, cx: &mut Context<Self>) {
+        let now = unix_now();
+        let due: Vec<_> = self
+            .sessions
+            .iter()
+            .filter(|s| {
+                matches!(s.read(cx).model.lifecycle, Lifecycle::Snoozed { until, .. } if until <= now)
+            })
+            .cloned()
+            .collect();
+        for session in due {
+            self.wake(&session, cx);
+        }
+    }
+
     /// Done says the session is finished for now: not while it works or waits on an answer.
     pub(crate) fn can_be_done(session: &ChatSession) -> bool {
         !matches!(
@@ -2831,7 +2876,7 @@ impl Workspace {
         let notice = Notification::new()
             .icon(Icon::new(Lucide::CircleCheck).text_color(ok))
             .rounded(px(16.))
-            .content(move |notice, _, cx| {
+            .content(move |_notice, _, cx| {
                 let (session, notice) = (session.clone(), cx.entity());
                 let heading = heading.clone();
                 let note = "A new message makes it active again.";
@@ -11129,5 +11174,40 @@ pub(crate) mod tests {
         assert!(toast_shows("undo", cx), "still there at 4 s");
         pass(2, cx);
         assert!(!toast_shows("undo", cx), "gone after 5 s");
+    }
+
+    /// LIFE-11: a snoozed session whose time has passed is active within a minute; one whose
+    /// time is ahead stays snoozed.
+    #[gpui_kit::test]
+    fn inbox_a_passed_wake_time_wakes_within_a_minute(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        let ahead = Lifecycle::Snoozed {
+            until: unix_now() + 7200,
+            at: unix_now(),
+        };
+        let passed = Lifecycle::Snoozed {
+            until: unix_now() - 5,
+            at: unix_now() - 600,
+        };
+        pane_session(&workspace, 0, cx).update(cx, |s, cx| s.set_lifecycle(passed, cx));
+        pane_session(&workspace, 1, cx).update(cx, |s, cx| s.set_lifecycle(ahead, cx));
+        pass(60, cx);
+        assert_eq!(lifecycle_of(&workspace, "abc", cx), Lifecycle::Active);
+        assert_eq!(lifecycle_of(&workspace, "def", cx), ahead);
+    }
+
+    /// LIFE-12: snoozing a snoozed session again keeps only the new time.
+    #[gpui_kit::test]
+    fn inbox_snoozing_again_replaces_the_time(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        let session = pane_session(&workspace, 1, cx);
+        let first = unix_now() + 3600;
+        let second = unix_now() + 86400;
+        workspace.update(cx, |w, cx| w.snooze(&session, first, cx));
+        workspace.update(cx, |w, cx| w.snooze(&session, second, cx));
+        match lifecycle_of(&workspace, "def", cx) {
+            Lifecycle::Snoozed { until, .. } => assert_eq!(until, second),
+            other => panic!("expected a snooze, got {other:?}"),
+        }
     }
 }

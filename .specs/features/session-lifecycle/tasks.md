@@ -298,9 +298,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `workspace::tests::inbox_a_passed_wake_time_wakes_within_a_minute` (an `until` already behind the wall clock, as after a sleep, is Active once the clock advances 30 s; a future one stays) and `inbox_snoozing_again_replaces_the_time` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 24 `inbox_` tests pass (no silent deletions)
+- [x] `workspace::tests::inbox_a_passed_wake_time_wakes_within_a_minute` (an `until` already behind the wall clock, as after a sleep, is Active once the clock advances 30 s; a future one stays) and `inbox_snoozing_again_replaces_the_time` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 24 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
