@@ -240,7 +240,7 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `**Build**` line passes; T9's ⌘E test exercises the binding
+- [x] `**Build**` line passes; T9's ⌘E test exercises the binding
 
 **Tests**: none
 **Gate**: build

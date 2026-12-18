@@ -35,7 +35,8 @@ actions!(
         ToggleSidebar,
         FilterSessions,
         ToggleBrowser,
-        ToggleDevTools
+        ToggleDevTools,
+        ToggleDone
     ]
 );
 
@@ -96,6 +97,7 @@ fn bind_keys(cx: &mut App) {
         // A session leaves the screen and stays open; R20: an editor closes its active tab.
         ("secondary-w", Box::new(ClosePane), workspace),
         ("secondary-s", Box::new(Save), workspace),
+        ("secondary-e", Box::new(ToggleDone), workspace),
         ("secondary-alt-right", Box::new(FocusNextPane), workspace),
         ("secondary-alt-left", Box::new(FocusPrevPane), workspace),
         ("secondary-1", Box::new(FocusPane(0)), workspace),
