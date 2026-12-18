@@ -2233,18 +2233,22 @@ impl Workspace {
             )
             .when(can_fork_here, |menu| {
                 let (id, cwd) = (id.clone(), cwd.clone());
-                menu.item(item(workspace, "Fork", move |w, window, cx| {
-                    let (agent, id, title) = (agent.clone(), id.clone(), title.clone());
-                    w.fork(agent, id, title, cwd.clone(), window, cx)
-                }))
+                menu.item(
+                    item(workspace, "Fork", move |w, window, cx| {
+                        let (agent, id, title) = (agent.clone(), id.clone(), title.clone());
+                        w.fork(agent, id, title, cwd.clone(), window, cx)
+                    })
+                    .icon(Lucide::GitFork),
+                )
             })
             .when(agent_id == "claude", |menu| {
                 let session = session.clone();
-                menu.item(item(
-                    workspace,
-                    "Continue in terminal",
-                    move |w, window, cx| w.continue_in_terminal(&session, window, cx),
-                ))
+                menu.item(
+                    item(workspace, "Continue in terminal", move |w, window, cx| {
+                        w.continue_in_terminal(&session, window, cx)
+                    })
+                    .icon(Lucide::SquareTerminal),
+                )
             })
             .separator();
         let menu = names
@@ -2254,20 +2258,29 @@ impl Workspace {
             .fold(menu, |menu, (ix, name)| {
                 let id = id.clone();
                 let label = format!("Move to {name}");
-                menu.item(item(workspace, label, move |w, _, cx| {
-                    w.move_to_group(&id, Some(ix), cx)
-                }))
+                menu.item(
+                    item(workspace, label, move |w, _, cx| {
+                        w.move_to_group(&id, Some(ix), cx)
+                    })
+                    .icon(Lucide::FolderInput),
+                )
             });
         let new = id.clone();
-        menu.item(item(
-            workspace,
-            "New group with this session",
-            move |w, window, cx| w.new_group(Some(&new), window, cx),
-        ))
+        menu.item(
+            item(
+                workspace,
+                "New group with this session",
+                move |w, window, cx| w.new_group(Some(&new), window, cx),
+            )
+            .icon(Lucide::FolderPlus),
+        )
         .when(current.is_some(), |menu| {
-            menu.item(item(workspace, "Remove from group", move |w, _, cx| {
-                w.move_to_group(&id, None, cx)
-            }))
+            menu.item(
+                item(workspace, "Remove from group", move |w, _, cx| {
+                    w.move_to_group(&id, None, cx)
+                })
+                .icon(Lucide::FolderMinus),
+            )
         })
     }
 
