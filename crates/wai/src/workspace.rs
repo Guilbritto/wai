@@ -6,6 +6,7 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, h_resizable, resizable_panel, v_flex,
     v_resizable,
@@ -33,6 +34,7 @@ use crate::app::{
     ClosePane, FocusNextPane, FocusPane, FocusPrevPane, NewSession, OpenFolder, OpenSettings, Quit,
     Save, ToggleBrowser, ToggleDevTools, ToggleDone, ToggleTerminal,
 };
+use crate::appearance::colors::Palette;
 use crate::appearance::{self, fonts};
 use crate::browser::{AgentMouse, AgentState, BrowserPane};
 use crate::chat::{
@@ -54,7 +56,7 @@ use crate::search_view::{OpenMatch, SearchView};
 use crate::settings_view::{
     AgentRow, RowStatus, Section, SettingsData, SettingsEvent, SettingsView,
 };
-use crate::sidebar::{GROUP_COLORS, SidebarTab, canonical};
+use crate::sidebar::{self, GROUP_COLORS, SidebarTab, canonical};
 use crate::terminal_view;
 use crate::terminals::TerminalTab;
 use crate::update::{self, Outcome, UpdateStatus};
@@ -2809,14 +2811,67 @@ impl Workspace {
         )
     }
 
-    /// Puts `session` in Done.
+    /// Puts `session` in Done and offers Undo in a toast, which restores the lifecycle it had
+    /// unless that changed again since.
     pub(crate) fn mark_done(
         &mut self,
         session: &Entity<ChatSession>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (before, title) = {
+            let s = session.read(cx);
+            (s.model.lifecycle, sidebar::session_title(s).to_string())
+        };
         session.update(cx, |s, cx| s.set_lifecycle(Lifecycle::Done, cx));
+        let rev = session.read(cx).model.lifecycle_rev;
+        let session = session.downgrade();
+        let ok = Palette::global(cx).ok;
+        let heading = format!("Marked as done: {title}");
+        let notice = Notification::new()
+            .icon(Icon::new(Lucide::CircleCheck).text_color(ok))
+            .rounded(px(16.))
+            .content(move |notice, _, cx| {
+                let (session, notice) = (session.clone(), cx.entity());
+                let heading = heading.clone();
+                let note = "A new message makes it active again.";
+                v_flex()
+                    .child(
+                        div()
+                            .id("undo-heading")
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .aria_label(heading.clone())
+                            .test_support()
+                            .child(heading),
+                    )
+                    .child(
+                        div()
+                            .id("undo-note")
+                            .text_sm()
+                            .aria_label(note)
+                            .test_support()
+                            .child(note),
+                    )
+                    .child(
+                        div()
+                            .pt(px(8.))
+                            .child(Button::new("undo").label("Undo").on_click(
+                                move |_, window, cx| {
+                                    session
+                                        .update(cx, |s, cx| {
+                                            if s.model.lifecycle_rev == rev {
+                                                s.set_lifecycle(before, cx);
+                                            }
+                                        })
+                                        .ok();
+                                    notice.update(cx, |n, cx| n.dismiss(window, cx));
+                                },
+                            )),
+                    )
+                    .into_any_element()
+            });
+        window.push_notification(notice, cx);
     }
 
     /// ⌘E: the focused pane's session goes to Done, or from Done back to Active; one that works
@@ -5477,6 +5532,7 @@ pub(crate) mod tests {
     use crate::ext_sessions;
     use crate::notify;
     use crate::sidebar::canonical;
+    use crate::sidebar::tests::label;
 
     pub(crate) fn open(
         cx: &mut TestAppContext,
@@ -10989,5 +11045,89 @@ pub(crate) mod tests {
         assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Done);
         cx.simulate_keystrokes("secondary-e");
         assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Active);
+    }
+
+    /// Pane 1's session is named "Login fix"; ⌘E marks it done.
+    fn marked_done(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        let session = pane_session(&workspace, 1, cx);
+        session.update(cx, |s, _| s.model.name = Some("Login fix".into()));
+        cx.simulate_keystrokes("secondary-e");
+        (workspace, cx)
+    }
+
+    /// Lets `secs` of the toast list's 50 ms clock pass.
+    fn pass(secs: u64, cx: &mut VisualTestContext) {
+        for _ in 0..secs * 20 {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+    }
+
+    fn toast_shows(id: &str, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(id.to_string()).is_some()
+        })
+    }
+
+    /// LIFE-17: the toast names the session, says a message reactivates it, and offers Undo.
+    #[gpui_kit::test]
+    fn inbox_marking_done_shows_the_undo_toast(cx: &mut TestAppContext) {
+        let (_workspace, cx) = marked_done(cx);
+        assert_eq!(
+            label("undo-heading", cx).as_deref(),
+            Some("Marked as done: Login fix")
+        );
+        assert_eq!(
+            label("undo-note", cx).as_deref(),
+            Some("A new message makes it active again.")
+        );
+        assert!(toast_shows("undo", cx));
+    }
+
+    /// LIFE-18: Undo puts back what the session was, a snooze with its same wake time.
+    #[gpui_kit::test]
+    fn inbox_undo_restores_the_previous_lifecycle(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        let parked = Lifecycle::Snoozed {
+            until: unix_now() + 7200,
+            at: unix_now() - 60,
+        };
+        let session = pane_session(&workspace, 1, cx);
+        session.update(cx, |s, cx| s.set_lifecycle(parked, cx));
+        cx.simulate_keystrokes("secondary-e");
+        assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Done);
+        pass(1, cx);
+        click("undo", cx);
+        assert_eq!(lifecycle_of(&workspace, "def", cx), parked);
+    }
+
+    /// LIFE-19: Undo after the lifecycle changed again leaves the session as it is.
+    #[gpui_kit::test]
+    fn inbox_a_stale_undo_does_nothing(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        let parked = Lifecycle::Snoozed {
+            until: unix_now() + 7200,
+            at: unix_now() - 60,
+        };
+        let session = pane_session(&workspace, 1, cx);
+        session.update(cx, |s, cx| s.set_lifecycle(parked, cx));
+        cx.simulate_keystrokes("secondary-e");
+        cx.simulate_keystrokes("secondary-e");
+        assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Active);
+        pass(1, cx);
+        click("undo", cx);
+        assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Active);
+    }
+
+    /// LIFE-20: the toast closes itself 5 s after it appears.
+    #[gpui_kit::test]
+    fn inbox_the_undo_toast_closes_after_5s(cx: &mut TestAppContext) {
+        let (_workspace, cx) = marked_done(cx);
+        pass(4, cx);
+        assert!(toast_shows("undo", cx), "still there at 4 s");
+        pass(2, cx);
+        assert!(!toast_shows("undo", cx), "gone after 5 s");
     }
 }

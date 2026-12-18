@@ -278,9 +278,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `workspace::tests::inbox_marking_done_shows_the_undo_toast`, `inbox_undo_restores_the_previous_lifecycle` (a snooze comes back with its same `until`), `inbox_a_stale_undo_does_nothing` and `inbox_the_undo_toast_closes_after_5s` (clock advanced 5 s) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 22 `inbox_` tests pass (no silent deletions)
+- [x] `workspace::tests::inbox_marking_done_shows_the_undo_toast`, `inbox_undo_restores_the_previous_lifecycle` (a snooze comes back with its same `until`), `inbox_a_stale_undo_does_nothing` and `inbox_the_undo_toast_closes_after_5s` (clock advanced 5 s) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 22 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
