@@ -200,6 +200,8 @@ pub struct ExtPanel {
     ext_name: SharedString,
     /// `None` until the extension renders. Parsed once per render, off the main thread.
     pub(crate) tree: Option<Result<Rc<Node>, TooLarge>>,
+    /// Every spinner node's spinner, made at the first one.
+    spinning: Option<Entity<Spinning>>,
     /// What was typed and the placeholder shown, per input id. Kept across renders while the id
     /// stays an input.
     pub(crate) inputs: HashMap<String, (Field, Arc<str>)>,
@@ -237,11 +239,22 @@ pub struct ExtPanel {
 impl EventEmitter<PanelAction> for ExtPanel {}
 impl EventEmitter<PanelKey> for ExtPanel {}
 
+/// A spinner node as a view of its own: each frame of its turn redraws only it, not the panel
+/// and its lists. One serves every node; each sits under its node's own id.
+struct Spinning;
+
+impl Render for Spinning {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        Spinner::new().small().color(campo::violet(cx))
+    }
+}
+
 impl ExtPanel {
     pub fn new(ext_name: SharedString) -> Self {
         Self {
             ext_name,
             tree: None,
+            spinning: None,
             inputs: HashMap::new(),
             values: HashMap::new(),
             initials: HashMap::new(),
@@ -1967,9 +1980,10 @@ impl ExtPanel {
                 }
             }
             Node::Spinner(label) => h_flex()
+                .id(("panel-spinner", k))
                 .gap_2()
                 .items_center()
-                .child(Spinner::new().small().color(violet))
+                .child((self.spinning.get_or_insert_with(|| cx.new(|_| Spinning))).clone())
                 .children(label.as_ref().map(|l| {
                     div()
                         .text_sm()
