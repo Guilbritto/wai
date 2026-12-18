@@ -441,6 +441,20 @@ pub struct Workspace {
     _subscriptions: Vec<Subscription>,
 }
 
+/// `event/session_state` for `s`: its status and lifecycle.
+fn session_state_event(s: &ChatSession) -> HostEvent {
+    HostEvent::SessionState {
+        agent: s.agent.clone(),
+        session: s.id.clone(),
+        state: state_name(s.status()).into(),
+        lifecycle: lifecycle::name(&s.model.lifecycle).into(),
+        snoozed_until: match s.model.lifecycle {
+            Lifecycle::Snoozed { until, .. } => Some(until),
+            _ => None,
+        },
+    }
+}
+
 impl Workspace {
     pub fn new(
         project: PathBuf,
@@ -1600,19 +1614,12 @@ impl Workspace {
                 }
                 ChatEvent::Clear => return this.clear_session(session, window, cx),
                 ChatEvent::StateChanged => {
-                    let s = session.read(cx);
-                    this.ext_host.read(cx).broadcast(HostEvent::SessionState {
-                        agent: s.agent.clone(),
-                        session: s.id.clone(),
-                        state: state_name(s.status()).into(),
-                        lifecycle: lifecycle::name(&s.model.lifecycle).into(),
-                        snoozed_until: match s.model.lifecycle {
-                            Lifecycle::Snoozed { until, .. } => Some(until),
-                            _ => None,
-                        },
-                    });
+                    let event = session_state_event(session.read(cx));
+                    this.ext_host.read(cx).broadcast(event);
                 }
                 ChatEvent::LifecycleChanged => {
+                    let event = session_state_event(session.read(cx));
+                    this.ext_host.read(cx).broadcast(event);
                     this.save_state(cx);
                     return cx.notify();
                 }
@@ -2258,6 +2265,28 @@ impl Workspace {
         self.sync_drafts(cx);
     }
 
+    /// `sessions/list`: one entry per open session.
+    fn listed_sessions(&self, cx: &gpui_kit::App) -> Vec<serde_json::Value> {
+        (self.sessions.iter())
+            .map(|session| {
+                let hidden = self.is_hidden(session);
+                let s = session.read(cx);
+                let mut entry = json!({
+                    "agent": s.agent,
+                    "session": s.id,
+                    "title": s.model.named_title(),
+                    "state": state_name(s.status()),
+                    "hidden": hidden,
+                    "lifecycle": lifecycle::name(&s.model.lifecycle),
+                });
+                if let Lifecycle::Snoozed { until, .. } = s.model.lifecycle {
+                    entry["snoozed_until"] = json!(until);
+                }
+                entry
+            })
+            .collect()
+    }
+
     /// R51: an extension's session request, already checked against its permissions.
     fn session_call(
         &mut self,
@@ -2267,20 +2296,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match call {
-            ExtEvent::ListSessions { reply } => {
-                let sessions = self.sessions.iter().map(|session| {
-                    let hidden = self.is_hidden(session);
-                    let s = session.read(cx);
-                    json!({
-                        "agent": s.agent,
-                        "session": s.id,
-                        "title": s.model.named_title(),
-                        "state": state_name(s.status()),
-                        "hidden": hidden,
-                    })
-                });
-                reply.send(Ok(sessions.collect()));
-            }
+            ExtEvent::ListSessions { reply } => reply.send(Ok(self.listed_sessions(cx).into())),
             ExtEvent::OpenSession {
                 agent,
                 prompt,
@@ -11409,5 +11425,80 @@ pub(crate) mod tests {
         cx.simulate_keystrokes("escape");
         assert!(!custom_dialog_open(cx));
         assert_eq!(lifecycle_of(&workspace, "def", cx), Lifecycle::Active);
+    }
+
+    /// The `event/session_state` events sent for session `id`: `(lifecycle, snoozed_until)`.
+    fn lifecycle_events(
+        workspace: &Entity<Workspace>,
+        id: &str,
+        cx: &mut VisualTestContext,
+    ) -> Vec<(String, Option<i64>)> {
+        sent(workspace, cx)
+            .into_iter()
+            .filter_map(|e| match e {
+                HostEvent::SessionState {
+                    session,
+                    lifecycle,
+                    snoozed_until,
+                    ..
+                } if session == id => Some((lifecycle, snoozed_until)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// LIFE-78: each lifecycle change sends `event/session_state` for that session, with the
+    /// new lifecycle and, only while snoozed, the wake time.
+    #[gpui_kit::test]
+    fn inbox_a_lifecycle_change_reaches_extensions(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        let session = pane_session(&workspace, 1, cx);
+        let until = unix_now() + 3600;
+        workspace.update(cx, |w, cx| w.snooze(&session, until, cx));
+        assert_eq!(
+            lifecycle_events(&workspace, "def", cx).last(),
+            Some(&("snoozed".to_string(), Some(until)))
+        );
+        cx.simulate_keystrokes("secondary-e");
+        assert_eq!(
+            lifecycle_events(&workspace, "def", cx).last(),
+            Some(&("done".to_string(), None))
+        );
+        cx.simulate_keystrokes("secondary-e");
+        assert_eq!(
+            lifecycle_events(&workspace, "def", cx).last(),
+            Some(&("active".to_string(), None))
+        );
+        // The untouched session never reports anything but active.
+        assert!(
+            (lifecycle_events(&workspace, "abc", cx).iter())
+                .all(|e| *e == ("active".to_string(), None))
+        );
+    }
+
+    /// LIFE-79: each `sessions/list` entry carries `lifecycle` and, while snoozed, `snoozed_until`.
+    #[gpui_kit::test]
+    fn inbox_sessions_list_carries_lifecycle(cx: &mut TestAppContext) {
+        let (workspace, cx) = two_idle_panes(cx);
+        let session = pane_session(&workspace, 1, cx);
+        let until = unix_now() + 3600;
+        workspace.update(cx, |w, cx| w.snooze(&session, until, cx));
+        let listed = workspace.read_with(cx, |w, cx| w.listed_sessions(cx));
+        let entry = |id: &str| {
+            listed
+                .iter()
+                .find(|e| e["session"] == id)
+                .unwrap_or_else(|| panic!("{id} is listed"))
+                .clone()
+        };
+        assert_eq!(entry("def")["lifecycle"], "snoozed");
+        assert_eq!(entry("def")["snoozed_until"], until);
+        assert_eq!(entry("abc")["lifecycle"], "active");
+        assert!(entry("abc").get("snoozed_until").is_none());
+        cx.simulate_keystrokes("secondary-e");
+        let listed = workspace.read_with(cx, |w, cx| w.listed_sessions(cx));
+        let done = listed.iter().find(|e| e["session"] == "def").unwrap();
+        assert_eq!(done["lifecycle"], "done");
+        assert!(done.get("snoozed_until").is_none());
     }
 }

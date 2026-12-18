@@ -398,9 +398,9 @@ T27 → T28
 
 **Done when**:
 
-- [ ] `workspace::tests::inbox_a_lifecycle_change_reaches_extensions` and `inbox_sessions_list_carries_lifecycle` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 31 `inbox_` tests pass (no silent deletions)
+- [x] `workspace::tests::inbox_a_lifecycle_change_reaches_extensions` and `inbox_sessions_list_carries_lifecycle` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 31 `inbox_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
