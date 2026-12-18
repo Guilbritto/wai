@@ -1,14 +1,14 @@
 # session-lifecycle proofs
 
-**HEAD**: 564c1f1
+**HEAD**: 1097278
 **Tree**: clean
 **Shell**: /bin/sh
-**Result**: 79 pass, 4 fail
+**Result**: 85 pass, 4 fail
 
 | Check | Proof | Result |
 | --- | --- | --- |
-| C1 | `browser captures/r01-inbox-light.running.png` | **not judged** (screens.md) |
-| C2 | `browser captures/r01-inbox-dark.running.png` | **not judged** (screens.md) |
+| C1 | `browser captures/r01-inbox-light.running.png` | **diverges** (screens.md) |
+| C2 | `browser captures/r01-inbox-dark.running.png` | **diverges** (screens.md) |
 | C3 | `run wai / sidebar::tests::inbox_a_snoozed_session_lists_in_snoozed ... ok` | pass |
 | C4 | `run wai / sidebar::tests::inbox_a_done_session_lists_in_done ... ok` | pass |
 | C5 | `run wai / sidebar::tests::inbox_needs_you_holds_approvals_questions_and_errors ... ok` | pass |
@@ -34,7 +34,7 @@
 | C25 | `run wai / sidebar::tests::inbox_snooze_submenu_lists_the_presets ... ok` | pass |
 | C26 | `run wai / sidebar::tests::inbox_picking_for_one_hour_snoozes_sixty_minutes ... ok` | pass |
 | C27 | `run wai / lifecycle::tests::evening_is_six_pm_today ... ok` | pass |
-| C28 | `run wai / sidebar::tests::inbox_evening_is_disabled_from_six_pm ... ok` | pass |
+| C28 | `run wai / sidebar::tests::inbox_evening_item_is_disabled_from_six_pm ... ok` | pass |
 | C29 | `run wai / lifecycle::tests::tomorrow_is_nine_am_next_day ... ok` | pass |
 | C30 | `run wai / lifecycle::tests::monday_is_next_monday_nine_am ... ok` | pass |
 | C31 | `run wai / sidebar::tests::inbox_snoozed_row_reads_until ... ok` | pass |
@@ -45,8 +45,8 @@
 | C36 | `run wai / chat::model::tests::inbox_a_message_wakes_a_snooze ... ok` | pass |
 | C37 | `run wai / chat::model::tests::inbox_a_turn_end_keeps_the_snooze ... ok` | pass |
 | C38 | `run wai / sidebar::tests::inbox_snooze_is_disabled_while_waiting ... ok` | pass |
-| C39 | `browser captures/r01-snoozed-light.running.png` | **not judged** (screens.md) |
-| C40 | `browser captures/r01-snoozed-dark.running.png` | **not judged** (screens.md) |
+| C39 | `browser captures/r01-snoozed-light.running.png` | **diverges** (screens.md) |
+| C40 | `browser captures/r01-snoozed-dark.running.png` | **diverges** (screens.md) |
 | C41 | `run wai / topbar::tests::inbox_topbar_reads_snoozed_until ... ok` | pass |
 | C42 | `run wai / agents_view::tests::inbox_inspector_shows_the_snooze ... ok` | pass |
 | C43 | `run wai / chat::view::tests::inbox_snoozed_composer_placeholder ... ok` | pass |
@@ -76,9 +76,15 @@
 | C67 | `run wai / sidebar::tests::inbox_only_waiting_titles_are_semibold ... ok` | pass |
 | C68 | `run wai / topbar::tests::inbox_topbar_reads_the_row_words ... ok` | pass |
 | C69 | `run wai / topbar::tests::inbox_topbar_reads_marked_as_done ... ok` | pass |
+| C82 | `run wai / sidebar::tests::inbox_row_reads_wants_to_edit_n_files ... ok` | pass |
+| C85 | `run wai / sidebar::tests::inbox_row_under_an_open_menu_has_an_outline ... ok` | pass |
+| C86 | `run wai / sidebar::tests::inbox_row_menu_highlight_is_boreal ... ok` | pass |
+| C87 | `run wai / sidebar::tests::inbox_row_names_the_agent_by_its_display_name ... ok` | pass |
 | C70 | `run wai / agents_view::tests::inbox_why_it_needs_you_for_a_question ... ok` | pass |
 | C71 | `run wai / agents_view::tests::inbox_why_it_needs_you_shows_the_error ... ok` | pass |
 | C72 | `run wai / agents_view::tests::inbox_no_why_section_without_a_wait ... ok` | pass |
+| C83 | `run wai / agents_view::tests::inbox_inspector_lists_only_this_sessions_agents ... ok` | pass |
+| C84 | `run wai / agents_view::tests::inbox_snoozed_inspector_shows_only_snoozed ... ok` | pass |
 | C73 | `run wai / workspace::tests::inbox_custom_snooze_opens_prefilled ... ok` | pass |
 | C74 | `run wai / workspace::tests::inbox_custom_snooze_disables_a_moment_under_a_minute ... ok` | pass |
 | C75 | `run wai / workspace::tests::inbox_custom_snooze_applies_the_moment ... ok` | pass |
@@ -96,39 +102,39 @@
 `Run wai` - exit 0
 
 ```
-test workspace::tests::inbox_custom_snooze_opens_prefilled ... ok
 test workspace::tests::inbox_custom_snooze_disables_a_moment_under_a_minute ... ok
 test workspace::tests::inbox_lifecycle_survives_a_relaunch ... ok
 test workspace::tests::inbox_marking_done_shows_the_undo_toast ... ok
 test workspace::tests::inbox_sessions_list_carries_lifecycle ... ok
 test workspace::tests::inbox_snoozing_again_replaces_the_time ... ok
+test workspace::tests::inbox_undo_toast_is_wide_with_the_inspector_open ... ok
 test workspace::tests::inbox_undo_restores_the_previous_lifecycle ... ok
 test workspace::tests::inbox_the_undo_toast_closes_after_5s ... ok
 
-test result: ok. 96 passed; 0 failed; 0 ignored; 0 measured; 1021 filtered out; finished in 7.22s
+test result: ok. 106 passed; 0 failed; 0 ignored; 0 measured; 1020 filtered out; finished in 7.22s
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.71s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.48s
    Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/session-lifecycle/crates/wai)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.04s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.02s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 
 `Run ext` - exit 0
 
 ```
+test panel_icon_and_location ... ok
 test template_typos_rejected ... ok
-test sync_files_refuse_parent_and_absolute_paths ... ok
-test sync_files_need_api_1_23 ... ok
 test first_party_manifests_validate ... ok
 test unknown_fields_and_permissions_rejected ... ok
-test panel_icon_and_location ... ok
+test sync_files_need_api_1_23 ... ok
+test sync_files_refuse_parent_and_absolute_paths ... ok
 test required_plugins_are_checked ... ok
 test first_party_extensions_have_their_docs ... ok
 test api_versions ... ok
 
 test result: ok. 39 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s
      Running tests/host.rs (target/debug/deps/host-177a1ece7ccfac9f)
      Running tests/manifest.rs (target/debug/deps/manifest-94ba1b2533b13c21)
 ```
