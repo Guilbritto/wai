@@ -107,10 +107,10 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `chat::edits::tests::rev_diff_rows_number_from_the_given_line` passes (first line 1 gives 1, 2, 3…; first line 58 gives 58, 59, 60…; removed rows take no new number)
-- [ ] The existing `chat::permission::` and `chat::edits::` tests pass unchanged
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_ chat::permission chat::edits`
-- [ ] Test count: 1 `rev_` test passes (no silent deletions)
+- [x] `chat::edits::tests::rev_diff_rows_number_from_the_given_line` passes (first line 1 gives 1, 2, 3…; first line 58 gives 58, 59, 60…; removed rows take no new number)
+- [x] The existing `chat::permission::` and `chat::edits::` tests pass unchanged
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_ chat::permission chat::edits`
+- [x] Test count: 1 `rev_` test passes (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
@@ -942,7 +942,7 @@ Proof: `grep -q "Review button" docs/design-system.md && grep -q "Review diff" d
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** none
+**Dispatched:** batch 1 (Phase 1, T1-T6) from f9977a6, 2026-12-19
 **Walked:** not yet. wai is a native GPUI window, so no browser reaches it; the states the captures draw come from the screenshot build (T30), and the gestures are driven by the window tests in `Run wai`.
 
 ---

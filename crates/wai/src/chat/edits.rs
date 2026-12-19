@@ -46,6 +46,64 @@ pub const CHANGED: &str = "File changed since this edit — open it to compare";
 /// R34.
 pub const EXISTED: &str = "Can't revert: the file existed before this edit.";
 
+/// A row of the shown diff: the hunk headers become gaps, each line gets its number.
+pub(crate) enum DiffRow {
+    /// Lines of the file are skipped here.
+    Gap,
+    Line {
+        /// The old line number of a removal, else the new one.
+        number: usize,
+        sign: char,
+        text: SharedString,
+    },
+}
+
+/// `@@ -a,b +c,d @@` as `(a, c)`.
+pub(crate) fn hunk_start(header: &str) -> Option<(usize, usize)> {
+    let mut parts = header.split_whitespace().skip(1);
+    let start = |part: Option<&str>, sign: char| {
+        let n = part?.strip_prefix(sign)?;
+        n.split(',').next()?.parse().ok()
+    };
+    Some((start(parts.next(), '-')?, start(parts.next(), '+')?))
+}
+
+/// `first` is the number of the file's first line: lines before any hunk header start there,
+/// and a header's numbers count from it (`1` leaves Git's own numbers).
+pub(crate) fn diff_rows(lines: &[SharedString], first: usize) -> Vec<DiffRow> {
+    let (mut old, mut new) = (first, first);
+    let mut rows = Vec::new();
+    for line in lines {
+        if let Some((o, n)) = line.starts_with("@@").then(|| hunk_start(line)).flatten() {
+            (old, new) = (o.max(1) + first - 1, n.max(1) + first - 1);
+            if !rows.is_empty() {
+                rows.push(DiffRow::Gap);
+            }
+            continue;
+        }
+        let mut chars = line.chars();
+        let sign = chars.next().unwrap_or(' ');
+        let text: SharedString = chars.as_str().to_string().into();
+        let number = match sign {
+            '-' => {
+                old += 1;
+                old - 1
+            }
+            '+' => {
+                new += 1;
+                new - 1
+            }
+            _ => {
+                old += 1;
+                new += 1;
+                new - 1
+            }
+        };
+        rows.push(DiffRow::Line { number, sign, text });
+    }
+    rows
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffLine {
     /// A hunk header (`@@ -1,2 +1,2 @@`) or a ` `/`+`/`-` line.
@@ -336,7 +394,7 @@ fn as_shown(now: &str, old: &str, new: &str) -> Option<Undo> {
 /// and that occurrence starts and ends on line boundaries: at the start of `hay` or after a `\n`,
 /// at its end or before a `\n`. A needle that itself begins (ends) with `\n` is on a boundary at
 /// that side.
-fn only_on_lines(hay: &str, needle: &str) -> Option<usize> {
+pub(crate) fn only_on_lines(hay: &str, needle: &str) -> Option<usize> {
     if needle.is_empty() {
         return None;
     }
@@ -1021,5 +1079,33 @@ mod tests {
         assert_eq!(first_changed_line("", "new\n"), 1);
         // Lines removed at the end: the last line there is.
         assert_eq!(first_changed_line("a\nb\nc\n", "a\n"), 1);
+    }
+
+    #[test]
+    fn rev_diff_rows_number_from_the_given_line() {
+        use super::{DiffRow, diff_rows};
+        let lines = |l: &[&str]| l.iter().map(|s| s.to_string().into()).collect::<Vec<_>>();
+        let numbers = |rows: Vec<DiffRow>| -> Vec<(usize, char)> {
+            rows.into_iter()
+                .filter_map(|r| match r {
+                    DiffRow::Line { number, sign, .. } => Some((number, sign)),
+                    DiffRow::Gap => None,
+                })
+                .collect()
+        };
+        let body = lines(&[" a", "-x", "+b", "+c", " d"]);
+        // The removed line takes the old number; it does not advance the new ones.
+        assert_eq!(
+            numbers(diff_rows(&body, 1)),
+            [(1, ' '), (2, '-'), (2, '+'), (3, '+'), (4, ' ')]
+        );
+        assert_eq!(
+            numbers(diff_rows(&body, 58)),
+            [(58, ' '), (59, '-'), (59, '+'), (60, '+'), (61, ' ')]
+        );
+        // A hunk header counts from the first line too: its line 1 is the given one.
+        let hunk = lines(&["@@ -1,2 +1,2 @@", " a", "+b"]);
+        assert_eq!(numbers(diff_rows(&hunk, 58)), [(58, ' '), (59, '+')]);
+        assert_eq!(numbers(diff_rows(&hunk, 1)), [(1, ' '), (2, '+')]);
     }
 }

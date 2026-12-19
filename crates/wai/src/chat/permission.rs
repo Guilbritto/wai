@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_agent::{ChoiceKind, FileDiff, PermissionChoice, PermissionRequest};
 
-use super::edits::{DiffLine, bounded_diff};
+use super::edits::{DiffLine, DiffRow, bounded_diff, diff_rows};
 use super::render::boxed_line;
 use crate::appearance::fonts;
 use crate::aurora;
@@ -43,62 +43,6 @@ pub struct DiffView {
     removed: usize,
 }
 
-/// A row of the shown diff: the hunk headers become gaps, each line gets its number.
-enum DiffRow {
-    /// Lines of the file are skipped here.
-    Gap,
-    Line {
-        /// The old line number of a removal, else the new one.
-        number: usize,
-        sign: char,
-        text: SharedString,
-    },
-}
-
-/// `@@ -a,b +c,d @@` as `(a, c)`.
-fn hunk_start(header: &str) -> Option<(usize, usize)> {
-    let mut parts = header.split_whitespace().skip(1);
-    let start = |part: Option<&str>, sign: char| {
-        let n = part?.strip_prefix(sign)?;
-        n.split(',').next()?.parse().ok()
-    };
-    Some((start(parts.next(), '-')?, start(parts.next(), '+')?))
-}
-
-fn diff_rows(lines: &[SharedString]) -> Vec<DiffRow> {
-    let (mut old, mut new) = (1, 1);
-    let mut rows = Vec::new();
-    for line in lines {
-        if let Some((o, n)) = line.starts_with("@@").then(|| hunk_start(line)).flatten() {
-            (old, new) = (o.max(1), n.max(1));
-            if !rows.is_empty() {
-                rows.push(DiffRow::Gap);
-            }
-            continue;
-        }
-        let mut chars = line.chars();
-        let sign = chars.next().unwrap_or(' ');
-        let text: SharedString = chars.as_str().to_string().into();
-        let number = match sign {
-            '-' => {
-                old += 1;
-                old - 1
-            }
-            '+' => {
-                new += 1;
-                new - 1
-            }
-            _ => {
-                old += 1;
-                new += 1;
-                new - 1
-            }
-        };
-        rows.push(DiffRow::Line { number, sign, text });
-    }
-    rows
-}
-
 impl DiffView {
     /// The path shows relative to `cwd`, the session's folder, when it is inside; `line` is
     /// where Open puts the caret.
@@ -127,7 +71,7 @@ impl DiffView {
             removed,
             at: (diff.path.clone(), line),
             label: wai_settings::shown(diff.path.strip_prefix(cwd).unwrap_or(&diff.path)).into(),
-            rows: diff_rows(&lines),
+            rows: diff_rows(&lines, 1),
             truncated,
         }
     }
