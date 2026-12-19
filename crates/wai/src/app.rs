@@ -35,6 +35,7 @@ actions!(
         ToggleSidebar,
         FilterSessions,
         ToggleBrowser,
+        ToggleReview,
         ToggleDevTools,
         ToggleDone
     ]
@@ -108,6 +109,7 @@ fn bind_keys(cx: &mut App) {
         ("secondary-shift-p", Box::new(OpenPalette), workspace),
         ("secondary-,", Box::new(OpenSettings), workspace),
         ("secondary-k", Box::new(FilterSessions), workspace),
+        ("secondary-alt-r", Box::new(ToggleReview), workspace),
         // The prompt box lets Escape through (it has nothing to clear).
         ("escape", Box::new(CancelTurn), Some("ChatSession")),
         (paste, Box::new(Paste), Some("Terminal")),
