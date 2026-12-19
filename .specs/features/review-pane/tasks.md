@@ -935,6 +935,15 @@ Proof: run wai | workspace::tests::rev_open_file_to_see_all_opens_the_editor ...
 **C75** - `docs/design-system.md` lists the Review button in the capsule and describes the review diff, the comment box, the comment card and the review footer (REV-75, AC 1)
 Proof: `grep -q "Review button" docs/design-system.md && grep -q "Review diff" docs/design-system.md && grep -q "Comment box" docs/design-system.md && grep -q "Comment card" docs/design-system.md && grep -q "Review footer" docs/design-system.md`
 
+**C76** - With 4 panes and the editor in the last unfocused one, Review takes the pane before it (REV-76, AC 15)
+Proof: run wai | workspace::tests::rev_review_takes_an_empty_pane_then_a_new_one_then_the_last_unfocused ... ok
+
+**C77** - The Discard question reads "They are deleted and not sent." under its title (REV-77, AC 13)
+Proof: run wai | workspace::tests::rev_discard_asks_with_the_count ... ok
+
+**C78** - One file over the 300 reads "1 more file not shown" (REV-78, AC 7)
+Proof: run wai | review::diff::tests::rev_layout_says_more_files_not_shown ... ok
+
 ---
 
 ## Handoff

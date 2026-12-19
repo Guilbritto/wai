@@ -91,6 +91,7 @@ wai shows an agent's edits only inside the transcript, turn by turn, with no vie
 12. WHILE Review is open on an Active session that is neither working nor waiting on the user, and its tab lists N files (N ≥ 1), the activity viewer SHALL read "Reviewing N changed files", or "Reviewing 1 changed file" (REV-12)
 13. WHILE the session under review is working, waits on the user or is in error, the activity viewer SHALL show the session's own words (REV-13)
 14. WHEN the user hides "Review" in the toolbar's hide menu THEN the toolbar SHALL not show the Review button, and ⌘⌥R SHALL still toggle Review (REV-14)
+15. IF the last pane that is not the focused one is the editor's THEN Review SHALL take the last pane that is neither the focused one nor the editor's (REV-76)
 
 **Independent Test**: With a fake-agent session open, press ⌘⌥R: Review opens to its right, the button is pressed; press ⌘⌥R again: it closes.
 
@@ -184,6 +185,7 @@ wai shows an agent's edits only inside the transcript, turn by turn, with no vie
 10. WHEN the user clicks Discard THEN wai SHALL ask "Discard N comments?" (or "Discard 1 comment?") with "Cancel" and "Discard" (REV-66)
 11. WHEN the user confirms Discard THEN wai SHALL delete the session's comments (REV-67)
 12. WHEN the user clicks Send twice quickly THEN wai SHALL send one message (REV-68)
+13. The Discard question SHALL read "They are deleted and not sent." under its title (REV-77)
 
 **Independent Test**: Add two comments in two files, click Send: the fake agent receives one prompt with both blocks in path order, and the footer goes away.
 
@@ -203,6 +205,7 @@ wai shows an agent's edits only inside the transcript, turn by turn, with no vie
 4. WHEN a file was deleted THEN Review SHALL show all its lines as removed (REV-72)
 5. WHEN a file was renamed THEN its header SHALL read "<old path> → <new path>" (REV-73)
 6. WHEN the user clicks "Open file to see all" THEN wai SHALL open the file in the editor pane (REV-74)
+7. IF a tab lists 301 files THEN the line under the last file SHALL read "1 more file not shown" (REV-78)
 
 **Independent Test**: A repository with a 3,000-line change, a PNG, a renamed file and a deleted file shows each as listed.
 
@@ -327,8 +330,11 @@ wai shows an agent's edits only inside the transcript, turn by turn, with no vie
 | REV-73 | P2: Large and unusual changes | Design | Pending |
 | REV-74 | P2: Large and unusual changes | Design | Pending |
 | REV-75 | P3: Design system entries | Design | Pending |
+| REV-76 | P1: Open Review beside the session | Verification fix (F7) | Pending |
+| REV-77 | P1: Send all comments in one message | Verification fix (F9) | Pending |
+| REV-78 | P2: Large and unusual changes | Verification fix (F8) | Pending |
 
-**Coverage:** 75 total, 0 mapped to tasks, 75 unmapped ⚠️
+**Coverage:** 78 total, 0 mapped to tasks, 78 unmapped ⚠️
 
 ---
 
