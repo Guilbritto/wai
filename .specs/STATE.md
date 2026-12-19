@@ -82,4 +82,12 @@
 - **Decision**: the Undo toast keeps the capture's bottom-right place and 340 px width; with wai's composer (AD-009) wider than the capture's, the toast covers the send button for its 5 s, and Enter still sends. Every item of the session row menu carries a leading icon.
 - **Rationale**: Shown the round 2 comparison with a recommendation for each point, the user answered "segue o recomendado".
 
+### AD-011: The toolbar capsule holds a Review button
+
+- **Status**: active (AD-011)
+- **Date**: 2026-12-18
+- **Feature**: review-pane
+- **Decision**: the toolbar's right capsule holds terminal, search, Review and the inspector toggle; the Review button (git-compare icon, ⌘⌥R) is pressed while Review is open. `docs/design-system.md` Layout lists it.
+- **Rationale**: Asked "The mockup adds a Review button (⌘⌥R) to the toolbar's right capsule, between Search and Inspector. Today docs/design-system.md says that capsule only holds terminal, search and inspector. Should I add the button and update the doc?", the user chose "Adicionar, como no mockup (Recomendado)".
+
 ## Handoff
