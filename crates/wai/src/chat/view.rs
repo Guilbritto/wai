@@ -218,7 +218,7 @@ pub struct ChatSession {
     pub(crate) unloaded: bool,
     /// An extension's prompt to an unloaded session: it goes out once the load ends.
     pub(super) after_load: Option<String>,
-    /// The comments `after_load` carries: they come back if the load fails.
+    /// The comments `after_load` carries: they leave the session once it is sent.
     after_load_comments: Option<Vec<ReviewComment>>,
     /// Runs with a 1M context window: loads carry `context_meta`.
     pub(crate) long_context: bool,
@@ -446,51 +446,40 @@ impl ChatSession {
         cx.notify();
     }
 
-    /// Whether the session can take Review's message now: not while it starts, waits on an
-    /// approval or a question, is in error or runs in the terminal.
+    /// Whether the session can take Review's message now: not while it starts or loads, waits on
+    /// an approval or a question, is in error or runs in the terminal.
     pub fn can_send_comments(&self) -> bool {
         !self.is_starting()
+            && !self.loading
             && self.terminal.is_none()
             && matches!(self.model.state, TurnState::Idle | TurnState::Working)
     }
 
     /// Sends the comments as one message, as the composer would (`deliver`), and takes them from
-    /// the session at once, so a second call finds none. An unloaded session loads first; if that
-    /// fails the comments come back. `false`: nothing to send, or the session cannot take it.
+    /// the session at once, so a second call finds none. An unloaded session loads first and
+    /// keeps the comments until the message goes out after the load. `false`: nothing to send, or
+    /// the session cannot take it.
     pub fn send_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.review_comments.is_empty() || !self.can_send_comments() {
             return false;
         }
-        if self.unloaded && self.after_load.is_some() {
-            return false;
-        }
-        let comments = std::mem::take(&mut self.review_comments);
-        let text = crate::review::diff::message(&comments);
-        cx.emit(ChatEvent::CommentsChanged);
+        let text = crate::review::diff::message(&self.review_comments);
         if !self.unloaded {
+            self.review_comments.clear();
+            cx.emit(ChatEvent::CommentsChanged);
             self.deliver(Message::new(text), cx);
             return true;
         }
         self.after_load = Some(text);
-        self.after_load_comments = Some(comments);
+        self.after_load_comments = Some(self.review_comments.clone());
         self.load_restored(window, cx);
         if !self.loading {
             // No agent to load it: nothing will send the message.
             self.after_load = None;
-            self.put_back_comments(cx);
+            self.after_load_comments = None;
+            return false;
         }
         true
-    }
-
-    /// The comments a failed `send_comments` held, back in front of any added since.
-    fn put_back_comments(&mut self, cx: &mut Context<Self>) {
-        let Some(mut held) = self.after_load_comments.take() else {
-            return;
-        };
-        held.append(&mut self.review_comments);
-        self.review_comments = held;
-        cx.emit(ChatEvent::CommentsChanged);
-        cx.notify();
     }
 
     /// Adds a step line to the transcript; `end_step` closes it.
@@ -1402,8 +1391,15 @@ impl ChatSession {
                         this.since = None;
                         if let Some(text) = after
                             && this.send_text(&text, cx)
+                            && let Some(sent) = this.after_load_comments.take()
                         {
-                            this.after_load_comments = None;
+                            // Those added while it loaded stay.
+                            for c in sent {
+                                if let Some(i) = this.review_comments.iter().position(|k| *k == c) {
+                                    this.review_comments.remove(i);
+                                }
+                            }
+                            cx.emit(ChatEvent::CommentsChanged);
                         }
                     }
                     Err(AgentError::AuthRequired) => {
@@ -1429,8 +1425,10 @@ impl ChatSession {
                         m.notice(error, NoticeKind::Error);
                     }),
                 }
-                // Sent, they are gone; a failed load or refused send gives them back.
-                this.put_back_comments(cx);
+                // Not sent: the comments never left; Review may send them again.
+                if this.after_load_comments.take().is_some() {
+                    cx.emit(ChatEvent::CommentsChanged);
+                }
                 this.sync_rows(None, cx);
                 cx.notify();
             })
@@ -1974,6 +1972,11 @@ mod tests {
 
         assert!(send_comments(&session, cx));
         assert!(session.read_with(cx, |s, _| s.loading));
+        assert_eq!(comments(&session, cx).len(), 1, "kept while it loads");
+        assert!(
+            !send_comments(&session, cx),
+            "no second send while it loads"
+        );
         wait_until(cx, "the replay and the answer", |cx| {
             user_texts(&session, cx).len() == 2 && last_agent_text(&session, cx).is_some()
         });
@@ -1988,7 +1991,7 @@ mod tests {
         session.update(cx, |s, cx| s.set_comments(list.clone(), cx));
 
         assert!(send_comments(&session, cx));
-        assert!(comments(&session, cx).is_empty(), "held while loading");
+        assert_eq!(comments(&session, cx), list, "kept while loading");
         wait_until(cx, "the load to fail", |cx| {
             matches!(state(&session, cx), TurnState::Error(_))
         });
