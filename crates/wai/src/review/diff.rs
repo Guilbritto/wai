@@ -160,6 +160,37 @@ pub(crate) fn parse(lines: impl Iterator<Item = String>) -> Listing {
     Listing { files, more }
 }
 
+/// Bigger than this, Git itself calls a file binary (`core.bigFileThreshold=10m`).
+const BIG_FILE: u64 = 10 * 1024 * 1024;
+/// A NUL in this many first bytes makes a file binary, as in Git.
+const SNIFF: usize = 8000;
+
+/// An untracked file as all added lines, numbered from 1. `size` is its size on disk: over 10 MB
+/// its `bytes` are not looked at.
+pub(crate) fn added_file(path: &str, bytes: &[u8], size: u64) -> ReviewFile {
+    let binary = size > BIG_FILE || bytes[..bytes.len().min(SNIFF)].contains(&0);
+    let mut file = ReviewFile {
+        path: path.to_string(),
+        old_path: None,
+        added: 0,
+        removed: 0,
+        body: Body::Binary,
+    };
+    if binary {
+        return file;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    file.added = text.lines().count();
+    let lines: Vec<SharedString> = (text.lines().take(MAX_ROWS))
+        .map(|line| format!("+{line}").into())
+        .collect();
+    file.body = Body::Rows {
+        rows: diff_rows(&lines, 1),
+        truncated: file.added > MAX_ROWS,
+    };
+    file
+}
+
 /// The path of one side of `---`/`+++` (`None` for `/dev/null`), without its `a/` or `b/`.
 fn side_path(text: &str, prefix: &str) -> Option<String> {
     // Git ends a name holding a space with a tab.
@@ -486,5 +517,61 @@ index 111..000
         assert_eq!(listing.files.len(), 300);
         assert_eq!(listing.more, 5);
         assert_eq!(listing.files[299].path, "f299.txt");
+    }
+
+    #[test]
+    fn rev_added_file_is_all_added() {
+        let file = added_file("new.txt", b"one\ntwo\r\nthree", 15);
+        assert_eq!(file.path, "new.txt");
+        assert_eq!((file.added, file.removed), (3, 0));
+        assert_eq!(
+            rows(&file),
+            [
+                line('+', 1, "one"),
+                line('+', 2, "two"),
+                line('+', 3, "three")
+            ]
+        );
+        let empty = added_file("empty.txt", b"", 0);
+        assert_eq!((empty.added, rows(&empty).len()), (0, 0));
+    }
+
+    #[test]
+    fn rev_added_file_over_10_mb_is_binary() {
+        // Its bytes are not read: none are given.
+        let file = added_file("big.dat", b"", 10 * 1024 * 1024 + 1);
+        assert!(matches!(file.body, Body::Binary));
+        let at_the_limit = added_file("ok.dat", b"x\n", 10 * 1024 * 1024);
+        assert!(matches!(at_the_limit.body, Body::Rows { .. }));
+    }
+
+    #[test]
+    fn rev_added_file_with_a_nul_is_binary() {
+        let file = added_file("a.bin", b"text\0more\n", 10);
+        assert!(matches!(file.body, Body::Binary));
+        // A NUL past the first 8,000 bytes does not count, as in Git.
+        let mut late = vec![b'a'; 8000];
+        late.extend_from_slice(b"\0\n");
+        assert!(matches!(
+            added_file("l.txt", &late, 8002).body,
+            Body::Rows { .. }
+        ));
+    }
+
+    #[test]
+    fn rev_added_file_cuts_at_2000_lines() {
+        let text: String = (1..=2500).map(|n| format!("l{n}\n")).collect();
+        let file = added_file("long.txt", text.as_bytes(), text.len() as u64);
+        let Body::Rows { rows, truncated } = &file.body else {
+            panic!("not rows");
+        };
+        assert!(truncated);
+        assert_eq!(rows.len(), 2000);
+        assert_eq!(file.added, 2500);
+        let text: String = (1..=2000).map(|n| format!("l{n}\n")).collect();
+        let Body::Rows { truncated, .. } = added_file("x", text.as_bytes(), 1).body else {
+            panic!("not rows");
+        };
+        assert!(!truncated);
     }
 }

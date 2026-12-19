@@ -168,9 +168,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::diff::tests::rev_added_file_is_all_added`, `rev_added_file_over_10_mb_is_binary`, `rev_added_file_with_a_nul_is_binary` and `rev_added_file_cuts_at_2000_lines` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
-- [ ] Test count: 13 `rev_` tests pass (no silent deletions)
+- [x] `review::diff::tests::rev_added_file_is_all_added`, `rev_added_file_over_10_mb_is_binary`, `rev_added_file_with_a_nul_is_binary` and `rev_added_file_cuts_at_2000_lines` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
+- [x] Test count: 13 `rev_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
