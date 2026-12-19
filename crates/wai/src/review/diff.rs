@@ -509,6 +509,31 @@ fn unquote(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The one message that sends every comment: per comment `File:`, `Line:` or `Lines:` and the
+/// quoted text, a blank line between, sorted by path then first line.
+pub(crate) fn message(comments: &[ReviewComment]) -> String {
+    let mut sorted: Vec<&ReviewComment> = comments.iter().collect();
+    sorted.sort_by(|a, b| (&a.path, a.start).cmp(&(&b.path, b.start)));
+    sorted
+        .iter()
+        .map(|c| {
+            let lines = if c.start == c.end {
+                format!("Line: {}", c.start)
+            } else {
+                format!("Lines: {}-{}", c.start, c.end)
+            };
+            let text = c
+                .text
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\r', "\\r")
+                .replace('\n', "\\n");
+            format!("File: {}\n{lines}\nUser comment: \"{text}\"", c.path)
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -517,6 +542,57 @@ mod tests {
 
     use super::*;
     use crate::chat::model::ToolItem;
+
+    fn said(path: &str, start: u32, end: u32, text: &str) -> ReviewComment {
+        ReviewComment {
+            path: path.into(),
+            start,
+            end,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn rev_message_lists_file_lines_and_text() {
+        let one = message(&[said("src/a.rs", 16, 16, "rename this")]);
+        assert_eq!(
+            one,
+            "File: src/a.rs\nLine: 16\nUser comment: \"rename this\""
+        );
+        let two = message(&[
+            said("src/a.rs", 16, 16, "one"),
+            said("src/a.rs", 58, 60, "two"),
+        ]);
+        assert_eq!(
+            two,
+            "File: src/a.rs\nLine: 16\nUser comment: \"one\"\n\nFile: src/a.rs\nLines: 58-60\nUser comment: \"two\""
+        );
+    }
+
+    #[test]
+    fn rev_message_sorts_by_path_then_line() {
+        let text = message(&[
+            said("b.rs", 1, 1, "d"),
+            said("a.rs", 30, 31, "c"),
+            said("a.rs", 2, 9, "b"),
+            said("a.rs", 1, 1, "a"),
+        ]);
+        let order: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("User comment: \""))
+            .collect();
+        assert_eq!(order, ["a\"", "b\"", "c\"", "d\""]);
+    }
+
+    #[test]
+    fn rev_message_escapes_text() {
+        let text = message(&[said("a.rs", 1, 1, "a\\b \"q\"\r\nnext")]);
+        assert_eq!(
+            text,
+            "File: a.rs\nLine: 1\nUser comment: \"a\\\\b \\\"q\\\"\\r\\nnext\""
+        );
+        assert_eq!(text.lines().count(), 3);
+    }
 
     fn input(text: &str) -> impl Iterator<Item = String> + '_ {
         text.lines().map(str::to_string)

@@ -228,9 +228,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::diff::tests::rev_message_lists_file_lines_and_text`, `rev_message_sorts_by_path_then_line` and `rev_message_escapes_text` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
-- [ ] Test count: 26 `rev_` tests pass (no silent deletions)
+- [x] `review::diff::tests::rev_message_lists_file_lines_and_text`, `rev_message_sorts_by_path_then_line` and `rev_message_escapes_text` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
+- [x] Test count: 26 `rev_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
@@ -942,7 +942,7 @@ Proof: `grep -q "Review button" docs/design-system.md && grep -q "Review diff" d
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** batch 1 (Phase 1, T1-T6) from f9977a6, 2026-12-19
+**Dispatched:** batch 1 (Phase 1, T1-T6) from f9977a6, 2026-12-19 - returned 22028e5; batch 2 (Phases 2-3, T7-T13) from 22028e5, 2026-12-19
 **Walked:** not yet. wai is a native GPUI window, so no browser reaches it; the states the captures draw come from the screenshot build (T30), and the gestures are driven by the window tests in `Run wai`.
 
 ---
