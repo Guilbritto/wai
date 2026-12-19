@@ -148,9 +148,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::diff::tests::rev_parse_numbers_new_and_old_lines`, `rev_parse_counts_added_and_removed`, `rev_parse_reads_renames`, `rev_parse_unquotes_paths` (a space, a quote, an accent), `rev_parse_marks_binary_files`, `rev_parse_deleted_file_is_all_removed`, `rev_parse_cuts_a_file_at_2000_lines` and `rev_parse_keeps_300_files_and_counts_the_rest` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
-- [ ] Test count: 9 `rev_` tests pass (no silent deletions)
+- [x] `review::diff::tests::rev_parse_numbers_new_and_old_lines`, `rev_parse_counts_added_and_removed`, `rev_parse_reads_renames`, `rev_parse_unquotes_paths` (a space, a quote, an accent), `rev_parse_marks_binary_files`, `rev_parse_deleted_file_is_all_removed`, `rev_parse_cuts_a_file_at_2000_lines` and `rev_parse_keeps_300_files_and_counts_the_rest` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
+- [x] Test count: 9 `rev_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

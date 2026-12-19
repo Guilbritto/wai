@@ -3,7 +3,7 @@ mod commands;
 mod composer;
 mod context;
 mod draft;
-mod edits;
+pub(crate) mod edits;
 mod input;
 mod mentions;
 mod model;
