@@ -708,6 +708,20 @@ pub struct OpenSession {
     /// When it was snoozed, in Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_at: Option<i64>,
+    /// Comments written in Review, not yet sent to the agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_comments: Vec<ReviewComment>,
+}
+
+/// A comment on lines of a file in Review.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewComment {
+    /// Relative to the repository's top level; outside Git, to the session's folder.
+    pub path: String,
+    /// New-file line numbers, 1-based, `start <= end`.
+    pub start: u32,
+    pub end: u32,
+    pub text: String,
 }
 
 impl Default for AppState {
@@ -1269,6 +1283,7 @@ mod tests {
             done: false,
             snoozed_until: None,
             snoozed_at: None,
+            review_comments: Vec::new(),
         };
         let state = AppState {
             open_sessions: vec![
@@ -1310,6 +1325,52 @@ mod tests {
     }
 
     #[test]
+    fn rev_open_session_keeps_review_comments() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("state.json");
+        let comment = |path: &str, start, end, text: &str| ReviewComment {
+            path: path.into(),
+            start,
+            end,
+            text: text.into(),
+        };
+        let state = AppState {
+            open_sessions: vec![OpenSession {
+                agent: "a".into(),
+                session_id: "s".into(),
+                cwd: "/x".into(),
+                pane: 0,
+                name: None,
+                hidden_by: None,
+                terminal: false,
+                title: None,
+                done: false,
+                snoozed_until: None,
+                snoozed_at: None,
+                review_comments: vec![
+                    comment("src/a.rs", 3, 3, "rename this"),
+                    comment("src/b.rs", 58, 60, "say \"why\"\nthen fix"),
+                ],
+            }],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let back = AppState::load(&path);
+        assert_eq!(back, state);
+        assert_eq!(back.open_sessions[0].review_comments.len(), 2);
+    }
+
+    #[test]
+    fn rev_open_session_without_review_comments_loads() {
+        let old =
+            r#"{"open_sessions": [{"agent": "a", "session_id": "s", "cwd": "/x", "pane": 0}]}"#;
+        let state: AppState = serde_json::from_str(old).unwrap();
+        assert!(state.open_sessions[0].review_comments.is_empty());
+        let json = serde_json::to_string(&state.open_sessions[0]).unwrap();
+        assert!(!json.contains("review_comments"), "{json}");
+    }
+
+    #[test]
     fn state_roundtrip_and_corrupt_falls_back() {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("wai").join("state.json");
@@ -1327,6 +1388,7 @@ mod tests {
                 done: false,
                 snoozed_until: None,
                 snoozed_at: None,
+                review_comments: Vec::new(),
             }],
             terminal_visible: true,
             sidebar_width: 300.0,

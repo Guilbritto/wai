@@ -128,9 +128,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `rev_open_session_keeps_review_comments` (two comments survive a JSON round trip) and `rev_open_session_without_review_comments_loads` (an older file loads with none, and an empty list is not written) pass
-- [ ] Gate check passes: `cargo test -p wai-settings -- rev_`
-- [ ] Test count: 2 tests pass (no silent deletions)
+- [x] `rev_open_session_keeps_review_comments` (two comments survive a JSON round trip) and `rev_open_session_without_review_comments_loads` (an older file loads with none, and an empty list is not written) pass
+- [x] Gate check passes: `cargo test -p wai-settings -- rev_`
+- [x] Test count: 2 tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

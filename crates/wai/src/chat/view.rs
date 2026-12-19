@@ -4552,6 +4552,7 @@ mod tests {
                 done: false,
                 snoozed_until: None,
                 snoozed_at: None,
+                review_comments: Vec::new(),
             }],
             ..AppState::default()
         };
@@ -4753,6 +4754,7 @@ mod tests {
                 done: false,
                 snoozed_until: None,
                 snoozed_at: None,
+                review_comments: Vec::new(),
             }],
             ..AppState::default()
         };

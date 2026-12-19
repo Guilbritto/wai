@@ -1336,6 +1336,7 @@ impl Workspace {
                     Lifecycle::Snoozed { at, .. } => Some(at),
                     _ => None,
                 },
+                review_comments: Vec::new(),
             }
         });
         let unrestored = self.unrestored.iter().cloned();
@@ -7292,6 +7293,7 @@ pub(crate) mod tests {
             done: false,
             snoozed_until: None,
             snoozed_at: None,
+            review_comments: Vec::new(),
         }
     }
 
@@ -7335,6 +7337,7 @@ pub(crate) mod tests {
                 done: false,
                 snoozed_until: None,
                 snoozed_at: None,
+                review_comments: Vec::new(),
             }]
         );
         assert_eq!(state.project, Some(canonical(&std::env::temp_dir())));
