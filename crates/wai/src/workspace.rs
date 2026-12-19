@@ -102,7 +102,7 @@ pub enum Pane {
     /// runs.
     Browser(Entity<BrowserPane>),
     /// The changes of the session in focus; one pane at most. Not kept between runs.
-    Review(Entity<ReviewPane>),
+    Review(Entity<crate::review::ReviewPane>),
 }
 
 impl Pane {
@@ -265,6 +265,32 @@ fn touches_under(batch: &[FsChange], dir: &Path) -> bool {
     batch.iter().any(|change| match change {
         FsChange::Rescan => true,
         FsChange::Changed(paths) => paths.iter().any(|p| p.starts_with(dir)),
+    })
+}
+
+/// Whether the batch changes something Review shows of `dir`: its files, or Git's `HEAD`,
+/// `refs/` and `packed-refs`. Git's other files (`index`, `objects/`, locks) change under every
+/// Git run, Review's own included.
+fn touches_review(batch: &[FsChange], dir: &Path) -> bool {
+    let relevant = |path: &Path| {
+        let Ok(inside) = path.strip_prefix(dir) else {
+            return false;
+        };
+        let mut parts = inside.components();
+        match parts.next() {
+            Some(first) if first.as_os_str() == ".git" => match parts.next() {
+                Some(next) => matches!(
+                    next.as_os_str().to_str(),
+                    Some("HEAD" | "refs" | "packed-refs")
+                ),
+                None => false,
+            },
+            _ => true,
+        }
+    };
+    batch.iter().any(|change| match change {
+        FsChange::Rescan => true,
+        FsChange::Changed(paths) => paths.iter().any(|p| relevant(p)),
     })
 }
 
@@ -1104,6 +1130,12 @@ impl Workspace {
                 }
             }
         }
+        if let Some(review) = self.review() {
+            let dir = review.read(cx).session().map(|s| s.read(cx).cwd.clone());
+            if dir.is_some_and(|dir| touches_review(batch, &dir)) {
+                review.update(cx, |review, cx| review.refresh(cx));
+            }
+        }
     }
 
     /// The agent a new session uses; `None` until the user chooses one.
@@ -1606,6 +1638,13 @@ impl Workspace {
                 ChatEvent::RateLimit(r) => return this.set_rate_limit(r.clone(), cx),
                 ChatEvent::OpenFile { path, line } => {
                     return this.open_file(path.clone(), Some(*line), window, cx);
+                }
+                ChatEvent::TurnEnded(_) => {
+                    if let Some(review) = this.review()
+                        && review.read(cx).session() == Some(session)
+                    {
+                        review.update(cx, |review, cx| review.refresh(cx));
+                    }
                 }
                 // The watcher may not see it (a file outside the project): tell the tabs now. A
                 // tab the watcher reached first finds its stamp current and does nothing.
@@ -3121,7 +3160,7 @@ impl Workspace {
     }
 
     /// The Review pane, if one is open.
-    pub(crate) fn review(&self) -> Option<&Entity<ReviewPane>> {
+    pub(crate) fn review(&self) -> Option<&Entity<crate::review::ReviewPane>> {
         self.panes.iter().find_map(|pane| match pane {
             Pane::Review(review) => Some(review),
             _ => None,
@@ -3139,7 +3178,7 @@ impl Workspace {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<ReviewPane> {
+    ) -> Entity<crate::review::ReviewPane> {
         if let Some(review) = self.review() {
             return review.clone();
         }
@@ -3151,8 +3190,12 @@ impl Workspace {
             |this, review, event: &ReviewEvent, window, cx| {
                 let ix =
                     (this.panes.iter()).position(|p| matches!(p, Pane::Review(r) if r == review));
-                if let (ReviewEvent::Close, Some(ix)) = (event, ix) {
-                    this.close_pane(ix, window, cx);
+                match (event, ix) {
+                    (ReviewEvent::Close, Some(ix)) => this.close_pane(ix, window, cx),
+                    (ReviewEvent::OpenFile { path, line }, _) => {
+                        this.open_file(path.clone(), Some(*line), window, cx)
+                    }
+                    _ => {}
                 }
             },
         )
@@ -11771,6 +11814,147 @@ pub(crate) mod tests {
         cx.update(|window, cx| {
             window.render_frame(cx);
             window.find_by_label(crate::review::NO_SESSION);
+        });
+    }
+
+    /// Review open on one session whose folder is `dir`, idle.
+    fn review_in<'a>(
+        dir: &Path,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        Entity<crate::review::ReviewPane>,
+        Entity<ChatSession>,
+        &'a mut VisualTestContext,
+    ) {
+        let (workspace, cx) = review_sessions(1, cx);
+        let session = pane_session(&workspace, 0, cx);
+        session.update(cx, |s, _| s.cwd = dir.to_path_buf());
+        toggle_review_pane(&workspace, cx);
+        let pane = workspace.read_with(cx, |w, _| w.review().cloned().unwrap());
+        wait_until(cx, "the first run", |cx| {
+            !pane.read_with(cx, |p, _| p.busy()) && pane.read_with(cx, |p, _| p.runs()) > 0
+        });
+        (workspace, pane, session, cx)
+    }
+
+    fn disk_event(workspace: &Entity<Workspace>, paths: Vec<PathBuf>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.disk_changed(&[wai_project::FsChange::Changed(paths)], window, cx)
+            })
+        });
+    }
+
+    /// Lets the fake clock run `ms` and the background Git runs finish.
+    fn settle(ms: u64, pane: &Entity<crate::review::ReviewPane>, cx: &mut VisualTestContext) {
+        for _ in 0..ms / 20 {
+            std::thread::sleep(Duration::from_millis(20));
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+        wait_until(cx, "idle", |cx| !pane.read_with(cx, |p, _| p.busy()));
+    }
+
+    #[gpui_kit::test]
+    fn rev_turn_end_refreshes_review(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::git::tests::repo_with(&tmp.path().join("repo"), &[]);
+        let (_workspace, pane, session, cx) = review_in(&repo, cx);
+        let before = pane.read_with(cx, |p, _| p.runs());
+        session.update(cx, |_, cx| {
+            cx.emit(ChatEvent::TurnEnded(wai_agent::StopReason::EndTurn))
+        });
+        settle(400, &pane, cx);
+        assert_eq!(pane.read_with(cx, |p, _| p.runs()), before + 1);
+    }
+
+    #[gpui_kit::test]
+    fn rev_file_change_shows_within_two_seconds(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::git::tests::repo_with(&tmp.path().join("repo"), &[]);
+        let (workspace, pane, _session, cx) = review_in(&repo, cx);
+        std::fs::write(repo.join("late.txt"), "x").unwrap();
+        disk_event(&workspace, vec![repo.join("late.txt")], cx);
+        let mut elapsed = 0;
+        loop {
+            let seen = cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.try_find_by_label("late.txt").is_some()
+            });
+            if seen {
+                break;
+            }
+            assert!(elapsed < 2000, "late.txt is not shown after 2 s");
+            std::thread::sleep(Duration::from_millis(20));
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+            elapsed += 20;
+        }
+        let _ = pane;
+    }
+
+    #[gpui_kit::test]
+    fn rev_git_internal_changes_do_not_refresh(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::git::tests::repo_with(&tmp.path().join("repo"), &[]);
+        let (workspace, pane, _session, cx) = review_in(&repo, cx);
+        let runs = |cx: &mut VisualTestContext| pane.read_with(cx, |p, _| p.runs());
+        let before = runs(cx);
+        let internal = ["index", "index.lock", "objects/ab/cdef", "FETCH_HEAD"];
+        disk_event(
+            &workspace,
+            internal.iter().map(|f| repo.join(".git").join(f)).collect(),
+            cx,
+        );
+        settle(1000, &pane, cx);
+        assert_eq!(runs(cx), before, "Git's own files");
+        disk_event(&workspace, vec![repo.join(".git/refs/heads/main")], cx);
+        settle(1000, &pane, cx);
+        assert_eq!(runs(cx), before + 1, "a branch moved");
+    }
+
+    #[gpui_kit::test]
+    fn rev_closed_review_runs_no_git(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::git::tests::repo_with(&tmp.path().join("repo"), &[]);
+        let (workspace, pane, session, cx) = review_in(&repo, cx);
+        let weak = pane.downgrade();
+        drop(pane);
+        toggle_review_pane(&workspace, cx);
+        assert!(weak.upgrade().is_none(), "the pane is released");
+        // Nothing is left to receive a file change or a turn end.
+        disk_event(&workspace, vec![repo.join("x.txt")], cx);
+        session.update(cx, |_, cx| {
+            cx.emit(ChatEvent::TurnEnded(wai_agent::StopReason::EndTurn))
+        });
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        assert!(weak.upgrade().is_none());
+        assert!(workspace.read_with(cx, |w, _| w.review().is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn rev_open_file_to_see_all_opens_the_editor(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::git::tests::repo_with(&tmp.path().join("repo"), &[]);
+        let text: String = (1..=2500).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(repo.join("big.txt"), text).unwrap();
+        let (workspace, pane, _session, cx) = review_in(&repo, cx);
+        wait_until(cx, "the rows", |cx| {
+            pane.read_with(cx, |p, _| p.rows()) > 2000
+        });
+        let last = pane.read_with(cx, |p, _| p.scroll_to_last());
+        wait_until(cx, "the link", |cx| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.try_find_by_label("Open file to see all").is_some()
+            })
+        });
+        click(("review-open-all", last), cx);
+        let path = repo.join("big.txt");
+        wait_until(cx, "the editor", |cx| {
+            workspace.read_with(cx, |w, cx| w.has_tab(&path, cx))
         });
     }
 }

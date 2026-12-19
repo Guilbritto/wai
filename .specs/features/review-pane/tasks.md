@@ -508,9 +508,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `workspace::tests::rev_turn_end_refreshes_review`, `rev_file_change_shows_within_two_seconds`, `rev_git_internal_changes_do_not_refresh`, `rev_closed_review_runs_no_git` (the pane is released and a file change after closing reaches no pane) and `rev_open_file_to_see_all_opens_the_editor` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 91 `rev_` tests pass (no silent deletions)
+- [x] `workspace::tests::rev_turn_end_refreshes_review`, `rev_file_change_shows_within_two_seconds`, `rev_git_internal_changes_do_not_refresh`, `rev_closed_review_runs_no_git` (the pane is released and a file change after closing reaches no pane) and `rev_open_file_to_see_all_opens_the_editor` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 91 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

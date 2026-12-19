@@ -27,7 +27,6 @@ const CLOSE: &str = "Close Review, \u{2318}\u{2325}R";
 pub(crate) enum ReviewEvent {
     Close,
     /// Open `path` (absolute) at `line` in the editor.
-    #[allow(dead_code)]
     OpenFile {
         path: PathBuf,
         line: u32,
@@ -355,7 +354,6 @@ impl ReviewPane {
         pane
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn session(&self) -> Option<&Entity<ChatSession>> {
         self.session.as_ref()
     }
@@ -405,13 +403,29 @@ impl ReviewPane {
         self.runs
     }
 
+    /// How many rows the list has.
+    #[cfg(test)]
+    pub(crate) fn rows(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Scrolls the list to its last row and gives its index.
+    #[cfg(test)]
+    pub(crate) fn scroll_to_last(&self) -> usize {
+        let last = self.items.len().saturating_sub(1);
+        self.list.scroll_to(ListOffset {
+            item_ix: last,
+            offset_in_item: px(0.),
+        });
+        last
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn busy(&self) -> bool {
         self.running || self.pending || self.settling.is_some()
     }
 
     /// Reads the session's changes again once the changes settle.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.running {
             self.pending = true;
