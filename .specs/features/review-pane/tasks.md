@@ -248,10 +248,10 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `git::tests::rev_review_base_outside_git_is_none`, `rev_review_base_without_commits`, `rev_review_base_prefers_origin_default`, `rev_review_base_falls_back_to_the_local_default`, `rev_review_base_unrelated_history_has_no_merge_base` and `rev_review_base_from_a_subfolder_is_the_top_level` pass
-- [ ] The existing `git::tests::` pass unchanged
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_ git::`
-- [ ] Test count: 32 `rev_` tests pass (no silent deletions)
+- [x] `git::tests::rev_review_base_outside_git_is_none`, `rev_review_base_without_commits`, `rev_review_base_prefers_origin_default`, `rev_review_base_falls_back_to_the_local_default`, `rev_review_base_unrelated_history_has_no_merge_base` and `rev_review_base_from_a_subfolder_is_the_top_level` pass
+- [x] The existing `git::tests::` pass unchanged
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_ git::`
+- [x] Test count: 32 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: quick

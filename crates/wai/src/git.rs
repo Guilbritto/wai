@@ -76,24 +76,10 @@ fn current_branch(dir: &Path) -> Option<String> {
         .filter(|b| !b.is_empty())
 }
 
-pub(crate) fn repo(folder: &Path) -> Option<Repo> {
-    let top = run(folder, &["rev-parse", "--show-toplevel"]).ok()?;
-    let root = wai_settings::try_canonical(Path::new(&top)).ok()?;
-    let current = current_branch(&root);
-    let branches = run(
-        &root,
-        &[
-            "for-each-ref",
-            "--sort=-committerdate",
-            "--format=%(refname:short)",
-            "refs/heads",
-        ],
-    )
-    .unwrap_or_default()
-    .lines()
-    .map(str::to_string)
-    .collect();
-    let default = run(
+/// The repository's default branch: `origin/HEAD`, else a local `main` or `master`, else the
+/// branch checked out.
+fn default_branch(root: &Path, current: Option<&str>) -> String {
+    run(
         &root,
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
     )
@@ -115,8 +101,28 @@ pub(crate) fn repo(folder: &Path) -> Option<Repo> {
             })
             .map(str::to_string)
     })
-    .or_else(|| current.clone())
-    .unwrap_or_else(|| "HEAD".to_string());
+    .or_else(|| current.map(str::to_string))
+    .unwrap_or_else(|| "HEAD".to_string())
+}
+
+pub(crate) fn repo(folder: &Path) -> Option<Repo> {
+    let top = run(folder, &["rev-parse", "--show-toplevel"]).ok()?;
+    let root = wai_settings::try_canonical(Path::new(&top)).ok()?;
+    let current = current_branch(&root);
+    let branches = run(
+        &root,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)",
+            "refs/heads",
+        ],
+    )
+    .unwrap_or_default()
+    .lines()
+    .map(str::to_string)
+    .collect();
+    let default = default_branch(&root, current.as_deref());
     let dirty = run(&root, &["status", "--porcelain"])
         .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
         .unwrap_or(0);
@@ -128,6 +134,77 @@ pub(crate) fn repo(folder: &Path) -> Option<Repo> {
         default,
         branches,
         dirty,
+    })
+}
+
+/// Where Review's tabs start from.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ReviewBase {
+    /// The repository's top level, also when the session's folder is a subfolder.
+    pub root: PathBuf,
+    pub has_head: bool,
+    pub default: String,
+    /// `HEAD` and the default branch's merge base; `None` when they share no commit.
+    pub merge_base: Option<String>,
+}
+
+/// A Review Git process: `command` that takes no optional locks, so reading never wakes the
+/// project watcher.
+#[cfg_attr(not(test), allow(dead_code))]
+fn review_command(dir: &Path) -> Command {
+    let mut c = command(dir);
+    c.env("GIT_OPTIONAL_LOCKS", "0");
+    c
+}
+
+/// Review's `run`: trimmed stdout, or Git's first non-empty stderr line.
+#[cfg_attr(not(test), allow(dead_code))]
+fn review_run(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = review_command(dir)
+        .args(args)
+        .output()
+        .map_err(|e| format!("could not run git: {e}"))?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+    Err(first_error_line(&out.stderr, out.status))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn first_error_line(stderr: &[u8], status: std::process::ExitStatus) -> String {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .map_or_else(|| status.to_string(), |l| l.trim().to_string())
+}
+
+/// The bases of Review's tabs for a session folder; `None` outside Git. Blocking: background
+/// executor.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn review_base(dir: &Path) -> Option<ReviewBase> {
+    let top = review_run(dir, &["rev-parse", "--show-toplevel"]).ok()?;
+    let root = wai_settings::try_canonical(Path::new(&top)).ok()?;
+    let verify = |rev: &str| review_run(&root, &["rev-parse", "--verify", "--quiet", rev]).is_ok();
+    let has_head = verify("HEAD");
+    let default = default_branch(&root, current_branch(&root).as_deref());
+    let merge_base = has_head
+        .then(|| {
+            let origin = format!("origin/{default}");
+            let against = if verify(&format!("refs/remotes/{origin}")) {
+                origin
+            } else {
+                default.clone()
+            };
+            review_run(&root, &["merge-base", "HEAD", &against]).ok()
+        })
+        .flatten()
+        .filter(|b| !b.is_empty());
+    Some(ReviewBase {
+        root,
+        has_head,
+        default,
+        merge_base,
     })
 }
 
@@ -487,6 +564,73 @@ pub(crate) mod tests {
             .lines()
             .filter(|l| l.trim() == ".worktrees/")
             .count()
+    }
+
+    #[test]
+    fn rev_review_base_outside_git_is_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(review_base(tmp.path()), None);
+    }
+
+    #[test]
+    fn rev_review_base_without_commits() {
+        let tmp = tempfile::tempdir().unwrap();
+        git(tmp.path(), &["init", "-b", "main"]);
+        let base = review_base(tmp.path()).unwrap();
+        assert!(!base.has_head);
+        assert_eq!(base.merge_base, None);
+        assert_eq!(base.default, "main");
+    }
+
+    #[test]
+    fn rev_review_base_prefers_origin_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, clone) = cloned(tmp.path());
+        let origin_tip = git(&clone, &["rev-parse", "origin/main"]);
+        std::fs::write(clone.join("ahead.txt"), "x").unwrap();
+        git(&clone, &["add", "."]);
+        dated_commit(&clone, 5, "local main moves on");
+        git(&clone, &["checkout", "-b", "feat"]);
+        std::fs::write(clone.join("feat.txt"), "x").unwrap();
+        git(&clone, &["add", "."]);
+        dated_commit(&clone, 6, "feat");
+        let base = review_base(&clone).unwrap();
+        assert!(base.has_head);
+        assert_eq!(base.default, "main");
+        assert_eq!(base.merge_base, Some(origin_tip));
+    }
+
+    #[test]
+    fn rev_review_base_falls_back_to_the_local_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &["feat"]);
+        let base = review_base(&root).unwrap();
+        assert_eq!(base.default, "main");
+        assert_eq!(base.merge_base, Some(git(&root, &["rev-parse", "main"])));
+    }
+
+    #[test]
+    fn rev_review_base_unrelated_history_has_no_merge_base() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        git(&root, &["checkout", "--orphan", "other"]);
+        git(&root, &["rm", "-rf", "--quiet", "."]);
+        std::fs::write(root.join("o.txt"), "o").unwrap();
+        git(&root, &["add", "."]);
+        dated_commit(&root, 9, "unrelated");
+        let base = review_base(&root).unwrap();
+        assert!(base.has_head);
+        assert_eq!(base.default, "main");
+        assert_eq!(base.merge_base, None);
+    }
+
+    #[test]
+    fn rev_review_base_from_a_subfolder_is_the_top_level() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        let sub = root.join("deep/er");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert_eq!(review_base(&sub).unwrap().root, root);
     }
 
     #[test]
