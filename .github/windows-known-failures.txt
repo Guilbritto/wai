@@ -40,3 +40,6 @@ inbox_
 review::tests::rev_
 workspace::tests::rev_
 chat::view::tests::rev_
+# v0.51.0 run (twice): with the 7 topbar rev_ tests (they start agents) still running, the same 9 workspace agent
+# tests timed out right after them; e7a943f, without them, was green.
+topbar::tests::rev_
