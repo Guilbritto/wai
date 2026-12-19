@@ -926,6 +926,12 @@ impl ReviewPane {
         self.items.len()
     }
 
+    /// Scrolls the list down by `distance`: the picture's rows sit below the fold.
+    #[cfg(feature = "screenshot")]
+    pub(crate) fn scroll_by(&self, distance: gpui_kit::Pixels) {
+        self.list.scroll_by(distance);
+    }
+
     /// Scrolls the list to its last row and gives its index.
     #[cfg(test)]
     pub(crate) fn scroll_to_last(&self) -> usize {

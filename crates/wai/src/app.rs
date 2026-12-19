@@ -1322,8 +1322,9 @@ fn review_repo() -> PathBuf {
 
 /// `WAI_SHOT_REVIEW`: six resumed fake sessions; "Theme import from Zed" is shown with its
 /// folder a throwaway repository (`review_repo`), Review open on Uncommitted with two saved
-/// comments, the box open under lines 63 and 64 with text, and the pointer on line 13 of
-/// `mod.rs`. The gestures are the user's: a drag over the line numbers, typing, a hover.
+/// comments, the box open under lines 63 and 64 with text, and the pointer on an added line of
+/// `mod.rs` (13 when the fold leaves it in view). The inspector is closed, as in the capture.
+/// The gestures are the user's: a scroll, a drag over the line numbers, typing, a hover.
 #[cfg(feature = "screenshot")]
 async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), cx: &mut AsyncApp) {
     use crate::chat::{ChatItem, TurnState};
@@ -1448,6 +1449,7 @@ async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), 
     window
         .update(cx, |_, window, cx| {
             workspace.update(cx, |w, cx| {
+                w.agents_collapsed = true;
                 w.show(theme.clone(), false, window, cx);
                 w.open_review(window, cx);
             })
@@ -1477,13 +1479,27 @@ async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), 
             .ok()
             .flatten()
     };
+    // Scrolls until line `number` is listed with a row under it (the box sits under 64).
+    let scroll_to = |number: &str, cx: &mut AsyncApp| {
+        for _ in 0..60 {
+            if row(number, cx).is_some() {
+                return;
+            }
+            review.update(cx, |r, _| r.scroll_by(px(20.)));
+        }
+    };
+    scroll_to("64", cx);
     let (Some(from), Some(to)) = (row("63", cx), row("64", cx)) else {
         return eprintln!("wai: lines 63 and 64 are not listed");
     };
     window
         .update(cx, |_, window, cx| {
             window.drag_to(("review-number", from), ("review-number", to), cx);
-            window.render_frame(cx);
+        })
+        .ok();
+    scroll_to("65", cx);
+    window
+        .update(cx, |_, window, cx| {
             window.click("review-box-field", cx);
             window.input(
                 "Read the alpha from the last two hex digits instead of forcing 1.0.",
@@ -1493,7 +1509,7 @@ async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), 
         })
         .ok();
     executor.timer(Duration::from_millis(300)).await;
-    if let Some(line) = row("13", cx) {
+    if let Some(line) = ["13", "15", "16"].into_iter().find_map(|n| row(n, cx)) {
         window
             .update(cx, |_, window, cx| {
                 window.hover(("review-row", line), cx);
