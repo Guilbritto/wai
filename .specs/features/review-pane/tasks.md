@@ -428,9 +428,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `workspace::tests::rev_review_follows_the_focused_session` and `rev_review_falls_back_when_its_session_ends` (to the previously focused session, then to "Open a session to review its changes.") pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 68 `rev_` tests pass (no silent deletions)
+- [x] `workspace::tests::rev_review_follows_the_focused_session` and `rev_review_falls_back_when_its_session_ends` (to the previously focused session, then to "Open a session to review its changes.") pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 68 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

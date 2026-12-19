@@ -383,6 +383,8 @@ pub struct Workspace {
     /// Sessions whose page the user hid (its pane's × or ⌘⇧B, or its tab's ×): it stays hidden
     /// when the session shows again, until the page is opened again.
     pub(crate) browser_hidden: std::collections::HashSet<EntityId>,
+    /// The sessions the owner focused, the newest last: Review shows the newest one still open.
+    focus_history: Vec<WeakEntity<ChatSession>>,
     /// The panes' row width at its last draw; zero before the first.
     panes_width: std::rc::Rc<std::cell::Cell<Pixels>>,
     /// The sessions an extension opened in the background and the owner has not been shown: out
@@ -672,6 +674,7 @@ impl Workspace {
             browsers: HashMap::new(),
             stacked: HashMap::new(),
             browser_hidden: Default::default(),
+            focus_history: Vec::new(),
             panes_width: Default::default(),
             hidden: HashMap::new(),
             opened: HashMap::new(),
@@ -1573,6 +1576,7 @@ impl Workspace {
                 // Its pane keeps the notice; the next launch does not try again.
                 ChatEvent::RestoreFailed => {
                     this.sessions.retain(|s| s != session);
+                    this.sync_review(cx);
                     this.hidden.remove(&session.entity_id());
                     this.opened.remove(&session.entity_id());
                     this.ungroup(&session.read(cx).id);
@@ -1760,6 +1764,11 @@ impl Workspace {
     /// Focuses pane `ix`: its prompt box, or the workspace when it has no session.
     pub(crate) fn focus_pane(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.focused_pane = ix;
+        if let Pane::Session(session) = &self.panes[ix] {
+            self.focus_history
+                .retain(|s| s.entity_id() != session.entity_id());
+            self.focus_history.push(session.downgrade());
+        }
         match &self.panes[ix] {
             Pane::Session(session) => match self.stacked_browser(ix) {
                 Some(browser) => browser.update(cx, |b, cx| b.focus(window, cx)),
@@ -1770,7 +1779,26 @@ impl Workspace {
             Pane::Browser(browser) => browser.update(cx, |b, cx| b.focus(window, cx)),
             _ => window.focus(&self.focus, cx),
         }
+        self.sync_review(cx);
         cx.notify();
+    }
+
+    /// The session Review shows: the newest one focused that is still open, else the focused
+    /// pane's.
+    fn reviewed_session(&self) -> Option<Entity<ChatSession>> {
+        let focused = self.panes.get(self.focused_pane).and_then(Pane::session);
+        (self.focus_history.iter().rev())
+            .filter_map(WeakEntity::upgrade)
+            .find(|s| self.sessions.contains(s))
+            .or_else(|| focused.filter(|s| self.sessions.contains(s)).cloned())
+    }
+
+    /// Tells an open Review which session it shows now.
+    fn sync_review(&self, cx: &mut Context<Self>) {
+        if let Some(review) = self.review().cloned() {
+            let session = self.reviewed_session();
+            review.update(cx, |r, cx| r.set_session(session, cx));
+        }
     }
 
     /// The workspace follows the user to a session in another folder, as Open folder does. Run
@@ -3115,7 +3143,7 @@ impl Workspace {
         if let Some(review) = self.review() {
             return review.clone();
         }
-        let session = self.panes[self.focused_pane].session().cloned();
+        let session = self.reviewed_session();
         let review = cx.new(|cx| ReviewPane::new(session, window, cx));
         cx.subscribe_in(
             &review,
@@ -3562,6 +3590,7 @@ impl Workspace {
         self.ended.insert(id.clone(), std::time::Instant::now());
         self.close_in_agent(agent, id, cx);
         self.sessions.retain(|s| s != session);
+        self.sync_review(cx);
         self.hidden.remove(&session.entity_id());
         self.opened.remove(&session.entity_id());
         self.stacked.remove(&session.entity_id());
@@ -11690,5 +11719,58 @@ pub(crate) mod tests {
         let (workspace, cx) = open_at(relaunch, fake_settings(""), Some(path));
         launch(&workspace, cx);
         assert_eq!(pane_shape(&workspace, cx), "S");
+    }
+
+    fn reviewed(
+        workspace: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> Option<gpui_kit::EntityId> {
+        let review = workspace.read_with(cx, |w, _| w.review().cloned()).unwrap();
+        review.read_with(cx, |r, _| r.session().map(|s| s.entity_id()))
+    }
+
+    #[gpui_kit::test]
+    fn rev_review_follows_the_focused_session(cx: &mut TestAppContext) {
+        let (workspace, cx) = review_sessions(2, cx);
+        let (s0, s1) = (
+            pane_session(&workspace, 0, cx),
+            pane_session(&workspace, 1, cx),
+        );
+        focus_at(&workspace, 0, cx);
+        toggle_review_pane(&workspace, cx);
+        assert_eq!(reviewed(&workspace, cx), Some(s0.entity_id()));
+        focus_at(&workspace, 1, cx);
+        assert_eq!(reviewed(&workspace, cx), Some(s1.entity_id()));
+        focus_at(&workspace, 0, cx);
+        assert_eq!(reviewed(&workspace, cx), Some(s0.entity_id()));
+        // Focusing Review itself keeps the session it shows.
+        focus_at(&workspace, 2, cx);
+        assert_eq!(reviewed(&workspace, cx), Some(s0.entity_id()));
+    }
+
+    #[gpui_kit::test]
+    fn rev_review_falls_back_when_its_session_ends(cx: &mut TestAppContext) {
+        let (workspace, cx) = review_sessions(2, cx);
+        let (s0, s1) = (
+            pane_session(&workspace, 0, cx),
+            pane_session(&workspace, 1, cx),
+        );
+        focus_at(&workspace, 0, cx);
+        focus_at(&workspace, 1, cx);
+        toggle_review_pane(&workspace, cx);
+        assert_eq!(reviewed(&workspace, cx), Some(s1.entity_id()));
+        let end = |s: &Entity<ChatSession>, cx: &mut VisualTestContext| {
+            let s = s.clone();
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.end_session(&s, window, cx)));
+            cx.run_until_parked();
+        };
+        end(&s1, cx);
+        assert_eq!(reviewed(&workspace, cx), Some(s0.entity_id()));
+        end(&s0, cx);
+        assert_eq!(reviewed(&workspace, cx), None);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find_by_label(crate::review::NO_SESSION);
+        });
     }
 }

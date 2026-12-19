@@ -54,7 +54,11 @@ impl ReviewPane {
         Self { session }
     }
 
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn session(&self) -> Option<&Entity<ChatSession>> {
+        self.session.as_ref()
+    }
+
     pub(crate) fn set_session(
         &mut self,
         session: Option<Entity<ChatSession>>,
