@@ -537,7 +537,6 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 /// The activity viewer's words while Review lists `n` files.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn status(n: usize) -> String {
     format!("Reviewing {}", plural(n, "changed file", "changed files"))
 }

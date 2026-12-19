@@ -34,6 +34,9 @@ fn pane_title(pane: Option<&Pane>, project: &std::path::Path, cx: &App) -> Strin
         Some(Pane::Session(session)) => session_title(session.read(cx)).to_string(),
         Some(p) if let Some(session) = owner(p) => session_title(session.read(cx)).to_string(),
         Some(Pane::Draft(draft)) => draft_title(draft, cx),
+        Some(Pane::Review(review)) if let Some(session) = review.read(cx).session() => {
+            session_title(session.read(cx)).to_string()
+        }
         Some(Pane::Editor(editor))
             if let Some(tab) = editor.read(cx).tabs.get(editor.read(cx).active) =>
         {
@@ -45,12 +48,20 @@ fn pane_title(pane: Option<&Pane>, project: &std::path::Path, cx: &App) -> Strin
 
 /// The activity viewer's words for a session: its row's while Active, "Snoozed until ..." while
 /// Snoozed, "Marked as done" once Done. A session in the terminal says nothing.
-fn status_words(s: &ChatSession) -> Option<String> {
+/// An idle Active session that Review lists `reviewing` files of reads as that instead.
+fn status_words(s: &ChatSession, reviewing: Option<usize>) -> Option<String> {
     if s.in_terminal() {
         return None;
     }
     Some(match s.model.lifecycle {
         Lifecycle::Snoozed { until, .. } => lifecycle::topbar(until, crate::sidebar::now()),
+        Lifecycle::Active
+            if let Some(n) = reviewing.filter(|n| *n > 0)
+                && s.model.state == TurnState::Idle
+                && s.model.waiting.is_empty() =>
+        {
+            crate::review::diff::status(n)
+        }
         _ => words(&detail(&s.model, s.changed_files().len())),
     })
 }
@@ -126,14 +137,25 @@ impl Workspace {
             }
             false => pane_title(pane, &self.project, cx),
         };
-        let session = pane.and_then(Pane::session).map(|s| s.read(cx));
+        // A focused Review describes the session it shows.
+        let shown = (pane.and_then(Pane::session))
+            .or_else(|| match pane {
+                Some(Pane::Review(review)) => review.read(cx).session(),
+                _ => None,
+            })
+            .cloned();
+        let session = shown.as_ref().map(|s| s.read(cx));
+        let reviewing = (self.review())
+            .map(|r| r.read(cx))
+            .filter(|r| r.session() == shown.as_ref())
+            .and_then(|r| r.count());
         let branch = session
             .and_then(|s| s.head.as_ref())
             .and_then(|head| head.branch.clone())
             .or_else(|| self.project_branch.clone());
         // The words, and the elapsed time muted after them (the mockup's `.msg` and `.figure`).
         let state = session.and_then(|s| {
-            let said = status_words(s)?;
+            let said = status_words(s, reviewing)?;
             let timer = s.turn_started().or(s.since).filter(|_| s.busy());
             Some((
                 said,
@@ -447,8 +469,9 @@ mod tests {
     use crate::chat::TurnState;
     use crate::lifecycle::{self, Lifecycle};
     use crate::sidebar::tests::{label, pin_clock, with_sessions};
+    use crate::workspace::Pane;
     use crate::workspace::Workspace;
-    use crate::workspace::tests::{click, menu_item, wait_until};
+    use crate::workspace::tests::{click, menu_item, toggle_review_pane, wait_until};
 
     /// One idle session, shown in the focused pane.
     fn shown_session(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
@@ -649,5 +672,86 @@ mod tests {
         assert!(workspace.read_with(cx, |w, _| w.review().is_some()));
         cx.simulate_keystrokes("secondary-alt-r");
         assert!(workspace.read_with(cx, |w, _| w.review().is_none()));
+    }
+
+    /// Review open on the shown session, whose folder is a repository of `n` untracked files.
+    fn reviewing_files(
+        n: usize,
+        workspace: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> Entity<crate::review::ReviewPane> {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::git::tests::repo_with(&tmp.path().join("repo"), &[]);
+        for i in 0..n {
+            std::fs::write(repo.join(format!("f{i}.txt")), "x\n").unwrap();
+        }
+        std::mem::forget(tmp);
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        session.update(cx, |s, _| s.cwd = repo);
+        toggle_review_pane(workspace, cx);
+        let pane = workspace.read_with(cx, |w, _| w.review().cloned().unwrap());
+        wait_until(cx, "the files", |cx| {
+            pane.read_with(cx, |p, _| !p.busy() && p.count() == Some(n))
+        });
+        pane
+    }
+
+    #[gpui_kit::test]
+    fn rev_status_reads_reviewing_n_changed_files(
+        cx: &mut TestAppContext,
+        one: &mut TestAppContext,
+    ) {
+        let (workspace, cx) = shown_session(cx);
+        reviewing_files(3, &workspace, cx);
+        assert_eq!(status(cx), "Reviewing 3 changed files");
+        let (workspace, cx) = shown_session(one);
+        reviewing_files(1, &workspace, cx);
+        assert_eq!(status(cx), "Reviewing 1 changed file");
+    }
+
+    #[gpui_kit::test]
+    fn rev_status_keeps_the_sessions_words_while_busy(cx: &mut TestAppContext) {
+        use crate::sidebar::tests::{request, row_words};
+
+        let (workspace, cx) = shown_session(cx);
+        reviewing_files(2, &workspace, cx);
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        assert_eq!(status(cx), "Reviewing 2 changed files");
+        set(&workspace, Lifecycle::Active, TurnState::Working, cx);
+        assert_eq!(status(cx), row_words(0, cx));
+        assert!(!status(cx).starts_with("Reviewing"));
+        session.update(cx, |s, _| {
+            s.model.on_permission(request("Run ls", false, None))
+        });
+        set(&workspace, Lifecycle::Active, TurnState::NeedsYou, cx);
+        assert_eq!(status(cx), "Wants approval: Run ls");
+        session.update(cx, |s, _| s.model.waiting.clear());
+        set(
+            &workspace,
+            Lifecycle::Active,
+            TurnState::Error("exit 1".into()),
+            cx,
+        );
+        assert_eq!(status(cx), "Agent exited, restart to continue");
+        set(&workspace, Lifecycle::Active, TurnState::Idle, cx);
+        assert_eq!(status(cx), "Reviewing 2 changed files");
+    }
+
+    #[gpui_kit::test]
+    fn rev_review_focused_toolbar_describes_the_reviewed_session(cx: &mut TestAppContext) {
+        let (workspace, cx) = shown_session(cx);
+        reviewing_files(2, &workspace, cx);
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        let title = session.read_with(cx, |s, _| crate::sidebar::session_title(s).to_string());
+        let review = workspace.read_with(cx, |w, _| {
+            w.panes
+                .iter()
+                .position(|p| matches!(p, Pane::Review(_)))
+                .unwrap()
+        });
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_pane(review, window, cx)));
+        cx.run_until_parked();
+        assert_eq!(label("topbar-title", cx).as_deref(), Some(title.as_str()));
+        assert_eq!(status(cx), "Reviewing 2 changed files");
     }
 }

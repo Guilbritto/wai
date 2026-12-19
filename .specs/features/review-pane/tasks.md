@@ -648,9 +648,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `topbar::tests::rev_status_reads_reviewing_n_changed_files` (1 and 3 files), `rev_status_keeps_the_sessions_words_while_busy` (working, an approval waiting, in error) and `rev_review_focused_toolbar_describes_the_reviewed_session` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 122 `rev_` tests pass (no silent deletions)
+- [x] `topbar::tests::rev_status_reads_reviewing_n_changed_files` (1 and 3 files), `rev_status_keeps_the_sessions_words_while_busy` (working, an approval waiting, in error) and `rev_review_focused_toolbar_describes_the_reviewed_session` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 122 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

@@ -898,6 +898,14 @@ impl ReviewPane {
         }
     }
 
+    /// How many files the shown tab lists, once it has loaded.
+    pub(crate) fn count(&self) -> Option<usize> {
+        match &self.listings[slot(self.tab)] {
+            Some(Ok(listing)) => Some(listing.files.len() + listing.more),
+            _ => None,
+        }
+    }
+
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn runs(&self) -> usize {
         self.runs
