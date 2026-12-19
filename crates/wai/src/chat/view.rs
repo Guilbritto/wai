@@ -218,6 +218,8 @@ pub struct ChatSession {
     pub(crate) unloaded: bool,
     /// An extension's prompt to an unloaded session: it goes out once the load ends.
     pub(super) after_load: Option<String>,
+    /// The comments `after_load` carries: they come back if the load fails.
+    after_load_comments: Option<Vec<ReviewComment>>,
     /// Runs with a 1M context window: loads carry `context_meta`.
     pub(crate) long_context: bool,
     /// The Context chip's 200k/1M picker: Claude sessions only.
@@ -360,6 +362,7 @@ impl ChatSession {
             loading: false,
             unloaded: false,
             after_load: None,
+            after_load_comments: None,
             long_context: false,
             context_picker: None,
             retake: false,
@@ -451,6 +454,46 @@ impl ChatSession {
         !self.is_starting()
             && self.terminal.is_none()
             && matches!(self.model.state, TurnState::Idle | TurnState::Working)
+    }
+
+    /// Sends the comments as one message, as the composer would (`deliver`), and takes them from
+    /// the session at once, so a second call finds none. An unloaded session loads first; if that
+    /// fails the comments come back. `false`: nothing to send, or the session cannot take it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn send_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.review_comments.is_empty() || !self.can_send_comments() {
+            return false;
+        }
+        if self.unloaded && self.after_load.is_some() {
+            return false;
+        }
+        let comments = std::mem::take(&mut self.review_comments);
+        let text = crate::review::diff::message(&comments);
+        cx.emit(ChatEvent::CommentsChanged);
+        if !self.unloaded {
+            self.deliver(Message::new(text), cx);
+            return true;
+        }
+        self.after_load = Some(text);
+        self.after_load_comments = Some(comments);
+        self.load_restored(window, cx);
+        if !self.loading {
+            // No agent to load it: nothing will send the message.
+            self.after_load = None;
+            self.put_back_comments(cx);
+        }
+        true
+    }
+
+    /// The comments a failed `send_comments` held, back in front of any added since.
+    fn put_back_comments(&mut self, cx: &mut Context<Self>) {
+        let Some(mut held) = self.after_load_comments.take() else {
+            return;
+        };
+        held.append(&mut self.review_comments);
+        self.review_comments = held;
+        cx.emit(ChatEvent::CommentsChanged);
+        cx.notify();
     }
 
     /// Adds a step line to the transcript; `end_step` closes it.
@@ -1360,8 +1403,10 @@ impl ChatSession {
                         this.take_started(started, window, cx);
                         this.update_model(cx, |m| m.state = TurnState::Idle);
                         this.since = None;
-                        if let Some(text) = after {
-                            this.send_text(&text, cx);
+                        if let Some(text) = after
+                            && this.send_text(&text, cx)
+                        {
+                            this.after_load_comments = None;
                         }
                     }
                     Err(AgentError::AuthRequired) => {
@@ -1387,6 +1432,8 @@ impl ChatSession {
                         m.notice(error, NoticeKind::Error);
                     }),
                 }
+                // Sent, they are gone; a failed load or refused send gives them back.
+                this.put_back_comments(cx);
                 this.sync_rows(None, cx);
                 cx.notify();
             })
@@ -1760,6 +1807,213 @@ mod tests {
             matches!(state(&session, cx), TurnState::Error(_))
         });
         assert!(!can(&session, ex), "in error");
+    }
+
+    const FIX_IT: &str = "File: src/a.rs\nLine: 3\nUser comment: \"fix it\"";
+
+    fn send_comments(session: &Entity<ChatSession>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| session.update(cx, |s, cx| s.send_comments(window, cx)))
+    }
+
+    fn comments(session: &Entity<ChatSession>, cx: &mut VisualTestContext) -> Vec<ReviewComment> {
+        session.read_with(cx, |s, _| s.review_comments.clone())
+    }
+
+    fn queued_texts(session: &Entity<ChatSession>, cx: &mut VisualTestContext) -> Vec<String> {
+        session.read_with(cx, |s, _| {
+            (s.queued.iter()).map(|m| m.text().to_string()).collect()
+        })
+    }
+
+    /// A launch whose session `def` is saved off screen: not loaded until something asks.
+    fn unloaded_session<'a>(
+        cx: &'a mut TestAppContext,
+        flags: &str,
+        id: &str,
+    ) -> (
+        Entity<Workspace>,
+        Entity<ChatSession>,
+        &'a mut VisualTestContext,
+    ) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let saved = |id: &str, pane| OpenSession {
+            agent: "fake".into(),
+            session_id: id.into(),
+            cwd: std::env::temp_dir(),
+            pane,
+            name: None,
+            hidden_by: None,
+            terminal: false,
+            title: None,
+            done: false,
+            snoozed_until: None,
+            snoozed_at: None,
+            review_comments: Vec::new(),
+        };
+        let state = AppState {
+            open_sessions: vec![saved("abc", 0), saved(id, crate::workspace::MAX_PANES)],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(flags), Some(path));
+        launch(&workspace, cx);
+        let session = workspace.read_with(cx, |w, cx| w.session("fake", id, cx).unwrap());
+        assert!(session.read_with(cx, |s, _| s.unloaded && s.model.items.is_empty()));
+        // The directory goes with the test process: the state file stays readable until then.
+        std::mem::forget(dir);
+        (workspace, session, cx)
+    }
+
+    #[gpui_kit::test]
+    fn rev_send_comments_prompts_one_message(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        session.update(cx, |s, cx| {
+            s.set_comments(vec![note("src/a.rs", 3, "fix it")], cx)
+        });
+
+        assert!(send_comments(&session, cx));
+        assert_eq!(user_texts(&session, cx), [FIX_IT]);
+        wait_until(cx, "the reply", |cx| {
+            state(&session, cx) == TurnState::Idle && last_agent_text(&session, cx).is_some()
+        });
+        assert_eq!(user_texts(&session, cx), [FIX_IT], "one message");
+    }
+
+    #[gpui_kit::test]
+    fn rev_comments_leave_once_the_message_is_sent(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        let emitted = Rc::new(RefCell::new(0));
+        cx.update(|_, cx| {
+            let emitted = emitted.clone();
+            cx.subscribe(&session, move |_, event: &ChatEvent, _| {
+                if matches!(event, ChatEvent::CommentsChanged) {
+                    *emitted.borrow_mut() += 1;
+                }
+            })
+            .detach()
+        });
+        let list = vec![
+            note("src/a.rs", 3, "fix it"),
+            note("src/b.rs", 1, "and this"),
+        ];
+        session.update(cx, |s, cx| s.set_comments(list.clone(), cx));
+        assert_eq!(comments(&session, cx), list, "kept until sent");
+
+        assert!(send_comments(&session, cx));
+        assert!(comments(&session, cx).is_empty());
+        assert_eq!(
+            user_texts(&session, cx).len(),
+            1,
+            "the message is in the transcript"
+        );
+        assert_eq!(*emitted.borrow(), 2, "set, then taken");
+    }
+
+    #[gpui_kit::test]
+    fn rev_send_during_a_turn_steers_or_queues(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let flags = format!("--steering {}", slow_reply(40, 50));
+        let (workspace, cx) = open(cx, fake_settings(&flags));
+        let session = start_session(&workspace, cx);
+        send("go", cx);
+        wait_until(cx, "the first chunk", |cx| {
+            last_agent_text(&session, cx).is_some()
+        });
+
+        session.update(cx, |s, cx| {
+            s.set_comments(vec![note("src/a.rs", 3, "fix it")], cx)
+        });
+        assert!(send_comments(&session, cx));
+        let steered = ChatItem::Steered {
+            text: FIX_IT.into(),
+        };
+        wait_until(cx, "the steered message", |cx| {
+            session.read_with(cx, |s, _| s.model.items.contains(&steered))
+        });
+        assert!(comments(&session, cx).is_empty());
+        assert_eq!(user_texts(&session, cx), ["go"]);
+
+        // The agent taken as one that cannot steer: the message waits for the turn's end.
+        let (registry, agent) = (
+            workspace.read_with(cx, |w, _| w.registry.clone()),
+            session.read_with(cx, |s, _| s.agent.clone()),
+        );
+        registry.update(cx, |r, cx| {
+            let Some(AgentStatus::Ready(caps)) = r.status(&agent).cloned() else {
+                panic!("agent not ready");
+            };
+            let caps = wai_agent::AgentCaps {
+                steering: false,
+                ..caps
+            };
+            r.set_status(&agent, AgentStatus::Ready(caps), cx);
+        });
+        assert_eq!(state(&session, cx), TurnState::Working);
+        let second = note("src/b.rs", 7, "later");
+        session.update(cx, |s, cx| s.set_comments(vec![second], cx));
+        assert!(send_comments(&session, cx));
+        assert!(comments(&session, cx).is_empty());
+        assert_eq!(
+            queued_texts(&session, cx),
+            ["File: src/b.rs\nLine: 7\nUser comment: \"later\""]
+        );
+        wait_until(cx, "the queued prompt", |cx| {
+            user_texts(&session, cx).len() == 2
+        });
+    }
+
+    #[gpui_kit::test]
+    fn rev_send_loads_an_unloaded_session_first(cx: &mut TestAppContext) {
+        let (_workspace, session, cx) = unloaded_session(cx, "", "def");
+        session.update(cx, |s, cx| {
+            s.set_comments(vec![note("src/a.rs", 3, "fix it")], cx)
+        });
+
+        assert!(send_comments(&session, cx));
+        assert!(session.read_with(cx, |s, _| s.loading));
+        wait_until(cx, "the replay and the answer", |cx| {
+            user_texts(&session, cx).len() == 2 && last_agent_text(&session, cx).is_some()
+        });
+        assert_eq!(user_texts(&session, cx), ["previous prompt", FIX_IT]);
+        assert!(comments(&session, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn rev_failed_load_keeps_the_comments(cx: &mut TestAppContext) {
+        let (_workspace, session, cx) = unloaded_session(cx, "", "missing");
+        let list = vec![note("src/a.rs", 3, "fix it"), note("src/b.rs", 2, "also")];
+        session.update(cx, |s, cx| s.set_comments(list.clone(), cx));
+
+        assert!(send_comments(&session, cx));
+        assert!(comments(&session, cx).is_empty(), "held while loading");
+        wait_until(cx, "the load to fail", |cx| {
+            matches!(state(&session, cx), TurnState::Error(_))
+        });
+        assert_eq!(comments(&session, cx), list);
+        assert!(user_texts(&session, cx).is_empty(), "nothing was sent");
+    }
+
+    #[gpui_kit::test]
+    fn rev_second_send_finds_no_comments(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        session.update(cx, |s, cx| {
+            s.set_comments(vec![note("src/a.rs", 3, "fix it")], cx)
+        });
+
+        assert!(send_comments(&session, cx));
+        assert!(!send_comments(&session, cx), "a second click finds none");
+        wait_until(cx, "the reply", |cx| {
+            state(&session, cx) == TurnState::Idle && last_agent_text(&session, cx).is_some()
+        });
+        assert_eq!(user_texts(&session, cx), [FIX_IT]);
     }
 
     /// A message steered while a card waits stays pinned until the agent reads it, then joins

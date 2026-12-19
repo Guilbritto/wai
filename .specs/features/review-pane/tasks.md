@@ -350,9 +350,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `chat::view::tests::rev_send_comments_prompts_one_message` (the user message reads the formatted text), `rev_comments_leave_once_the_message_is_sent`, `rev_send_during_a_turn_steers_or_queues`, `rev_send_loads_an_unloaded_session_first`, `rev_failed_load_keeps_the_comments` and `rev_second_send_finds_no_comments` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 59 `rev_` tests pass (no silent deletions)
+- [x] `chat::view::tests::rev_send_comments_prompts_one_message` (the user message reads the formatted text), `rev_comments_leave_once_the_message_is_sent`, `rev_send_during_a_turn_steers_or_queues`, `rev_send_loads_an_unloaded_session_first`, `rev_failed_load_keeps_the_comments` and `rev_second_send_finds_no_comments` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 59 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
