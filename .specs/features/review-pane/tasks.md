@@ -370,9 +370,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::tests::rev_no_session_reads_open_a_session` and `rev_close_button_emits_close` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 61 `rev_` tests pass (no silent deletions)
+- [x] `review::tests::rev_no_session_reads_open_a_session` and `rev_close_button_emits_close` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 61 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -942,7 +942,7 @@ Proof: `grep -q "Review button" docs/design-system.md && grep -q "Review diff" d
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** batch 1 (Phase 1, T1-T6) from f9977a6, 2026-12-19 - returned 22028e5; batch 2 (Phases 2-3, T7-T13) from 22028e5, 2026-12-19
+**Dispatched:** batch 1 (Phase 1, T1-T6) from f9977a6, 2026-12-19 - returned 22028e5; batch 2 (Phases 2-3, T7-T13) from 22028e5, 2026-12-19 - returned fe8ccca (open: a same-size edit of a tracked file over 10 MB still reads as text, REV-70); batch 3 (Phases 4-5, T14-T21) from fe8ccca, 2026-12-19
 **Walked:** not yet. wai is a native GPUI window, so no browser reaches it; the states the captures draw come from the screenshot build (T30), and the gestures are driven by the window tests in `Run wai`.
 
 ---
