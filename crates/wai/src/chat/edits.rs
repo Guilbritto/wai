@@ -47,6 +47,7 @@ pub const CHANGED: &str = "File changed since this edit — open it to compare";
 pub const EXISTED: &str = "Can't revert: the file existed before this edit.";
 
 /// A row of the shown diff: the hunk headers become gaps, each line gets its number.
+#[derive(Debug, PartialEq)]
 pub(crate) enum DiffRow {
     /// Lines of the file are skipped here.
     Gap,

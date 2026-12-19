@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tooltip::Tooltip;
@@ -58,9 +59,14 @@ fn tab_id(tab: Tab) -> &'static str {
     }
 }
 
+/// Bursts of changes wait this long for the next one before Git runs.
+const SETTLE: Duration = Duration::from_millis(300);
+
 /// What one Git pass found for a session.
 struct Found {
     base: Option<ReviewBase>,
+    /// The tab the pass was asked for.
+    asked: Tab,
     /// The tab the listing is of: the asked one, or This Turn when that is disabled.
     tab: Tab,
     counts: [Option<usize>; 3],
@@ -102,6 +108,7 @@ fn find(cwd: &Path, items: &[ChatItem], asked: Tab) -> Found {
     }
     Found {
         base,
+        asked,
         tab,
         counts,
         listing,
@@ -114,7 +121,14 @@ pub(crate) struct ReviewPane {
     base: Option<ReviewBase>,
     counts: [Option<usize>; 3],
     listings: [Option<Result<Rc<Listing>, String>>; 3],
+    /// A Git pass is running.
+    running: bool,
+    /// Something asked for a pass while one was running: one more follows it.
+    pending: bool,
+    settling: Option<Task<()>>,
     load: Option<Task<()>>,
+    /// Passes started, for the tests.
+    runs: usize,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewPane {}
@@ -131,9 +145,13 @@ impl ReviewPane {
             base: None,
             counts: [None; 3],
             listings: [None, None, None],
+            running: false,
+            pending: false,
+            settling: None,
             load: None,
+            runs: 0,
         };
-        pane.refresh(cx);
+        pane.run(cx);
         pane
     }
 
@@ -154,24 +172,58 @@ impl ReviewPane {
         self.base = None;
         self.counts = [None; 3];
         self.listings = [None, None, None];
-        self.refresh(cx);
+        self.run(cx);
         cx.notify();
     }
 
-    /// Reads the session's changes again.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn runs(&self) -> usize {
+        self.runs
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn busy(&self) -> bool {
+        self.running || self.pending || self.settling.is_some()
+    }
+
+    /// Reads the session's changes again once the changes settle.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.running {
+            self.pending = true;
+        } else if self.settling.is_none() {
+            self.settling = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SETTLE).await;
+                this.update(cx, |this, cx| this.run(cx)).ok();
+            }));
+        }
+    }
+
+    /// Runs Git now, or right after the run in progress.
+    fn run(&mut self, cx: &mut Context<Self>) {
+        self.settling = None;
+        if self.running {
+            self.pending = true;
+            return;
+        }
         let Some(session) = self.session.clone() else {
             self.load = None;
             return;
         };
+        self.running = true;
+        self.runs += 1;
         let (cwd, items) = session.read_with(cx, |s, _| (s.cwd.clone(), s.model.items.clone()));
         let asked = self.tab;
         let found = cx.background_spawn(async move { find(&cwd, &items, asked) });
         self.load = Some(cx.spawn(async move |this, cx| {
             let found = found.await;
             this.update(cx, |this, cx| {
+                this.running = false;
                 if this.session.as_ref() == Some(&session) {
                     this.found(found, cx);
+                }
+                if std::mem::take(&mut this.pending) {
+                    this.run(cx);
                 }
             })
             .ok();
@@ -179,10 +231,28 @@ impl ReviewPane {
     }
 
     fn found(&mut self, found: Found, cx: &mut Context<Self>) {
+        let listing = found.listing.map(Rc::new);
+        let same = self.base == found.base
+            && self.counts == found.counts
+            && self.listings[slot(found.tab)]
+                .as_ref()
+                .is_some_and(|old| match (old, &listing) {
+                    (Ok(old), Ok(new)) => old == new,
+                    (Err(old), Err(new)) => old == new,
+                    _ => false,
+                });
+        // A tab picked while the pass ran stays picked.
+        let tab = match self.tab == found.asked {
+            true => found.tab,
+            false => self.tab,
+        };
+        if same && tab == self.tab {
+            return;
+        }
         self.base = found.base;
         self.counts = found.counts;
-        self.tab = found.tab;
-        self.listings[slot(found.tab)] = Some(found.listing.map(Rc::new));
+        self.tab = tab;
+        self.listings[slot(found.tab)] = Some(listing);
         cx.notify();
     }
 
@@ -191,7 +261,7 @@ impl ReviewPane {
             return;
         }
         self.tab = tab;
-        self.refresh(cx);
+        self.run(cx);
         cx.notify();
     }
 
@@ -272,9 +342,14 @@ impl Render for ReviewPane {
                     .text_color(aurora::tinta(cx)),
             )
             .child(close);
-        let files = match &self.listings[slot(self.tab)] {
-            Some(Ok(listing)) => listing.files.iter().map(diff::title).collect(),
-            _ => Vec::new(),
+        let default = self.default_branch().to_string();
+        let (note, files) = match &self.listings[slot(self.tab)] {
+            None => (Some("Loading changes\u{2026}".to_string()), Vec::new()),
+            Some(Err(e)) => (Some(format!("Could not read the changes: {e}")), Vec::new()),
+            Some(Ok(l)) if l.files.is_empty() && l.more == 0 => {
+                (Some(diff::empty(self.tab, &default)), Vec::new())
+            }
+            Some(Ok(l)) => (None, l.files.iter().map(diff::title).collect()),
         };
         v_flex()
             .size_full()
@@ -288,18 +363,27 @@ impl Render for ReviewPane {
                 )
             })
             .when(self.session.is_some(), |el| {
-                el.child(self.tabs(cx)).children(
-                    files
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, title)| {
-                            said(("review-file", i), title)
+                el.child(self.tabs(cx))
+                    .when_some(note, |el, note| {
+                        el.child(
+                            said("review-note", note)
                                 .px_4()
-                                .text_size(fonts::ui(cx, 12.))
-                                .text_color(aurora::tinta(cx))
-                        })
-                        .collect::<Vec<_>>(),
-                )
+                                .text_size(fonts::ui(cx, 13.))
+                                .text_color(aurora::nevoa(cx)),
+                        )
+                    })
+                    .children(
+                        files
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, title)| {
+                                said(("review-file", i), title)
+                                    .px_4()
+                                    .text_size(fonts::ui(cx, 12.))
+                                    .text_color(aurora::tinta(cx))
+                            })
+                            .collect::<Vec<_>>(),
+                    )
             })
     }
 }
@@ -516,5 +600,104 @@ mod tests {
             tab("review-tab-against", cx).description(),
             Some("No common commit with main")
         );
+    }
+
+    #[gpui_kit::test]
+    fn rev_first_load_reads_loading_changes(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = feature_repo(tmp.path());
+        let other = repo_with(&tmp.path().join("other"), &[]);
+        let (workspace, pane, sessions, cx) = reviewing(2, &[&other, &repo], cx);
+        wait_until(cx, "idle", |cx| !pane.read_with(cx, |p, _| p.busy()));
+        // Nothing runs between the switch and the frame: the tab has no result yet.
+        let loading = cx.update(|window, cx| {
+            pane.update(cx, |p, cx| p.set_session(Some(sessions[1].clone()), cx));
+            window.render_frame(cx);
+            window
+                .try_find_by_label("Loading changes\u{2026}")
+                .is_some()
+        });
+        assert!(loading, "it reads Loading changes\u{2026}");
+        let _ = workspace;
+        see("new.txt", cx);
+        assert!(!seen("Loading changes\u{2026}", cx));
+    }
+
+    #[gpui_kit::test]
+    fn rev_empty_tabs_read_their_words(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_with(&tmp.path().join("repo"), &[]);
+        let (_workspace, _pane, _sessions, cx) = reviewing(1, &[&repo], cx);
+        see("No uncommitted changes.", cx);
+        click("review-tab-against", cx);
+        see("No changes against main.", cx);
+        click("review-tab-this-turn", cx);
+        see("No turn has changed files yet.", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_git_failure_reads_its_first_error_line(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_with(&tmp.path().join("repo"), &[]);
+        std::fs::write(repo.join(".git/index"), "not an index").unwrap();
+        let out = std::process::Command::new("git")
+            .args(["diff", "HEAD"])
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        let line = String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap()
+            .trim()
+            .to_string();
+        let (_workspace, _pane, _sessions, cx) = reviewing(1, &[&repo], cx);
+        see(&format!("Could not read the changes: {line}"), cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_refreshes_coalesce_into_one_run(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = feature_repo(tmp.path());
+        let (_workspace, pane, sessions, cx) = reviewing(2, &[&repo, &repo], cx);
+        wait_until(cx, "idle", |cx| !pane.read_with(cx, |p, _| p.busy()));
+        let before = pane.read_with(cx, |p, _| p.runs());
+        cx.update(|_, cx| {
+            pane.update(cx, |p, cx| {
+                p.set_session(Some(sessions[1].clone()), cx);
+                for _ in 0..5 {
+                    p.refresh(cx);
+                }
+            });
+        });
+        wait_until(cx, "the runs", |cx| !pane.read_with(cx, |p, _| p.busy()));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(pane.read_with(cx, |p, _| p.runs()) - before, 2);
+    }
+
+    #[gpui_kit::test]
+    fn rev_stale_result_is_dropped(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (
+            repo_with(&tmp.path().join("a"), &[]),
+            repo_with(&tmp.path().join("b"), &[]),
+        );
+        std::fs::write(a.join("a-only.txt"), "a").unwrap();
+        std::fs::write(b.join("b-only.txt"), "b").unwrap();
+        let c = repo_with(&tmp.path().join("c"), &[]);
+        let (_workspace, pane, sessions, cx) = reviewing(3, &[&c, &a, &b], cx);
+        wait_until(cx, "idle", |cx| !pane.read_with(cx, |p, _| p.busy()));
+        cx.update(|_, cx| {
+            pane.update(cx, |p, cx| {
+                // A's run is in flight when the pane moves on to B.
+                p.set_session(Some(sessions[1].clone()), cx);
+                p.set_session(Some(sessions[2].clone()), cx);
+            });
+        });
+        see("b-only.txt", cx);
+        wait_until(cx, "idle", |cx| !pane.read_with(cx, |p, _| p.busy()));
+        assert!(!seen("a-only.txt", cx), "A's result was dropped");
     }
 }

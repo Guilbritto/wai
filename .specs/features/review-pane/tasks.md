@@ -468,9 +468,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::tests::rev_first_load_reads_loading_changes`, `rev_empty_tabs_read_their_words`, `rev_git_failure_reads_its_first_error_line`, `rev_refreshes_coalesce_into_one_run` (five refreshes during a run make two runs) and `rev_stale_result_is_dropped` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 80 `rev_` tests pass (no silent deletions)
+- [x] `review::tests::rev_first_load_reads_loading_changes`, `rev_empty_tabs_read_their_words`, `rev_git_failure_reads_its_first_error_line`, `rev_refreshes_coalesce_into_one_run` (five refreshes during a run make two runs) and `rev_stale_result_is_dropped` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 80 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

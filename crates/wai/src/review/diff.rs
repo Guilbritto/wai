@@ -25,6 +25,7 @@ pub(crate) enum Tab {
     Against,
 }
 
+#[derive(Debug, PartialEq)]
 pub(crate) struct ReviewFile {
     /// Relative to the repository's top level.
     pub path: String,
@@ -35,6 +36,7 @@ pub(crate) struct ReviewFile {
     pub body: Body,
 }
 
+#[derive(Debug, PartialEq)]
 pub(crate) enum Body {
     Rows {
         rows: Vec<DiffRow>,
@@ -46,6 +48,7 @@ pub(crate) enum Body {
     Binary,
 }
 
+#[derive(Debug, PartialEq)]
 pub(crate) struct Listing {
     pub files: Vec<ReviewFile>,
     /// Files past `MAX_FILES`, counted and not read.
