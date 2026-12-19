@@ -8,7 +8,11 @@
 
 Corroborated across multiple features. Safe to apply as guidance.
 
-_none_
+### L-032 - Take screen captures with the mockup's extensions and window size so environment rows do not hide real differences
+- signal: `spec_deviation` · recurrence: 2 feature(s) · scope: `screenshots` · harmful: 0
+- features: session-lifecycle, review-pane
+- evidence: screens.md round 2 (C1 C2 C39 C40) (screenshots) (+1 more)
+- last seen: 2026-12-19T19:04:54Z
 
 ## Candidates (under observation - do NOT load as guidance yet)
 
@@ -200,11 +204,77 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: verification.md F10 (C49) (ui)
 - last seen: 2026-12-18T18:43:02Z
 
-### L-032 - Take screen captures with the mockup's extensions and window size so environment rows do not hide real differences
-- signal: `spec_deviation` · recurrence: 1 feature(s) · scope: `screenshots` · harmful: 0
-- features: session-lifecycle
-- evidence: screens.md round 2 (C1 C2 C39 C40) (screenshots)
-- last seen: 2026-12-18T18:43:02Z
+### L-033 - Drive every input a criterion names, keys as well as clicks
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: review-pane
+- evidence: verification.md F1 (C42, C43, C49) (ui)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-034 - Pass git explicit format flags so user config cannot change the output a parser reads
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `git` · harmful: 0
+- features: review-pane
+- evidence: verification.md F2 (C21-C23) (git)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-035 - Prove a disabled rule in every state the criterion lists, at the control the user clicks
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: review-pane
+- evidence: verification.md F3 (C64) (ui)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-036 - Decide a file size limit from the file on disk, not from git's own threshold
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `git` · harmful: 0
+- features: review-pane
+- evidence: verification.md F4 (C70) (git)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-037 - Remove pending user data only after the step that consumes it succeeds
+- signal: `ac_gap` · recurrence: 1 feature(s) · harmful: 0
+- features: review-pane
+- evidence: verification.md F5 (C62)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-038 - Drop a held async result whenever the view it was held for changes
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: review-pane
+- evidence: verification.md F6 (REV-36) (ui)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-039 - Write every exception the code makes into the criterion it refines
+- signal: `spec_precision_gap` · recurrence: 1 feature(s) · scope: `spec` · harmful: 0
+- features: review-pane
+- evidence: verification.md F7 (C7) (spec)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-040 - Give every counted message its singular form in the criterion
+- signal: `spec_precision_gap` · recurrence: 1 feature(s) · scope: `spec` · harmful: 0
+- features: review-pane
+- evidence: verification.md F8 (C71) (spec)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-041 - Write every line of text a dialog shows into its criterion
+- signal: `spec_precision_gap` · recurrence: 1 feature(s) · scope: `spec` · harmful: 0
+- features: review-pane
+- evidence: verification.md F9 (C66) (spec)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-042 - Prove a rule on each path it covers, idle and busy, not one of them
+- signal: `weak_test` · recurrence: 1 feature(s) · harmful: 0
+- features: review-pane
+- evidence: verification.md F10 (C35)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-043 - Give fixtures distinct visible values so a wait cannot pass on the old screen
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
+- features: review-pane
+- evidence: verification.md F11 (C18) (tests)
+- last seen: 2026-12-19T19:04:54Z
+
+### L-044 - Handle a drag's release anywhere, not only over its targets
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: review-pane
+- evidence: verification.md F12 (REV-40) (ui)
+- last seen: 2026-12-19T19:04:54Z
 
 ## Quarantined (failed when applied - ignore)
 

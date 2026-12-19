@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 33,
+  "next_id": 45,
   "lessons": [
     {
       "id": "L-001",
@@ -569,17 +569,235 @@
       "text": "Take screen captures with the mockup's extensions and window size so environment rows do not hide real differences",
       "signal": "spec_deviation",
       "scope": "screenshots",
+      "status": "confirmed",
+      "features": [
+        "session-lifecycle",
+        "review-pane"
+      ],
+      "recurrence": 2,
+      "harmful": 0,
+      "evidence": [
+        "screens.md round 2 (C1 C2 C39 C40) (screenshots)",
+        "screens.md round 2 (window clamp, fixture rows) (screenshots)"
+      ],
+      "created": "2026-12-18T18:43:02Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-033",
+      "key": "weak_test::drive every input a criterion names keys as well as clicks",
+      "text": "Drive every input a criterion names, keys as well as clicks",
+      "signal": "weak_test",
+      "scope": "ui",
       "status": "candidate",
       "features": [
-        "session-lifecycle"
+        "review-pane"
       ],
       "recurrence": 1,
       "harmful": 0,
       "evidence": [
-        "screens.md round 2 (C1 C2 C39 C40) (screenshots)"
+        "verification.md F1 (C42, C43, C49) (ui)"
       ],
-      "created": "2026-12-18T18:43:02Z",
-      "last_seen": "2026-12-18T18:43:02Z"
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-034",
+      "key": "ac_gap::pass git explicit format flags so user config cannot change the output a parser reads",
+      "text": "Pass git explicit format flags so user config cannot change the output a parser reads",
+      "signal": "ac_gap",
+      "scope": "git",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F2 (C21-C23) (git)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-035",
+      "key": "weak_test::prove a disabled rule in every state the criterion lists at the control the user clicks",
+      "text": "Prove a disabled rule in every state the criterion lists, at the control the user clicks",
+      "signal": "weak_test",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F3 (C64) (ui)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-036",
+      "key": "ac_gap::decide a file size limit from the file on disk not from git s own threshold",
+      "text": "Decide a file size limit from the file on disk, not from git's own threshold",
+      "signal": "ac_gap",
+      "scope": "git",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F4 (C70) (git)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-037",
+      "key": "ac_gap::remove pending user data only after the step that consumes it succeeds",
+      "text": "Remove pending user data only after the step that consumes it succeeds",
+      "signal": "ac_gap",
+      "scope": "",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F5 (C62)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-038",
+      "key": "ac_gap::drop a held async result whenever the view it was held for changes",
+      "text": "Drop a held async result whenever the view it was held for changes",
+      "signal": "ac_gap",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F6 (REV-36) (ui)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-039",
+      "key": "spec_precision_gap::write every exception the code makes into the criterion it refines",
+      "text": "Write every exception the code makes into the criterion it refines",
+      "signal": "spec_precision_gap",
+      "scope": "spec",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F7 (C7) (spec)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-040",
+      "key": "spec_precision_gap::give every counted message its singular form in the criterion",
+      "text": "Give every counted message its singular form in the criterion",
+      "signal": "spec_precision_gap",
+      "scope": "spec",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F8 (C71) (spec)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-041",
+      "key": "spec_precision_gap::write every line of text a dialog shows into its criterion",
+      "text": "Write every line of text a dialog shows into its criterion",
+      "signal": "spec_precision_gap",
+      "scope": "spec",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F9 (C66) (spec)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-042",
+      "key": "weak_test::prove a rule on each path it covers idle and busy not one of them",
+      "text": "Prove a rule on each path it covers, idle and busy, not one of them",
+      "signal": "weak_test",
+      "scope": "",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F10 (C35)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-043",
+      "key": "weak_test::give fixtures distinct visible values so a wait cannot pass on the old screen",
+      "text": "Give fixtures distinct visible values so a wait cannot pass on the old screen",
+      "signal": "weak_test",
+      "scope": "tests",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F11 (C18) (tests)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
+    },
+    {
+      "id": "L-044",
+      "key": "ac_gap::handle a drag s release anywhere not only over its targets",
+      "text": "Handle a drag's release anywhere, not only over its targets",
+      "signal": "ac_gap",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "review-pane"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F12 (REV-40) (ui)"
+      ],
+      "created": "2026-12-19T19:04:54Z",
+      "last_seen": "2026-12-19T19:04:54Z"
     }
   ]
 }
