@@ -6,7 +6,7 @@ mod draft;
 pub(crate) mod edits;
 mod input;
 mod mentions;
-mod model;
+pub(crate) mod model;
 mod permission;
 mod question;
 mod render;

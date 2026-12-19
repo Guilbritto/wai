@@ -188,9 +188,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::diff::tests::rev_this_turn_shows_the_newest_editing_turn` (a later turn without edits leaves the earlier one shown), `rev_this_turn_includes_the_running_turn`, `rev_this_turn_numbers_from_the_current_file` and `rev_this_turn_unnumbered_when_the_text_moved` (text found 0 or 2 times) pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
-- [ ] Test count: 17 `rev_` tests pass (no silent deletions)
+- [x] `review::diff::tests::rev_this_turn_shows_the_newest_editing_turn` (a later turn without edits leaves the earlier one shown), `rev_this_turn_includes_the_running_turn`, `rev_this_turn_numbers_from_the_current_file` and `rev_this_turn_unnumbered_when_the_text_moved` (text found 0 or 2 times) pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
+- [x] Test count: 17 `rev_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

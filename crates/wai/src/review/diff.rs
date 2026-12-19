@@ -3,9 +3,13 @@
 // Used by the pane in later tasks; until then only the tests reach it.
 #![cfg_attr(not(test), allow(dead_code))]
 
-use gpui_kit::SharedString;
+use std::path::Path;
 
-use crate::chat::edits::{DiffRow, diff_rows};
+use gpui_kit::SharedString;
+use wai_agent::ToolStatus;
+
+use crate::chat::edits::{DiffLine, DiffRow, bounded_diff, diff_rows, only_on_lines};
+use crate::chat::model::ChatItem;
 
 /// Rows kept per file; the rest is "Open file to see all".
 const MAX_ROWS: usize = 2000;
@@ -191,6 +195,110 @@ pub(crate) fn added_file(path: &str, bytes: &[u8], size: u64) -> ReviewFile {
     file
 }
 
+/// The newest turn that edited files, the running one included: each file the completed tool
+/// calls of that turn changed, with paths relative to `root`. `read` gives a file's current text;
+/// an edit whose new text is not on exactly one place there shows without line numbers.
+pub(crate) fn this_turn(
+    items: &[ChatItem],
+    root: &Path,
+    read: impl Fn(&Path) -> Option<String>,
+) -> Listing {
+    // The tool calls after each user message; steering does not start a turn.
+    let mut turns: Vec<Vec<&wai_agent::FileDiff>> = Vec::new();
+    for item in items {
+        match item {
+            ChatItem::User { .. } => turns.push(Vec::new()),
+            ChatItem::Tool(tool) if tool.status == ToolStatus::Completed => {
+                if let Some(turn) = turns.last_mut() {
+                    turn.extend(&tool.diffs);
+                }
+            }
+            _ => {}
+        }
+    }
+    // Each file with whether every one of its edits was found in it.
+    let mut files: Vec<(ReviewFile, bool)> = Vec::new();
+    for diff in turns
+        .into_iter()
+        .rev()
+        .find(|t| !t.is_empty())
+        .unwrap_or_default()
+    {
+        let abs = root.join(&diff.path);
+        let path = abs
+            .strip_prefix(root)
+            .unwrap_or(&abs)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let at = read(&abs).and_then(|now| {
+            let at = only_on_lines(&now, &diff.new_text)?;
+            Some(now[..at].matches('\n').count() + 1)
+        });
+        let mut truncated = false;
+        let lines: Vec<SharedString> =
+            bounded_diff(diff.old_text.as_deref().unwrap_or(""), &diff.new_text)
+                .into_iter()
+                .filter_map(|line| match line {
+                    DiffLine::Text(text) => Some(text.into()),
+                    DiffLine::Truncated => {
+                        truncated = true;
+                        None
+                    }
+                })
+                .collect();
+        let rows = diff_rows(&lines, at.unwrap_or(1));
+        let count = |sign| {
+            rows.iter()
+                .filter(|r| matches!(r, DiffRow::Line { sign: s, .. } if *s == sign))
+                .count()
+        };
+        let (added, removed) = (count('+'), count('-'));
+        let ix = files
+            .iter()
+            .position(|(f, _)| f.path == path)
+            .unwrap_or_else(|| {
+                let body = Body::Rows {
+                    rows: Vec::new(),
+                    truncated: false,
+                };
+                let file = ReviewFile {
+                    path,
+                    old_path: None,
+                    added: 0,
+                    removed: 0,
+                    body,
+                };
+                files.push((file, true));
+                files.len() - 1
+            });
+        let (file, numbered) = &mut files[ix];
+        *numbered &= at.is_some();
+        file.added += added;
+        file.removed += removed;
+        let Body::Rows {
+            rows: all,
+            truncated: cut,
+        } = &mut file.body
+        else {
+            unreachable!("built as rows");
+        };
+        if !all.is_empty() {
+            all.push(DiffRow::Gap);
+        }
+        all.extend(rows);
+        *cut |= truncated;
+    }
+    let files = (files.into_iter())
+        .map(|(mut file, numbered)| {
+            if let (false, Body::Rows { rows, .. }) = (numbered, &mut file.body) {
+                file.body = Body::Unnumbered(std::mem::take(rows));
+            }
+            file
+        })
+        .collect();
+    Listing { files, more: 0 }
+}
+
 /// The path of one side of `---`/`+++` (`None` for `/dev/null`), without its `a/` or `b/`.
 fn side_path(text: &str, prefix: &str) -> Option<String> {
     // Git ends a name holding a space with a tab.
@@ -287,7 +395,12 @@ fn unquote(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use wai_agent::FileDiff;
+
     use super::*;
+    use crate::chat::model::ToolItem;
 
     fn input(text: &str) -> impl Iterator<Item = String> + '_ {
         text.lines().map(str::to_string)
@@ -573,5 +686,106 @@ index 111..000
             panic!("not rows");
         };
         assert!(!truncated);
+    }
+
+    fn user() -> ChatItem {
+        ChatItem::User { text: "go".into() }
+    }
+
+    fn edit(status: ToolStatus, path: &str, old: Option<&str>, new: &str) -> ChatItem {
+        ChatItem::Tool(ToolItem {
+            id: "t".into(),
+            title: String::new(),
+            kind: "edit".into(),
+            status,
+            text: String::new(),
+            diffs: vec![FileDiff {
+                path: PathBuf::from(path),
+                old_text: old.map(str::to_string),
+                new_text: new.into(),
+            }],
+            locations: vec![],
+            first_sight: vec![],
+            expanded: false,
+            subagent: None,
+        })
+    }
+
+    fn done(path: &str, old: Option<&str>, new: &str) -> ChatItem {
+        edit(ToolStatus::Completed, path, old, new)
+    }
+
+    fn paths(listing: &Listing) -> Vec<&str> {
+        listing.files.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    fn file_text(n: usize) -> String {
+        (1..=n).map(|i| format!("l{i}\n")).collect()
+    }
+
+    #[test]
+    fn rev_this_turn_shows_the_newest_editing_turn() {
+        let root = Path::new("/p");
+        let items = [
+            user(),
+            done("/p/old.rs", Some("a\n"), "b\n"),
+            user(),
+            done("/p/new.rs", Some("a\n"), "b\n"),
+            user(),
+            // The latest turn edits nothing: the one before it stays shown.
+        ];
+        let listing = this_turn(&items, root, |_| None);
+        assert_eq!(paths(&listing), ["new.rs"]);
+        assert_eq!((listing.files[0].added, listing.files[0].removed), (1, 1));
+        assert_eq!(this_turn(&[user()], root, |_| None).files.len(), 0);
+    }
+
+    #[test]
+    fn rev_this_turn_includes_the_running_turn() {
+        let items = [
+            user(),
+            done("/p/before.rs", Some("a\n"), "b\n"),
+            user(),
+            // No `Edits` item yet: the turn is running.
+            done("src/now.rs", None, "x\ny\n"),
+            edit(ToolStatus::InProgress, "/p/later.rs", None, "z\n"),
+        ];
+        let listing = this_turn(&items, Path::new("/p"), |_| None);
+        // A relative path names a file under the root; a call not completed is not shown yet.
+        assert_eq!(paths(&listing), ["src/now.rs"]);
+        assert_eq!((listing.files[0].added, listing.files[0].removed), (2, 0));
+    }
+
+    #[test]
+    fn rev_this_turn_numbers_from_the_current_file() {
+        let now = file_text(60).replace("l58\n", "new58\n");
+        let items = [user(), done("/p/f.rs", Some("l58\n"), "new58\n")];
+        let listing = this_turn(&items, Path::new("/p"), |path| {
+            assert_eq!(path, Path::new("/p/f.rs"));
+            Some(now.clone())
+        });
+        assert_eq!(
+            rows(&listing.files[0]),
+            [line('-', 58, "l58"), line('+', 58, "new58")]
+        );
+    }
+
+    #[test]
+    fn rev_this_turn_unnumbered_when_the_text_moved() {
+        let items = [user(), done("/p/f.rs", Some("a\n"), "same\n")];
+        for now in [
+            Some("other\n".to_string()),
+            Some("same\nsame\n".to_string()),
+            None,
+        ] {
+            let listing = this_turn(&items, Path::new("/p"), |_| now.clone());
+            assert!(
+                matches!(listing.files[0].body, Body::Unnumbered(_)),
+                "found as {now:?}"
+            );
+            assert_eq!((listing.files[0].added, listing.files[0].removed), (1, 1));
+        }
+        let once = this_turn(&items, Path::new("/p"), |_| Some("x\nsame\n".into()));
+        assert!(matches!(once.files[0].body, Body::Rows { .. }));
     }
 }
