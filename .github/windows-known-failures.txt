@@ -34,3 +34,9 @@ workspace::tests::top_bar_timer_clears_the_usage
 # every workspace agent test after them timed out on the Windows runner only (green without them
 # on b062a66 the same day), as with the browser and remote_ tests. They run on macOS.
 inbox_
+# review pane (2026-12-19): these ~67 tests each open a workspace with fake agents, the load that
+# made every later workspace agent test time out on the Windows runner with the inbox_ tests.
+# They run on macOS; the git and diff rev_ tests start no agent and still run here.
+review::tests::rev_
+workspace::tests::rev_
+chat::view::tests::rev_
