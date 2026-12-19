@@ -17,7 +17,8 @@ use crate::git::{self, ReviewBase};
 
 pub(crate) mod diff;
 
-use diff::{Listing, Tab};
+use crate::chat::edits::DiffRow;
+use diff::{Body, Item, Listing, ReviewFile, Tab};
 
 pub(crate) const NO_SESSION: &str = "Open a session to review its changes.";
 const CLOSE: &str = "Close Review, \u{2318}\u{2325}R";
@@ -115,6 +116,200 @@ fn find(cwd: &Path, items: &[ChatItem], asked: Tab) -> Found {
     }
 }
 
+/// The line Open puts the caret on: the file's first change.
+fn first_change(file: &ReviewFile) -> u32 {
+    let (Body::Rows { rows, .. } | Body::Unnumbered(rows)) = &file.body else {
+        return 1;
+    };
+    rows.iter()
+        .find_map(|row| match row {
+            DiffRow::Line { number, sign, .. } if *sign != ' ' => Some(*number as u32),
+            _ => None,
+        })
+        .unwrap_or(1)
+}
+
+const MORE_FILES: &str = "more files not shown";
+const ROW: f32 = 20.;
+
+/// Whether the card of the file goes on after an item that is followed by `next`.
+fn continues(next: Option<&Item>) -> bool {
+    match next {
+        Some(Item::Row { .. } | Item::Card(_) | Item::Box) => true,
+        Some(Item::Notice(text)) => !text.ends_with(MORE_FILES),
+        _ => false,
+    }
+}
+
+/// One row of the list: the file cards sit on the recessed ground, as the chat's diff does.
+fn item(
+    ix: usize,
+    items: &[Item],
+    listing: &Listing,
+    root: &Path,
+    this: &WeakEntity<ReviewPane>,
+    cx: &App,
+) -> AnyElement {
+    let (added, removed) = (aurora::ok(cx), aurora::erro(cx));
+    let code = |el: Div| {
+        el.font_family(fonts::chat_code_family(cx))
+            .font_features(fonts::mono_features(cx))
+            .text_size(fonts::chat_code(cx, 12.))
+            .line_height(px(ROW))
+    };
+    let in_card = match &items[ix] {
+        Item::Header(_) | Item::Row { .. } => true,
+        Item::Notice(text) => !text.ends_with(MORE_FILES),
+        _ => false,
+    };
+    let body = match &items[ix] {
+        Item::Header(f) => {
+            let file = &listing.files[*f];
+            let counts = h_flex()
+                .id(("review-counts", ix))
+                .aria_label(format!("+{} \u{2212}{}", file.added, file.removed))
+                .test_support()
+                .gap_2()
+                .child(div().text_color(added).child(format!("+{}", file.added)))
+                .child(
+                    div()
+                        .text_color(removed)
+                        .child(format!("\u{2212}{}", file.removed)),
+                );
+            code(h_flex())
+                .gap_2()
+                .pl_3()
+                .pr_3()
+                .py_1()
+                .border_b_1()
+                .border_color(aurora::borda(cx))
+                .child(
+                    said(("review-title", ix), diff::title(file))
+                        .min_w_0()
+                        .truncate()
+                        .text_color(aurora::tinta(cx)),
+                )
+                .child(counts)
+                .into_any_element()
+        }
+        Item::Row { file, row } => {
+            let rows = match &listing.files[*file].body {
+                Body::Rows { rows, .. } | Body::Unnumbered(rows) => rows.as_slice(),
+                Body::Binary => &[],
+            };
+            match &rows[*row] {
+                DiffRow::Gap => code(div())
+                    .pl(px(44.))
+                    .text_color(aurora::nevoa(cx))
+                    .child("\u{22ef}")
+                    .into_any_element(),
+                DiffRow::Line { number, sign, text } => {
+                    let numbered = matches!(listing.files[*file].body, Body::Rows { .. });
+                    let (tint, ink) = match sign {
+                        '+' => (Some(added.alpha(0.16)), added),
+                        '-' => (Some(removed.alpha(0.14)), removed),
+                        _ => (None, aurora::tinta_2(cx)),
+                    };
+                    let sign_ink = if tint.is_some() {
+                        ink
+                    } else {
+                        aurora::nevoa(cx)
+                    };
+                    code(h_flex())
+                        .id(("review-row", ix))
+                        .test_support()
+                        .items_start()
+                        .min_h(px(ROW))
+                        .when_some(tint, |el, tint| el.bg(tint))
+                        .child(
+                            said(
+                                ("review-number", ix),
+                                if numbered {
+                                    number.to_string()
+                                } else {
+                                    String::new()
+                                },
+                            )
+                            .w(px(44.))
+                            .flex_none()
+                            .pr_2()
+                            .text_right()
+                            .text_color(aurora::nevoa(cx)),
+                        )
+                        .child(
+                            said(("review-sign", ix), sign.to_string())
+                                .w(px(18.))
+                                .flex_none()
+                                .text_color(sign_ink),
+                        )
+                        .child(
+                            said(("review-text", ix), text.clone())
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_color(ink),
+                        )
+                        .into_any_element()
+                }
+            }
+        }
+        Item::Notice(text) => {
+            let file = items[..ix].iter().rev().find_map(|i| match i {
+                Item::Header(f) => Some(*f),
+                _ => None,
+            });
+            match (text.as_str(), file) {
+                (diff::OPEN_FILE, Some(f)) => {
+                    let file = &listing.files[f];
+                    let (path, line) = (root.join(&file.path), first_change(file));
+                    let this = this.clone();
+                    div()
+                        .id(("review-open-all", ix))
+                        .on_click(move |_, _, cx| {
+                            let event = ReviewEvent::OpenFile {
+                                path: path.clone(),
+                                line,
+                            };
+                            this.update(cx, |_, cx| cx.emit(event)).ok();
+                        })
+                        .aria_label(text.clone())
+                        .test_support()
+                        .child(text.clone())
+                        .cursor_pointer()
+                        .px_3()
+                        .py_1()
+                        .text_size(fonts::chat(cx, 12.))
+                        .text_color(aurora::ceu(cx))
+                        .into_any_element()
+                }
+                _ => said(("review-notice", ix), text.clone())
+                    .px_3()
+                    .py_1()
+                    .text_size(fonts::chat(cx, 12.))
+                    .text_color(aurora::nevoa(cx))
+                    .into_any_element(),
+            }
+        }
+        _ => return div().into_any_element(),
+    };
+    let first = matches!(items[ix], Item::Header(_));
+    let last = in_card && !continues(items.get(ix + 1));
+    let wrapped = match in_card {
+        true => div()
+            .w_full()
+            .bg(crate::terminal_view::ground(cx))
+            .when(first, |el| el.rounded_t(px(10.)))
+            .when(last, |el| el.rounded_b(px(10.)).pb_1())
+            .child(body),
+        false => div().w_full().child(body),
+    };
+    div()
+        .px_4()
+        .when(last || !in_card, |el| el.pb_3())
+        .child(wrapped)
+        .into_any_element()
+}
+
 pub(crate) struct ReviewPane {
     session: Option<Entity<ChatSession>>,
     tab: Tab,
@@ -129,6 +324,9 @@ pub(crate) struct ReviewPane {
     load: Option<Task<()>>,
     /// Passes started, for the tests.
     runs: usize,
+    /// The shown tab's list rows.
+    items: Rc<Vec<Item>>,
+    list: ListState,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewPane {}
@@ -150,6 +348,8 @@ impl ReviewPane {
             settling: None,
             load: None,
             runs: 0,
+            items: Rc::new(Vec::new()),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
         };
         pane.run(cx);
         pane
@@ -172,8 +372,32 @@ impl ReviewPane {
         self.base = None;
         self.counts = [None; 3];
         self.listings = [None, None, None];
+        self.relayout(false);
         self.run(cx);
         cx.notify();
+    }
+
+    /// The list rows of the shown tab; `keep` leaves the scroll where it is.
+    fn relayout(&mut self, keep: bool) {
+        let items = match &self.listings[slot(self.tab)] {
+            Some(Ok(listing)) => diff::layout(listing, &[], None),
+            _ => Vec::new(),
+        };
+        let top = self.list.logical_scroll_top();
+        self.list.reset(items.len());
+        if keep && top.item_ix < items.len() {
+            self.list.scroll_to(top);
+        }
+        self.items = Rc::new(items);
+    }
+
+    /// Where the shown files are, for opening them.
+    fn root(&self, cx: &App) -> PathBuf {
+        match (&self.base, &self.session) {
+            (Some(base), _) => base.root.clone(),
+            (None, Some(session)) => session.read(cx).cwd.clone(),
+            (None, None) => PathBuf::new(),
+        }
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -249,10 +473,12 @@ impl ReviewPane {
         if same && tab == self.tab {
             return;
         }
+        let same_tab = tab == self.tab && found.tab == tab;
         self.base = found.base;
         self.counts = found.counts;
         self.tab = tab;
         self.listings[slot(found.tab)] = Some(listing);
+        self.relayout(same_tab);
         cx.notify();
     }
 
@@ -261,6 +487,7 @@ impl ReviewPane {
             return;
         }
         self.tab = tab;
+        self.relayout(false);
         self.run(cx);
         cx.notify();
     }
@@ -343,14 +570,19 @@ impl Render for ReviewPane {
             )
             .child(close);
         let default = self.default_branch().to_string();
-        let (note, files) = match &self.listings[slot(self.tab)] {
-            None => (Some("Loading changes\u{2026}".to_string()), Vec::new()),
-            Some(Err(e)) => (Some(format!("Could not read the changes: {e}")), Vec::new()),
+        let note = match &self.listings[slot(self.tab)] {
+            None => Some("Loading changes\u{2026}".to_string()),
+            Some(Err(e)) => Some(format!("Could not read the changes: {e}")),
             Some(Ok(l)) if l.files.is_empty() && l.more == 0 => {
-                (Some(diff::empty(self.tab, &default)), Vec::new())
+                Some(diff::empty(self.tab, &default))
             }
-            Some(Ok(l)) => (None, l.files.iter().map(diff::title).collect()),
+            Some(Ok(_)) => None,
         };
+        let shown = match (&self.listings[slot(self.tab)], note.is_some()) {
+            (Some(Ok(listing)), false) => Some((listing.clone(), self.items.clone())),
+            _ => None,
+        };
+        let (root, this) = (self.root(cx), cx.weak_entity());
         v_flex()
             .size_full()
             .child(header)
@@ -372,18 +604,15 @@ impl Render for ReviewPane {
                                 .text_color(aurora::nevoa(cx)),
                         )
                     })
-                    .children(
-                        files
-                            .into_iter()
-                            .enumerate()
-                            .map(|(i, title)| {
-                                said(("review-file", i), title)
-                                    .px_4()
-                                    .text_size(fonts::ui(cx, 12.))
-                                    .text_color(aurora::tinta(cx))
+                    .when_some(shown, |el, (listing, items)| {
+                        el.child(
+                            list(self.list.clone(), move |ix, _, cx| {
+                                item(ix, &items, &listing, &root, &this, cx)
                             })
-                            .collect::<Vec<_>>(),
-                    )
+                            .flex_1()
+                            .min_h_0(),
+                        )
+                    })
             })
     }
 }
@@ -406,6 +635,10 @@ mod tests {
     use crate::workspace::tests::{review_sessions, wait_until};
     use gpui_kit::Entity;
     use std::path::{Path, PathBuf};
+
+    use super::diff::Item;
+    use gpui_kit::ElementId;
+    use gpui_kit::test::ElementSnapshot;
 
     fn bare_pane(cx: &mut TestAppContext) -> (Entity<ReviewPane>, &mut VisualTestContext) {
         cx.update(|cx| app::init(&Settings::default(), cx));
@@ -699,5 +932,131 @@ mod tests {
         see("b-only.txt", cx);
         wait_until(cx, "idle", |cx| !pane.read_with(cx, |p, _| p.busy()));
         assert!(!seen("a-only.txt", cx), "A's result was dropped");
+    }
+
+    fn element(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> ElementSnapshot {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(id)
+        })
+    }
+
+    /// Review on a fresh repository holding `files` (name, bytes), none tracked.
+    fn untracked<'a>(
+        files: &[(String, Vec<u8>)],
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<ReviewPane>, PathBuf, &'a mut VisualTestContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_with(&tmp.path().join("repo"), &[]);
+        for (name, bytes) in files {
+            std::fs::write(repo.join(name), bytes).unwrap();
+        }
+        let (_workspace, pane, _sessions, cx) = reviewing(1, &[&repo], cx);
+        std::mem::forget(tmp);
+        (pane, repo, cx)
+    }
+
+    fn file(name: &str, text: &str) -> (String, Vec<u8>) {
+        (name.to_string(), text.as_bytes().to_vec())
+    }
+
+    #[gpui_kit::test]
+    fn rev_file_header_reads_path_and_counts(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = feature_repo(tmp.path());
+        std::fs::write(repo.join("a.txt"), "x\ny\n").unwrap();
+        let (_workspace, _pane, _sessions, cx) = reviewing(1, &[&repo], cx);
+        see("a.txt", cx);
+        // a.txt lost its one line and gained two; new.txt is one added line.
+        see("+2 \u{2212}1", cx);
+        see("new.txt", cx);
+        see("+1 \u{2212}0", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_rows_show_number_sign_and_text(cx: &mut TestAppContext) {
+        let (_pane, _repo, cx) = untracked(&[file("f.txt", "alpha\nbeta\n")], cx);
+        see("alpha", cx);
+        let label = |id: &'static str, ix: usize, cx: &mut VisualTestContext| {
+            element((id, ix), cx).label().map(str::to_string)
+        };
+        assert_eq!(label("review-number", 1, cx).as_deref(), Some("1"));
+        assert_eq!(label("review-sign", 1, cx).as_deref(), Some("+"));
+        assert_eq!(label("review-text", 1, cx).as_deref(), Some("alpha"));
+        assert_eq!(label("review-number", 2, cx).as_deref(), Some("2"));
+        assert_eq!(label("review-text", 2, cx).as_deref(), Some("beta"));
+    }
+
+    #[gpui_kit::test]
+    fn rev_long_lines_wrap(cx: &mut TestAppContext) {
+        let long = "word ".repeat(200);
+        let (_pane, _repo, cx) = untracked(&[file("f.txt", &format!("{long}\nshort\n"))], cx);
+        see("short", cx);
+        let height = |ix: usize, cx: &mut VisualTestContext| {
+            element(("review-row", ix), cx).bounds().size.height
+        };
+        assert!(height(1, cx) >= gpui_kit::px(40.), "the long line wraps");
+        assert!(
+            height(2, cx) <= gpui_kit::px(21.),
+            "a short line stays on one row"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn rev_binary_file_reads_binary_file_changed(cx: &mut TestAppContext) {
+        let (_pane, _repo, cx) = untracked(&[("b.bin".to_string(), vec![0, 1, 2, 0, 255])], cx);
+        see("b.bin", cx);
+        see("Binary file changed", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_305_files_show_300_and_more_files_not_shown(cx: &mut TestAppContext) {
+        let files: Vec<_> = (0..305)
+            .map(|n| file(&format!("f{n:03}.txt"), "x\n"))
+            .collect();
+        let (pane, _repo, cx) = untracked(&files, cx);
+        see("Uncommitted 305", cx);
+        wait_until(cx, "the files", |cx| {
+            pane.read_with(cx, |p, _| p.items.len()) > 300
+        });
+        let (headers, last, list) = pane.read_with(cx, |p, _| {
+            let headers = p
+                .items
+                .iter()
+                .filter(|i| matches!(i, Item::Header(_)))
+                .count();
+            (headers, p.items.len() - 1, p.list.clone())
+        });
+        assert_eq!(headers, 300);
+        list.scroll_to(gpui_kit::ListOffset {
+            item_ix: last,
+            offset_in_item: gpui_kit::px(0.),
+        });
+        see("5 more files not shown", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_open_file_to_see_all_emits_open_file(cx: &mut TestAppContext) {
+        let text: String = (1..=2500).map(|n| format!("line {n}\n")).collect();
+        let (pane, repo, cx) = untracked(&[file("big.txt", &text)], cx);
+        see("big.txt", cx);
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        cx.update(|_, cx| {
+            let opened = opened.clone();
+            cx.subscribe(&pane, move |_, event: &ReviewEvent, _| {
+                if let ReviewEvent::OpenFile { path, line } = event {
+                    opened.borrow_mut().push((path.clone(), *line));
+                }
+            })
+            .detach()
+        });
+        let (last, list) = pane.read_with(cx, |p, _| (p.items.len() - 1, p.list.clone()));
+        list.scroll_to(gpui_kit::ListOffset {
+            item_ix: last,
+            offset_in_item: gpui_kit::px(0.),
+        });
+        see(super::diff::OPEN_FILE, cx);
+        click(("review-open-all", last), cx);
+        assert_eq!(*opened.borrow(), vec![(repo.join("big.txt"), 1)]);
     }
 }

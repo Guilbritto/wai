@@ -488,9 +488,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::tests::rev_file_header_reads_path_and_counts`, `rev_rows_show_number_sign_and_text`, `rev_long_lines_wrap`, `rev_binary_file_reads_binary_file_changed`, `rev_305_files_show_300_and_more_files_not_shown` and `rev_open_file_to_see_all_emits_open_file` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 86 `rev_` tests pass (no silent deletions)
+- [x] `review::tests::rev_file_header_reads_path_and_counts`, `rev_rows_show_number_sign_and_text`, `rev_long_lines_wrap`, `rev_binary_file_reads_binary_file_changed`, `rev_305_files_show_300_and_more_files_not_shown` and `rev_open_file_to_see_all_emits_open_file` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 86 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

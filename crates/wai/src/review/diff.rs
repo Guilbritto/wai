@@ -43,7 +43,6 @@ pub(crate) enum Body {
         truncated: bool,
     },
     /// This Turn's edit whose place in the file is unknown: its rows carry no line numbers.
-    #[allow(dead_code)]
     Unnumbered(Vec<DiffRow>),
     Binary,
 }
