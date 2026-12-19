@@ -1962,4 +1962,141 @@ mod tests {
         click("review-box-cancel", cx);
         see("gamma", cx);
     }
+
+    fn note(path: &str, start: u32, end: u32, text: &str) -> wai_settings::ReviewComment {
+        wai_settings::ReviewComment {
+            path: path.to_string(),
+            start,
+            end,
+            text: text.to_string(),
+        }
+    }
+
+    fn seed(
+        session: &Entity<ChatSession>,
+        comments: Vec<wai_settings::ReviewComment>,
+        cx: &mut VisualTestContext,
+    ) {
+        session.update(cx, |s, cx| s.set_comments(comments, cx));
+    }
+
+    #[gpui_kit::test]
+    fn rev_card_shows_you_lines_and_buttons(cx: &mut TestAppContext) {
+        let (_pane, session, _repo, cx) = commenting(&[file("f.txt", "a1\na2\na3\n")], cx);
+        see("a3", cx);
+        seed(&session, vec![note("f.txt", 1, 2, "rename it")], cx);
+        see("rename it", cx);
+        assert_eq!(
+            element(("review-card-you", 0usize), cx).label(),
+            Some("You")
+        );
+        assert_eq!(
+            element(("review-card-lines", 0usize), cx).label(),
+            Some(super::diff::range_words(1, 2).as_str())
+        );
+        assert_eq!(
+            element(("review-edit", 0usize), cx).label(),
+            Some("Edit Comment")
+        );
+        assert_eq!(
+            element(("review-delete", 0usize), cx).label(),
+            Some("Delete Comment")
+        );
+        let (row, card) = (
+            element(("review-row", 2usize), cx).bounds(),
+            element(("review-card", 3usize), cx).bounds(),
+        );
+        assert!(card.top() >= row.bottom(), "the card follows its last line");
+    }
+
+    #[gpui_kit::test]
+    fn rev_edit_opens_the_box_with_the_text(cx: &mut TestAppContext) {
+        let (pane, session, _repo, cx) = commenting(&[file("f.txt", "a1\na2\n")], cx);
+        see("a2", cx);
+        seed(&session, vec![note("f.txt", 1, 1, "first draft")], cx);
+        see("first draft", cx);
+        click(("review-edit", 0usize), cx);
+        let value = pane.read_with(cx, |p, cx| {
+            p.open_box
+                .as_ref()
+                .map(|b| b.input.read(cx).value().to_string())
+        });
+        assert_eq!(value.as_deref(), Some("first draft"));
+        assert_eq!(
+            element("review-box-hint", cx).label(),
+            Some("\u{2318}\u{21a9} saves it")
+        );
+        assert_eq!(element("review-box-add", cx).label(), Some("Save"));
+        assert_eq!(element("review-box-cancel", cx).label(), Some("Cancel"));
+        click("review-box-cancel", cx);
+        assert_eq!(
+            comments(&session, cx)[0].text,
+            "first draft",
+            "Cancel keeps it"
+        );
+        see("first draft", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_saved_edit_shows_the_new_text(cx: &mut TestAppContext) {
+        let (pane, session, _repo, cx) = commenting(&[file("f.txt", "a1\na2\n")], cx);
+        see("a2", cx);
+        seed(&session, vec![note("f.txt", 1, 1, "first draft")], cx);
+        see("first draft", cx);
+        click(("review-edit", 0usize), cx);
+        click("review-box-field", cx);
+        press("cmd-a", cx);
+        cx.update(|window, cx| window.input("second draft", cx));
+        click("review-box-add", cx);
+        assert_eq!(comments(&session, cx).len(), 1);
+        assert_eq!(comments(&session, cx)[0].text, "second draft");
+        assert!(pane.read_with(cx, |p, _| p.open_box.is_none()));
+        see("second draft", cx);
+        assert!(!seen("first draft", cx));
+    }
+
+    #[gpui_kit::test]
+    fn rev_delete_removes_the_comment(cx: &mut TestAppContext) {
+        let (_pane, session, _repo, cx) = commenting(&[file("f.txt", "a1\na2\n")], cx);
+        see("a2", cx);
+        seed(
+            &session,
+            vec![note("f.txt", 1, 1, "one"), note("f.txt", 2, 2, "two")],
+            cx,
+        );
+        see("two", cx);
+        click(("review-delete", 0usize), cx);
+        let left = comments(&session, cx);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].text, "two");
+        assert!(!seen("one", cx), "the card is gone at once");
+        see("two", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_comments_show_in_every_tab_with_their_line(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = feature_repo(tmp.path());
+        let (_workspace, _pane, sessions, cx) = reviewing(1, &[&repo], cx);
+        see("new.txt", cx);
+        seed(
+            &sessions[0],
+            vec![
+                note("new.txt", 1, 1, "on the new file"),
+                note("feat.txt", 1, 1, "on the branch file"),
+            ],
+            cx,
+        );
+        see("on the new file", cx);
+        see(super::diff::NOT_IN_DIFF, cx);
+        see("feat.txt", cx);
+        see("on the branch file", cx);
+        click("review-tab-against", cx);
+        see("on the branch file", cx);
+        assert!(
+            !seen(super::diff::NOT_IN_DIFF, cx),
+            "feat.txt is in this diff, under its line"
+        );
+        see("on the new file", cx);
+    }
 }

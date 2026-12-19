@@ -568,9 +568,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::tests::rev_card_shows_you_lines_and_buttons`, `rev_edit_opens_the_box_with_the_text`, `rev_saved_edit_shows_the_new_text`, `rev_delete_removes_the_comment` and `rev_comments_show_in_every_tab_with_their_line` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 107 `rev_` tests pass (no silent deletions)
+- [x] `review::tests::rev_card_shows_you_lines_and_buttons`, `rev_edit_opens_the_box_with_the_text`, `rev_saved_edit_shows_the_new_text`, `rev_delete_removes_the_comment` and `rev_comments_show_in_every_tab_with_their_line` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 107 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
