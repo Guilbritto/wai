@@ -11,6 +11,7 @@ use wai_settings::ReviewComment;
 
 use crate::chat::edits::{CHANGED, DiffLine, DiffRow, bounded_diff, diff_rows, only_on_lines};
 use crate::chat::model::ChatItem;
+use crate::git::ReviewBase;
 
 /// Rows kept per file; the rest is "Open file to see all".
 const MAX_ROWS: usize = 2000;
@@ -534,6 +535,76 @@ pub(crate) fn message(comments: &[ReviewComment]) -> String {
         .join("\n\n")
 }
 
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The activity viewer's words while Review lists `n` files.
+pub(crate) fn status(n: usize) -> String {
+    format!("Reviewing {}", plural(n, "changed file", "changed files"))
+}
+
+/// The footer's count words.
+pub(crate) fn footer(n: usize) -> String {
+    format!("{}, sent as one message", plural(n, "comment", "comments"))
+}
+
+pub(crate) fn send_label(n: usize, agent: &str) -> String {
+    format!("Send {} to {agent}", plural(n, "Comment", "Comments"))
+}
+
+pub(crate) fn discard_question(n: usize) -> String {
+    format!("Discard {}?", plural(n, "comment", "comments"))
+}
+
+pub(crate) fn tab_label(tab: Tab, default: &str) -> String {
+    match tab {
+        Tab::ThisTurn => "This Turn".into(),
+        Tab::Uncommitted => "Uncommitted".into(),
+        Tab::Against => format!("Against {default}"),
+    }
+}
+
+/// What a tab with no files says.
+pub(crate) fn empty(tab: Tab, default: &str) -> String {
+    match tab {
+        Tab::ThisTurn => "No turn has changed files yet.".into(),
+        Tab::Uncommitted => "No uncommitted changes.".into(),
+        Tab::Against => format!("No changes against {default}."),
+    }
+}
+
+/// Why a tab cannot be chosen; `base` is `None` outside Git.
+pub(crate) fn disabled(tab: Tab, base: Option<&ReviewBase>) -> Option<String> {
+    match (tab, base) {
+        (Tab::ThisTurn, _) => None,
+        (_, None) => Some("Not a Git repository".into()),
+        (Tab::Uncommitted, Some(_)) => None,
+        (Tab::Against, Some(b)) if !b.has_head => Some("No commits yet".into()),
+        (Tab::Against, Some(b)) => b
+            .merge_base
+            .is_none()
+            .then(|| format!("No common commit with {}", b.default)),
+    }
+}
+
+/// A file's header: `old → new` for a rename.
+pub(crate) fn title(file: &ReviewFile) -> String {
+    match &file.old_path {
+        Some(old) => format!("{old} \u{2192} {}", file.path),
+        None => file.path.clone(),
+    }
+}
+
+/// A comment card's range.
+pub(crate) fn range_words(start: u32, end: u32) -> String {
+    if start == end {
+        format!("Line {start}")
+    } else {
+        format!("Lines {start} to {end}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -592,6 +663,96 @@ mod tests {
             "File: a.rs\nLine: 1\nUser comment: \"a\\\\b \\\"q\\\"\\r\\nnext\""
         );
         assert_eq!(text.lines().count(), 3);
+    }
+
+    fn base(has_head: bool, merge_base: Option<&str>) -> ReviewBase {
+        ReviewBase {
+            root: PathBuf::from("/r"),
+            has_head,
+            default: "main".into(),
+            merge_base: merge_base.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn rev_status_words_count_files() {
+        assert_eq!(status(3), "Reviewing 3 changed files");
+        assert_eq!(status(1), "Reviewing 1 changed file");
+    }
+
+    #[test]
+    fn rev_footer_and_send_words_count_comments() {
+        assert_eq!(footer(2), "2 comments, sent as one message");
+        assert_eq!(footer(1), "1 comment, sent as one message");
+        assert_eq!(send_label(2, "Claude"), "Send 2 Comments to Claude");
+        assert_eq!(send_label(1, "Claude"), "Send 1 Comment to Claude");
+    }
+
+    #[test]
+    fn rev_discard_question_counts_comments() {
+        assert_eq!(discard_question(4), "Discard 4 comments?");
+        assert_eq!(discard_question(1), "Discard 1 comment?");
+    }
+
+    #[test]
+    fn rev_tab_labels_name_the_default_branch() {
+        assert_eq!(tab_label(Tab::ThisTurn, "develop"), "This Turn");
+        assert_eq!(tab_label(Tab::Uncommitted, "develop"), "Uncommitted");
+        assert_eq!(tab_label(Tab::Against, "develop"), "Against develop");
+    }
+
+    #[test]
+    fn rev_empty_words_per_tab() {
+        assert_eq!(
+            empty(Tab::ThisTurn, "main"),
+            "No turn has changed files yet."
+        );
+        assert_eq!(empty(Tab::Uncommitted, "main"), "No uncommitted changes.");
+        assert_eq!(empty(Tab::Against, "main"), "No changes against main.");
+    }
+
+    #[test]
+    fn rev_disabled_tabs_say_why() {
+        let outside = Some("Not a Git repository".to_string());
+        assert_eq!(disabled(Tab::ThisTurn, None), None);
+        assert_eq!(disabled(Tab::Uncommitted, None), outside);
+        assert_eq!(disabled(Tab::Against, None), outside);
+        let fresh = base(false, None);
+        assert_eq!(disabled(Tab::ThisTurn, Some(&fresh)), None);
+        assert_eq!(disabled(Tab::Uncommitted, Some(&fresh)), None);
+        assert_eq!(
+            disabled(Tab::Against, Some(&fresh)),
+            Some("No commits yet".to_string())
+        );
+        let unrelated = base(true, None);
+        assert_eq!(disabled(Tab::Uncommitted, Some(&unrelated)), None);
+        assert_eq!(
+            disabled(Tab::Against, Some(&unrelated)),
+            Some("No common commit with main".to_string())
+        );
+        assert_eq!(disabled(Tab::Against, Some(&base(true, Some("abc")))), None);
+    }
+
+    #[test]
+    fn rev_rename_title_reads_old_arrow_new() {
+        let file = |old: Option<&str>| ReviewFile {
+            path: "src/new.rs".into(),
+            old_path: old.map(str::to_string),
+            added: 0,
+            removed: 0,
+            body: Body::Binary,
+        };
+        assert_eq!(
+            title(&file(Some("src/old.rs"))),
+            "src/old.rs \u{2192} src/new.rs"
+        );
+        assert_eq!(title(&file(None)), "src/new.rs");
+    }
+
+    #[test]
+    fn rev_card_range_words() {
+        assert_eq!(range_words(16, 16), "Line 16");
+        assert_eq!(range_words(58, 60), "Lines 58 to 60");
     }
 
     fn input(text: &str) -> impl Iterator<Item = String> + '_ {

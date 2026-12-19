@@ -269,9 +269,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::diff::tests::rev_status_words_count_files`, `rev_footer_and_send_words_count_comments`, `rev_discard_question_counts_comments`, `rev_tab_labels_name_the_default_branch`, `rev_empty_words_per_tab`, `rev_disabled_tabs_say_why`, `rev_rename_title_reads_old_arrow_new` and `rev_card_range_words` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
-- [ ] Test count: 40 `rev_` tests pass (no silent deletions)
+- [x] `review::diff::tests::rev_status_words_count_files`, `rev_footer_and_send_words_count_comments`, `rev_discard_question_counts_comments`, `rev_tab_labels_name_the_default_branch`, `rev_empty_words_per_tab`, `rev_disabled_tabs_say_why`, `rev_rename_title_reads_old_arrow_new` and `rev_card_range_words` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
+- [x] Test count: 40 `rev_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
