@@ -16,7 +16,7 @@ use crate::git::ReviewBase;
 /// Rows kept per file; the rest is "Open file to see all".
 const MAX_ROWS: usize = 2000;
 /// Files kept per listing; the rest are only counted.
-const MAX_FILES: usize = 300;
+pub(crate) const MAX_FILES: usize = 300;
 
 // Unused until the pane (T5, T9) builds them.
 #[allow(dead_code)]
@@ -282,7 +282,7 @@ pub(crate) fn layout(
 }
 
 /// Bigger than this, Git itself calls a file binary (`core.bigFileThreshold=10m`).
-const BIG_FILE: u64 = 10 * 1024 * 1024;
+pub(crate) const BIG_FILE: u64 = 10 * 1024 * 1024;
 /// A NUL in this many first bytes makes a file binary, as in Git.
 const SNIFF: usize = 8000;
 

@@ -1,5 +1,8 @@
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use crate::review::diff::{BIG_FILE, Listing, MAX_FILES, added_file, parse};
 
 pub(crate) const SUBMODULE_HINT: &str = "Pick the submodule's folder to work in a worktree";
 
@@ -80,7 +83,7 @@ fn current_branch(dir: &Path) -> Option<String> {
 /// branch checked out.
 fn default_branch(root: &Path, current: Option<&str>) -> String {
     run(
-        &root,
+        root,
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
     )
     .ok()
@@ -90,7 +93,7 @@ fn default_branch(root: &Path, current: Option<&str>) -> String {
             .into_iter()
             .find(|b| {
                 ok(
-                    &root,
+                    root,
                     &[
                         "rev-parse",
                         "--verify",
@@ -158,17 +161,20 @@ fn review_command(dir: &Path) -> Command {
     c
 }
 
-/// Review's `run`: trimmed stdout, or Git's first non-empty stderr line.
-#[cfg_attr(not(test), allow(dead_code))]
-fn review_run(dir: &Path, args: &[&str]) -> Result<String, String> {
+/// Review's `run`, untrimmed: stdout, or Git's first non-empty stderr line.
+fn review_out(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = review_command(dir)
         .args(args)
         .output()
         .map_err(|e| format!("could not run git: {e}"))?;
     if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+        return Ok(out.stdout);
     }
     Err(first_error_line(&out.stderr, out.status))
+}
+
+fn review_run(dir: &Path, args: &[&str]) -> Result<String, String> {
+    review_out(dir, args).map(|out| String::from_utf8_lossy(&out).trim().to_string())
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -206,6 +212,123 @@ pub(crate) fn review_base(dir: &Path) -> Option<ReviewBase> {
         default,
         merge_base,
     })
+}
+
+fn has_head(root: &Path) -> bool {
+    review_run(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok()
+}
+
+/// Files Git does not track and does not ignore, relative to `root`; with no commits, every file
+/// Git does not ignore (they all count as added).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn untracked(root: &Path) -> Result<Vec<String>, String> {
+    let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+    if !has_head(root) {
+        args.insert(1, "--cached");
+    }
+    Ok(String::from_utf8_lossy(&review_out(root, &args)?)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// A tab's diff against `base` (a commit) plus the untracked files as added, held to
+/// `MAX_FILES` files. With no commits there is no diff: every file is added. Blocking:
+/// background executor.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn diff_tab(root: &Path, base: &str) -> Result<Listing, String> {
+    let mut listing = if has_head(root) {
+        diff_listing(root, base)?
+    } else {
+        Listing {
+            files: Vec::new(),
+            more: 0,
+        }
+    };
+    for path in untracked(root)? {
+        let Ok(meta) = std::fs::metadata(root.join(&path)) else {
+            continue;
+        };
+        let bytes = if meta.len() > BIG_FILE {
+            Vec::new()
+        } else if let Ok(bytes) = std::fs::read(root.join(&path)) {
+            bytes
+        } else {
+            continue;
+        };
+        if listing.files.len() < MAX_FILES {
+            listing.files.push(added_file(&path, &bytes, meta.len()));
+        } else {
+            listing.more += 1;
+        }
+    }
+    Ok(listing)
+}
+
+/// `git diff -M <base>`, streamed into `parse`.
+fn diff_listing(root: &Path, base: &str) -> Result<Listing, String> {
+    let mut child = review_command(root)
+        .args([
+            "-c",
+            "core.bigFileThreshold=10m",
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "-M",
+            base,
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("could not run git: {e}"))?;
+    let mut stderr = child.stderr.take().expect("piped");
+    let errors = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
+    let mut out = BufReader::new(child.stdout.take().expect("piped"));
+    let lines = std::iter::from_fn(move || {
+        let mut buf = Vec::new();
+        match out.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => {
+                if buf.ends_with(b"\n") {
+                    buf.pop();
+                }
+                Some(String::from_utf8_lossy(&buf).into_owned())
+            }
+        }
+    });
+    let listing = parse(lines);
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let stderr = errors.join().unwrap_or_default();
+    if status.success() {
+        Ok(listing)
+    } else {
+        Err(first_error_line(&stderr, status))
+    }
+}
+
+/// How many files `diff_tab` would list, without reading them.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn tab_count(root: &Path, base: &str) -> Result<usize, String> {
+    let changed = if has_head(root) {
+        String::from_utf8_lossy(&review_out(
+            root,
+            &["diff", "--name-only", "-z", "-M", base],
+        )?)
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .count()
+    } else {
+        0
+    };
+    Ok(changed + untracked(root)?.len())
 }
 
 /// The Files tree's status letters: `M` modified, `A` added, `D` deleted, `R` renamed, `U`
@@ -631,6 +754,176 @@ pub(crate) mod tests {
         let sub = root.join("deep/er");
         std::fs::create_dir_all(&sub).unwrap();
         assert_eq!(review_base(&sub).unwrap().root, root);
+    }
+
+    use crate::review::diff::{Body, ReviewFile};
+
+    fn paths(listing: &Listing) -> Vec<&str> {
+        let mut p: Vec<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
+        p.sort();
+        p
+    }
+
+    fn file<'a>(listing: &'a Listing, path: &str) -> &'a ReviewFile {
+        listing.files.iter().find(|f| f.path == path).unwrap()
+    }
+
+    fn commit_all(dir: &Path, n: usize, message: &str) {
+        git(dir, &["add", "."]);
+        dated_commit(dir, n, message);
+    }
+
+    #[test]
+    fn rev_uncommitted_lists_staged_unstaged_and_untracked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join("b.txt"), "b").unwrap();
+        commit_all(&root, 2, "b");
+        std::fs::write(root.join("a.txt"), "staged").unwrap();
+        git(&root, &["add", "a.txt"]);
+        std::fs::write(root.join("b.txt"), "unstaged").unwrap();
+        std::fs::write(root.join("new.txt"), "one\ntwo\n").unwrap();
+        let listing = diff_tab(&root, "HEAD").unwrap();
+        assert_eq!(paths(&listing), ["a.txt", "b.txt", "new.txt"]);
+        let new = file(&listing, "new.txt");
+        assert_eq!((new.added, new.removed), (2, 0));
+        assert_eq!(file(&listing, "a.txt").added, 1);
+    }
+
+    #[test]
+    fn rev_untracked_skips_ignored_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join(".gitignore"), "skip.txt\nbuild/\n").unwrap();
+        commit_all(&root, 2, "ignore");
+        std::fs::write(root.join("skip.txt"), "x").unwrap();
+        std::fs::create_dir(root.join("build")).unwrap();
+        std::fs::write(root.join("build/out.txt"), "x").unwrap();
+        std::fs::write(root.join("keep.txt"), "x").unwrap();
+        assert_eq!(untracked(&root).unwrap(), ["keep.txt"]);
+        assert_eq!(paths(&diff_tab(&root, "HEAD").unwrap()), ["keep.txt"]);
+    }
+
+    #[test]
+    fn rev_against_uses_the_merge_base_with_origin_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, clone) = cloned(tmp.path());
+        git(&clone, &["checkout", "-b", "feat"]);
+        std::fs::write(clone.join("branch.txt"), "b").unwrap();
+        commit_all(&clone, 5, "branch commit");
+        git(&clone, &["checkout", "main"]);
+        std::fs::write(clone.join("later.txt"), "l").unwrap();
+        commit_all(&clone, 6, "later default commit");
+        git(&clone, &["push", "origin", "main"]);
+        git(&clone, &["checkout", "feat"]);
+        let base = review_base(&clone).unwrap();
+        let listing = diff_tab(&clone, &base.merge_base.unwrap()).unwrap();
+        assert_eq!(paths(&listing), ["branch.txt"]);
+    }
+
+    #[test]
+    fn rev_no_commits_lists_every_file_as_added() {
+        let tmp = tempfile::tempdir().unwrap();
+        git(tmp.path(), &["init", "-b", "main"]);
+        std::fs::write(tmp.path().join("one.txt"), "1\n2\n").unwrap();
+        std::fs::write(tmp.path().join("two.txt"), "x\n").unwrap();
+        git(tmp.path(), &["add", "one.txt"]);
+        let listing = diff_tab(tmp.path(), "HEAD").unwrap();
+        assert_eq!(paths(&listing), ["one.txt", "two.txt"]);
+        assert_eq!(file(&listing, "one.txt").added, 2);
+        assert_eq!(file(&listing, "one.txt").removed, 0);
+        assert_eq!(tab_count(tmp.path(), "HEAD"), Ok(2));
+    }
+
+    #[test]
+    fn rev_tracked_file_over_10_mb_is_binary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        let big = |tail: &str| format!("{}{tail}\n", "line\n".repeat(2_200_000));
+        std::fs::write(root.join("big.txt"), big("one")).unwrap();
+        commit_all(&root, 2, "big");
+        std::fs::write(root.join("big.txt"), big("longer")).unwrap();
+        let listing = diff_tab(&root, "HEAD").unwrap();
+        assert!(matches!(file(&listing, "big.txt").body, Body::Binary));
+    }
+
+    #[test]
+    fn rev_diff_tab_keeps_300_files_and_counts_the_rest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        for n in 0..300 {
+            std::fs::write(root.join(format!("f{n:03}.txt")), "old").unwrap();
+        }
+        commit_all(&root, 2, "many");
+        for n in 0..300 {
+            std::fs::write(root.join(format!("f{n:03}.txt")), "new").unwrap();
+        }
+        for n in 0..5 {
+            std::fs::write(root.join(format!("u{n}.txt")), "u").unwrap();
+        }
+        let listing = diff_tab(&root, "HEAD").unwrap();
+        assert_eq!((listing.files.len(), listing.more), (300, 5));
+        std::fs::write(root.join("f300.txt"), "x").unwrap();
+        git(&root, &["add", "f300.txt"]);
+        let listing = diff_tab(&root, "HEAD").unwrap();
+        assert_eq!((listing.files.len(), listing.more), (300, 6));
+    }
+
+    #[test]
+    fn rev_tab_count_matches_the_listing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join("b.txt"), "b").unwrap();
+        commit_all(&root, 2, "b");
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        git(&root, &["mv", "b.txt", "c.txt"]);
+        std::fs::write(root.join("new.txt"), "n").unwrap();
+        let listing = diff_tab(&root, "HEAD").unwrap();
+        assert_eq!(paths(&listing), ["a.txt", "c.txt", "new.txt"]);
+        assert_eq!(tab_count(&root, "HEAD"), Ok(listing.files.len()));
+    }
+
+    #[test]
+    fn rev_diff_error_is_the_first_stderr_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        let err = diff_tab(&root, "no-such-ref").err().unwrap();
+        assert_eq!(
+            err,
+            "fatal: ambiguous argument 'no-such-ref': unknown revision or path not in the working tree."
+        );
+        assert!(tab_count(&root, "no-such-ref").is_err());
+    }
+
+    #[test]
+    fn rev_subfolder_session_lists_repository_relative_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::create_dir_all(root.join("pkg/inner")).unwrap();
+        std::fs::write(root.join("pkg/inner/x.txt"), "x").unwrap();
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        let base = review_base(&root.join("pkg/inner")).unwrap();
+        assert_eq!(base.root, root);
+        let listing = diff_tab(&base.root, "HEAD").unwrap();
+        assert_eq!(paths(&listing), ["a.txt", "pkg/inner/x.txt"]);
+    }
+
+    #[test]
+    fn rev_paths_with_spaces_and_accents() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join("old name.txt"), "tracked").unwrap();
+        std::fs::write(root.join("café é.txt"), "tracked").unwrap();
+        commit_all(&root, 2, "names");
+        std::fs::write(root.join("old name.txt"), "changed").unwrap();
+        std::fs::write(root.join("café é.txt"), "changed").unwrap();
+        std::fs::write(root.join("novo ção.txt"), "new").unwrap();
+        let listing = diff_tab(&root, "HEAD").unwrap();
+        assert_eq!(
+            paths(&listing),
+            ["café é.txt", "novo ção.txt", "old name.txt"]
+        );
+        assert_eq!(tab_count(&root, "HEAD"), Ok(3));
     }
 
     #[test]

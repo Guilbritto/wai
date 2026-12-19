@@ -289,9 +289,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `git::tests::rev_uncommitted_lists_staged_unstaged_and_untracked`, `rev_untracked_skips_ignored_files`, `rev_against_uses_the_merge_base_with_origin_default` (a branch commit shows, a later default-branch commit does not), `rev_no_commits_lists_every_file_as_added`, `rev_tracked_file_over_10_mb_is_binary`, `rev_diff_tab_keeps_300_files_and_counts_the_rest`, `rev_tab_count_matches_the_listing`, `rev_diff_error_is_the_first_stderr_line`, `rev_subfolder_session_lists_repository_relative_paths` and `rev_paths_with_spaces_and_accents` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
-- [ ] Test count: 50 `rev_` tests pass (no silent deletions)
+- [x] `git::tests::rev_uncommitted_lists_staged_unstaged_and_untracked`, `rev_untracked_skips_ignored_files`, `rev_against_uses_the_merge_base_with_origin_default` (a branch commit shows, a later default-branch commit does not), `rev_no_commits_lists_every_file_as_added`, `rev_tracked_file_over_10_mb_is_binary`, `rev_diff_tab_keeps_300_files_and_counts_the_rest`, `rev_tab_count_matches_the_listing`, `rev_diff_error_is_the_first_stderr_line`, `rev_subfolder_session_lists_repository_relative_paths` and `rev_paths_with_spaces_and_accents` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
+- [x] Test count: 50 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: quick
