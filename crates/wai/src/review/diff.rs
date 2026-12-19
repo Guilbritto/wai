@@ -7,8 +7,9 @@ use std::path::Path;
 
 use gpui_kit::SharedString;
 use wai_agent::ToolStatus;
+use wai_settings::ReviewComment;
 
-use crate::chat::edits::{DiffLine, DiffRow, bounded_diff, diff_rows, only_on_lines};
+use crate::chat::edits::{CHANGED, DiffLine, DiffRow, bounded_diff, diff_rows, only_on_lines};
 use crate::chat::model::ChatItem;
 
 /// Rows kept per file; the rest is "Open file to see all".
@@ -162,6 +163,121 @@ pub(crate) fn parse(lines: impl Iterator<Item = String>) -> Listing {
     }
     files.extend(open.map(Open::finish));
     Listing { files, more }
+}
+
+/// Shown after a file's rows when they were cut.
+pub(crate) const OPEN_FILE: &str = "Open file to see all";
+/// Shown in place of a binary file's lines.
+pub(crate) const BINARY: &str = "Binary file changed";
+/// The title of the comments whose file is not in the shown diff.
+pub(crate) const NOT_IN_DIFF: &str = "Not in this diff";
+
+/// The comment box being written, under line `end` of `path`.
+pub(crate) struct OpenBox {
+    pub path: String,
+    pub end: u32,
+}
+
+/// One row of the pane's list. Indices point into the listing and the comments given to `layout`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Item {
+    Header(usize),
+    Row {
+        file: usize,
+        row: usize,
+    },
+    Card(usize),
+    Box,
+    Notice(String),
+    /// The "Not in this diff" title.
+    NotInDiff,
+    /// A file of `NotInDiff` that the tab does not list.
+    MissingPath(String),
+}
+
+/// The pane's list: each file's header and rows with the comments under them, then the comments
+/// of files the listing lacks. A card sits under the row of its last line (an added or unchanged
+/// one: removed rows have old numbers); when that line is not in the rows, after them.
+pub(crate) fn layout(
+    listing: &Listing,
+    comments: &[ReviewComment],
+    open_box: Option<&OpenBox>,
+) -> Vec<Item> {
+    let mut items = Vec::new();
+    for (file_ix, file) in listing.files.iter().enumerate() {
+        items.push(Item::Header(file_ix));
+        let mine: Vec<usize> = (0..comments.len())
+            .filter(|&c| comments[c].path == file.path)
+            .collect();
+        let mut placed = vec![false; mine.len()];
+        let mut box_open = open_box.filter(|b| b.path == file.path);
+        let (rows, numbered): (&[DiffRow], bool) = match &file.body {
+            Body::Rows { rows, .. } => (rows, true),
+            Body::Unnumbered(rows) => (rows, false),
+            Body::Binary => (&[], false),
+        };
+        for (row_ix, row) in rows.iter().enumerate() {
+            items.push(Item::Row {
+                file: file_ix,
+                row: row_ix,
+            });
+            let DiffRow::Line { number, sign, .. } = row else {
+                continue;
+            };
+            if !numbered || *sign == '-' {
+                continue;
+            }
+            for (n, &c) in mine.iter().enumerate() {
+                if !placed[n] && comments[c].end as usize == *number {
+                    placed[n] = true;
+                    items.push(Item::Card(c));
+                }
+            }
+            if box_open.is_some_and(|b| b.end as usize == *number) {
+                box_open = None;
+                items.push(Item::Box);
+            }
+        }
+        match &file.body {
+            Body::Rows {
+                truncated: true, ..
+            } => items.push(Item::Notice(OPEN_FILE.into())),
+            Body::Unnumbered(_) => items.push(Item::Notice(CHANGED.into())),
+            Body::Binary => items.push(Item::Notice(BINARY.into())),
+            Body::Rows { .. } => {}
+        }
+        items.extend(
+            (mine.iter().zip(&placed))
+                .filter(|(_, p)| !**p)
+                .map(|(&c, _)| Item::Card(c)),
+        );
+        if box_open.is_some() {
+            items.push(Item::Box);
+        }
+    }
+    let listed = |path: &str| listing.files.iter().any(|f| f.path == path);
+    let mut missing: Vec<usize> = (0..comments.len())
+        .filter(|&c| !listed(&comments[c].path))
+        .collect();
+    missing.sort_by(|&a, &b| comments[a].path.cmp(&comments[b].path));
+    if !missing.is_empty() {
+        items.push(Item::NotInDiff);
+        let mut last = None;
+        for c in missing {
+            if last != Some(&comments[c].path) {
+                last = Some(&comments[c].path);
+                items.push(Item::MissingPath(comments[c].path.clone()));
+            }
+            items.push(Item::Card(c));
+        }
+    }
+    if listing.more > 0 {
+        items.push(Item::Notice(format!(
+            "{} more files not shown",
+            listing.more
+        )));
+    }
+    items
 }
 
 /// Bigger than this, Git itself calls a file binary (`core.bigFileThreshold=10m`).
@@ -787,5 +903,174 @@ index 111..000
         }
         let once = this_turn(&items, Path::new("/p"), |_| Some("x\nsame\n".into()));
         assert!(matches!(once.files[0].body, Body::Rows { .. }));
+    }
+
+    fn comment(path: &str, start: u32, end: u32) -> ReviewComment {
+        ReviewComment {
+            path: path.into(),
+            start,
+            end,
+            text: "t".into(),
+        }
+    }
+
+    /// A file of `rows` (`(sign, number)`), as `diff_rows` would number them.
+    fn file(path: &str, rows: &[(char, usize)], body: fn(Vec<DiffRow>) -> Body) -> ReviewFile {
+        let rows = rows
+            .iter()
+            .map(|&(sign, number)| DiffRow::Line {
+                number,
+                sign,
+                text: "x".into(),
+            })
+            .collect();
+        ReviewFile {
+            path: path.into(),
+            old_path: None,
+            added: 0,
+            removed: 0,
+            body: body(rows),
+        }
+    }
+
+    fn plain(rows: Vec<DiffRow>) -> Body {
+        Body::Rows {
+            rows,
+            truncated: false,
+        }
+    }
+
+    fn listing(files: Vec<ReviewFile>, more: usize) -> Listing {
+        Listing { files, more }
+    }
+
+    /// The layout as short words: `H0` header of file 0, `R0.2` row 2 of file 0, `C1` card of
+    /// comment 1, `BOX`, `N:` a notice, `S` the section title, `P:` a missing path.
+    fn words(items: Vec<Item>) -> Vec<String> {
+        items
+            .into_iter()
+            .map(|item| match item {
+                Item::Header(f) => format!("H{f}"),
+                Item::Row { file, row } => format!("R{file}.{row}"),
+                Item::Card(c) => format!("C{c}"),
+                Item::Box => "BOX".into(),
+                Item::Notice(text) => format!("N:{text}"),
+                Item::NotInDiff => "S".into(),
+                Item::MissingPath(path) => format!("P:{path}"),
+            })
+            .collect()
+    }
+
+    const ROWS: [(char, usize); 5] = [(' ', 1), ('-', 2), ('+', 2), ('+', 3), (' ', 4)];
+
+    #[test]
+    fn rev_layout_puts_a_card_under_the_last_line_of_its_range() {
+        let l = listing(vec![file("a.rs", &ROWS, plain)], 0);
+        // Lines 2 to 3: under line 3. Line 2 alone: under the added row, not the removed one.
+        let comments = [
+            comment("a.rs", 2, 3),
+            comment("a.rs", 2, 2),
+            comment("a.rs", 4, 4),
+        ];
+        assert_eq!(
+            words(layout(&l, &comments, None)),
+            [
+                "H0", "R0.0", "R0.1", "R0.2", "C1", "R0.3", "C0", "R0.4", "C2"
+            ]
+        );
+        // The open box sits under its line too.
+        let open = OpenBox {
+            path: "a.rs".into(),
+            end: 1,
+        };
+        assert_eq!(
+            words(layout(&l, &[], Some(&open))),
+            ["H0", "R0.0", "BOX", "R0.1", "R0.2", "R0.3", "R0.4"]
+        );
+    }
+
+    #[test]
+    fn rev_layout_puts_a_missing_line_after_the_file() {
+        let l = listing(
+            vec![file("a.rs", &ROWS, plain), file("b.rs", &[(' ', 1)], plain)],
+            0,
+        );
+        // Line 99 is not in a.rs's rows, so the card closes a.rs, before b.rs starts.
+        assert_eq!(
+            words(layout(&l, &[comment("a.rs", 99, 99)], None)),
+            [
+                "H0", "R0.0", "R0.1", "R0.2", "R0.3", "R0.4", "C0", "H1", "R1.0"
+            ]
+        );
+    }
+
+    #[test]
+    fn rev_layout_lists_missing_files_under_not_in_this_diff() {
+        let l = listing(vec![file("a.rs", &[(' ', 1)], plain)], 0);
+        let comments = [
+            comment("z.rs", 1, 1),
+            comment("m.rs", 5, 6),
+            comment("z.rs", 9, 9),
+        ];
+        assert_eq!(
+            words(layout(&l, &comments, None)),
+            ["H0", "R0.0", "S", "P:m.rs", "C1", "P:z.rs", "C0", "C2"]
+        );
+        assert_eq!(NOT_IN_DIFF, "Not in this diff");
+        // With nothing to show there is no section.
+        assert_eq!(words(layout(&l, &[], None)), ["H0", "R0.0"]);
+    }
+
+    #[test]
+    fn rev_layout_adds_open_file_to_see_all() {
+        let cut = |rows| Body::Rows {
+            rows,
+            truncated: true,
+        };
+        let l = listing(
+            vec![
+                file("a.rs", &[(' ', 1)], cut),
+                file("b.rs", &[(' ', 1)], plain),
+            ],
+            0,
+        );
+        assert_eq!(
+            words(layout(&l, &[], None)),
+            ["H0", "R0.0", "N:Open file to see all", "H1", "R1.0"]
+        );
+        // The unnumbered rows of This Turn say the file changed, and take no card by number.
+        let l = listing(vec![file("a.rs", &[('+', 1)], Body::Unnumbered)], 0);
+        assert_eq!(
+            words(layout(&l, &[comment("a.rs", 1, 1)], None)),
+            ["H0", "R0.0", format!("N:{CHANGED}").as_str(), "C0"]
+        );
+    }
+
+    #[test]
+    fn rev_layout_says_binary_file_changed() {
+        let binary = ReviewFile {
+            path: "logo.png".into(),
+            old_path: None,
+            added: 0,
+            removed: 0,
+            body: Body::Binary,
+        };
+        assert_eq!(
+            words(layout(&listing(vec![binary], 0), &[], None)),
+            ["H0", "N:Binary file changed"]
+        );
+    }
+
+    #[test]
+    fn rev_layout_says_more_files_not_shown() {
+        let l = listing(vec![file("a.rs", &[(' ', 1)], plain)], 17);
+        assert_eq!(
+            words(layout(&l, &[], None)),
+            ["H0", "R0.0", "N:17 more files not shown"]
+        );
+        assert_eq!(
+            words(layout(&listing(vec![], 0), &[], None)),
+            Vec::<String>::new()
+        );
     }
 }

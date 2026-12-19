@@ -208,9 +208,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::diff::tests::rev_layout_puts_a_card_under_the_last_line_of_its_range`, `rev_layout_puts_a_missing_line_after_the_file`, `rev_layout_lists_missing_files_under_not_in_this_diff`, `rev_layout_adds_open_file_to_see_all`, `rev_layout_says_binary_file_changed` and `rev_layout_says_more_files_not_shown` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
-- [ ] Test count: 23 `rev_` tests pass (no silent deletions)
+- [x] `review::diff::tests::rev_layout_puts_a_card_under_the_last_line_of_its_range`, `rev_layout_puts_a_missing_line_after_the_file`, `rev_layout_lists_missing_files_under_not_in_this_diff`, `rev_layout_adds_open_file_to_see_all`, `rev_layout_says_binary_file_changed` and `rev_layout_says_more_files_not_shown` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- rev_`
+- [x] Test count: 23 `rev_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
