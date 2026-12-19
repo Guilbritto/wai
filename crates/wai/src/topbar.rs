@@ -11,7 +11,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_ext::Bar;
 
-use crate::app::{OpenPalette, ToggleAgents, ToggleBrowser, ToggleSidebar, ToggleTerminal};
+use crate::app::{
+    OpenPalette, ToggleAgents, ToggleBrowser, ToggleReview, ToggleSidebar, ToggleTerminal,
+};
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::bars::{TOP_ITEMS, drawn, ext_item, hide_entries, hide_menu};
@@ -102,6 +104,7 @@ fn tb_button(
         .tab_index(0)
         .focus_visible(move |el| el.border_color(ring))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .aria_selected(pressed)
         .child(Icon::new(icon).with_size(px(16.)))
         .test_support()
 }
@@ -291,6 +294,14 @@ impl Workspace {
         .on_click(
             cx.listener(|this, _, window, cx| this.toggle_terminal(&ToggleTerminal, window, cx)),
         );
+        let review = tb_button(
+            "topbar-review",
+            Lucide::GitCompare,
+            "Show/Hide Review (⌘⌥R)",
+            self.review().is_some(),
+            cx,
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.toggle_review(&ToggleReview, window, cx)));
         let browser = crate::browser::BUILT.then(|| {
             tb_button(
                 "topbar-browser",
@@ -332,6 +343,8 @@ impl Workspace {
                 .map(|browser| browser.into_any_element()),
             self.shown("wai.palette")
                 .then(|| palette.into_any_element()),
+            self.shown("wai.review-toggle")
+                .then(|| review.into_any_element()),
             agents
                 .filter(|_| self.shown("wai.agents-toggle"))
                 .map(|agents| agents.into_any_element()),
@@ -361,6 +374,7 @@ impl Workspace {
             ("wai.status", "Agent status"),
             ("wai.palette", "Command palette"),
             ("wai.terminal", "Terminal"),
+            ("wai.review-toggle", "Review"),
         ];
         // Listed only while its button can show.
         if crate::browser::BUILT {
@@ -434,7 +448,7 @@ mod tests {
     use crate::lifecycle::{self, Lifecycle};
     use crate::sidebar::tests::{label, pin_clock, with_sessions};
     use crate::workspace::Workspace;
-    use crate::workspace::tests::wait_until;
+    use crate::workspace::tests::{click, menu_item, wait_until};
 
     /// One idle session, shown in the focused pane.
     fn shown_session(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
@@ -568,5 +582,72 @@ mod tests {
         let (workspace, cx) = shown_session(cx);
         set(&workspace, Lifecycle::Done, TurnState::Idle, cx);
         assert_eq!(status(cx), "Marked as done");
+    }
+
+    use gpui_kit::test::TestWindowExt as _;
+
+    fn review_button(cx: &mut VisualTestContext) -> gpui_kit::test::ElementSnapshot {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("topbar-review")
+        })
+    }
+
+    #[gpui_kit::test]
+    fn rev_review_button_sits_between_search_and_inspector(cx: &mut TestAppContext) {
+        let (workspace, cx) = shown_session(cx);
+        workspace.update(cx, |w, _| w.agents_right = true);
+        cx.run_until_parked();
+        let x = |id: &'static str, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(id).bounds().center().x
+            })
+        };
+        let (search, review, inspector) = (
+            x("topbar-palette", cx),
+            x("topbar-review", cx),
+            x("topbar-agents", cx),
+        );
+        assert!(search < review && review < inspector);
+        assert_eq!(
+            label("topbar-review", cx).as_deref(),
+            Some("Show/Hide Review (⌘⌥R)")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn rev_review_button_is_pressed_while_open(cx: &mut TestAppContext) {
+        let (workspace, cx) = shown_session(cx);
+        assert_eq!(review_button(cx).selected(), Some(false));
+        click("topbar-review", cx);
+        assert!(workspace.read_with(cx, |w, _| w.review().is_some()));
+        assert_eq!(review_button(cx).selected(), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn rev_close_button_and_pressed_button_close_review(cx: &mut TestAppContext) {
+        let (workspace, cx) = shown_session(cx);
+        click("topbar-review", cx);
+        assert!(workspace.read_with(cx, |w, _| w.review().is_some()));
+        click("review-close", cx);
+        assert!(workspace.read_with(cx, |w, _| w.review().is_none()));
+        assert_eq!(review_button(cx).selected(), Some(false));
+        click("topbar-review", cx);
+        assert_eq!(review_button(cx).selected(), Some(true));
+        click("topbar-review", cx);
+        assert!(workspace.read_with(cx, |w, _| w.review().is_none()));
+        assert_eq!(review_button(cx).selected(), Some(false));
+    }
+
+    #[gpui_kit::test]
+    fn rev_hidden_review_button_keeps_the_shortcut(cx: &mut TestAppContext) {
+        let (workspace, cx) = shown_session(cx);
+        menu_item("topbar", "Review", cx);
+        assert!(label("topbar-review", cx).is_none());
+        cx.simulate_keystrokes("secondary-alt-r");
+        assert!(workspace.read_with(cx, |w, _| w.review().is_some()));
+        cx.simulate_keystrokes("secondary-alt-r");
+        assert!(workspace.read_with(cx, |w, _| w.review().is_none()));
     }
 }
