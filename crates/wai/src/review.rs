@@ -1017,6 +1017,7 @@ impl ReviewPane {
             self.open_box = None;
         }
         self.drag = None;
+        self.held = None;
         self.tab = tab;
         self.relayout(false, cx);
         self.run(cx);
@@ -1972,6 +1973,25 @@ mod tests {
         assert!(box_ix(&pane, cx).is_some());
         click("review-box-cancel", cx);
         see("gamma", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_picking_a_tab_drops_the_held_refresh(cx: &mut TestAppContext) {
+        let (pane, _session, repo, cx) = commenting(&[file("f.txt", "alpha\nbeta\n")], cx);
+        see("Uncommitted 1", cx);
+        open_box(1, cx);
+        type_in("keep me", cx);
+        std::fs::write(repo.join("g.txt"), "g").unwrap();
+        pane.update(cx, |p, cx| p.refresh(cx));
+        wait_until(cx, "the held pass", |cx| {
+            pane.read_with(cx, |p, _| p.held.is_some())
+        });
+        std::fs::write(repo.join("h.txt"), "h").unwrap();
+        click("review-tab-against", cx);
+        see("Uncommitted 3", cx);
+        assert!(box_ix(&pane, cx).is_some(), "the box with text stays");
+        click("review-box-cancel", cx);
+        assert!(seen("Uncommitted 3", cx), "the older pass is not applied");
     }
 
     fn note(path: &str, start: u32, end: u32, text: &str) -> wai_settings::ReviewComment {
