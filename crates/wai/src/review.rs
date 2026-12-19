@@ -4,16 +4,20 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Escape, InputEvent, Textarea, TextareaState};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::appearance::fonts;
 use crate::aurora;
-use crate::chat::{ChatItem, ChatSession};
+use crate::campo;
+use crate::chat::{ChatEvent, ChatItem, ChatSession};
 use crate::git::{self, ReviewBase};
+use wai_settings::ReviewComment;
 
 pub(crate) mod diff;
 
@@ -31,12 +35,15 @@ pub(crate) enum ReviewEvent {
         path: PathBuf,
         line: u32,
     },
-    #[allow(dead_code)]
+    /// Delete the session's comments, once the user confirms.
     Discard,
 }
 
 /// Words on screen that a window test can read back by `id`.
-fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> impl IntoElement + Styled {
+fn said(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+) -> impl IntoElement + Styled + StatefulInteractiveElement + ParentElement {
     let text: SharedString = text.into();
     div()
         .id(id)
@@ -140,15 +147,158 @@ fn continues(next: Option<&Item>) -> bool {
     }
 }
 
-/// One row of the list: the file cards sit on the recessed ground, as the chat's diff does.
-fn item(
+/// What the list needs besides the rows: the comments, the pointer and the box.
+struct Shown {
+    listing: Rc<Listing>,
+    items: Rc<Vec<Item>>,
+    comments: Vec<ReviewComment>,
+    root: PathBuf,
+    /// The row the pointer is on.
+    hover: Option<usize>,
+    /// The lines tinted as the range being commented on: path, first, last.
+    range: Option<(String, u32, u32)>,
+    /// The box's field and the comment it edits.
+    field: Option<(Entity<TextareaState>, Option<usize>)>,
+}
+
+/// Where a card or box indents to: past the gutter.
+const INDENT: f32 = 62.;
+
+fn comment_box(
     ix: usize,
-    items: &[Item],
-    listing: &Listing,
-    root: &Path,
+    editing: bool,
+    input: &Entity<TextareaState>,
     this: &WeakEntity<ReviewPane>,
     cx: &App,
 ) -> AnyElement {
+    let blank = input.read(cx).value().trim().is_empty();
+    let (hint, ok) = match editing {
+        true => ("\u{2318}\u{21a9} saves it", "Save"),
+        false => ("\u{2318}\u{21a9} adds it", "Add Comment"),
+    };
+    let (closing, adding, escaping) = (this.clone(), this.clone(), this.clone());
+    let cancel = campo::button(
+        Button::new("review-box-cancel")
+            .label("Cancel")
+            .on_click(move |_, _, cx| {
+                closing.update(cx, |p, cx| p.close_box(cx)).ok();
+            }),
+        cx,
+    );
+    let add = campo::primary(
+        Button::new("review-box-add")
+            .label(ok)
+            .disabled(blank)
+            .on_click(move |_, _, cx| {
+                adding.update(cx, |p, cx| p.submit(cx)).ok();
+            }),
+        cx,
+    );
+    v_flex()
+        .id(("review-box", ix))
+        .aria_label("Comment box")
+        .test_support()
+        .gap_2()
+        .p_2()
+        .ml(px(INDENT))
+        .mr_3()
+        .mb_2()
+        .on_action(move |_: &Escape, _, cx| {
+            escaping.update(cx, |p, cx| p.close_box(cx)).ok();
+        })
+        .child(
+            Textarea::new(input)
+                .accessibility_id("review-box-field")
+                .aria_label("Comment"),
+        )
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(
+                    said("review-box-hint", hint)
+                        .text_size(fonts::ui(cx, 12.))
+                        .text_color(aurora::nevoa(cx)),
+                )
+                .child(h_flex().gap_2().child(cancel).child(add)),
+        )
+        .into_any_element()
+}
+
+fn card(
+    ix: usize,
+    c: usize,
+    comment: &ReviewComment,
+    this: &WeakEntity<ReviewPane>,
+    cx: &App,
+) -> AnyElement {
+    let (editing, deleting) = (this.clone(), this.clone());
+    let edit = Button::new(("review-edit", c))
+        .ghost()
+        .xsmall()
+        .icon(Lucide::Pencil)
+        .tooltip("Edit Comment")
+        .accessibility_label("Edit Comment")
+        .on_click(move |_, window, cx| {
+            editing.update(cx, |p, cx| p.edit(c, window, cx)).ok();
+        });
+    let delete = Button::new(("review-delete", c))
+        .ghost()
+        .xsmall()
+        .icon(Lucide::Trash)
+        .tooltip("Delete Comment")
+        .accessibility_label("Delete Comment")
+        .on_click(move |_, _, cx| {
+            deleting.update(cx, |p, cx| p.delete(c, cx)).ok();
+        });
+    v_flex()
+        .id(("review-card", ix))
+        .aria_label("Comment")
+        .test_support()
+        .ml(px(INDENT))
+        .mr_3()
+        .mb_2()
+        .px_3()
+        .py_2()
+        .gap_2()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(aurora::borda(cx))
+        .bg(aurora::noite(cx))
+        .text_size(fonts::chat(cx, 13.))
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            said(("review-card-you", c), "You")
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(aurora::tinta(cx)),
+                        )
+                        .child(
+                            said(
+                                ("review-card-lines", c),
+                                diff::range_words(comment.start, comment.end),
+                            )
+                            .text_color(aurora::nevoa(cx)),
+                        ),
+                )
+                .child(h_flex().child(edit).child(delete)),
+        )
+        .child(
+            said(("review-card-text", c), comment.text.clone())
+                .whitespace_normal()
+                .text_color(aurora::tinta(cx)),
+        )
+        .into_any_element()
+}
+
+/// One row of the list: the file cards sit on the recessed ground, as the chat's diff does.
+fn item(ix: usize, shown: &Shown, this: &WeakEntity<ReviewPane>, cx: &App) -> AnyElement {
+    let (listing, items, root) = (&shown.listing, &shown.items[..], &shown.root);
     let (added, removed) = (aurora::ok(cx), aurora::erro(cx));
     let code = |el: Div| {
         el.font_family(fonts::chat_code_family(cx))
@@ -156,8 +306,19 @@ fn item(
             .text_size(fonts::chat_code(cx, 12.))
             .line_height(px(ROW))
     };
+    // Cards and boxes of a file sit in its card; those of "Not in this diff" do not.
+    let in_file = items[..=ix]
+        .iter()
+        .rev()
+        .find_map(|i| match i {
+            Item::Header(_) => Some(true),
+            Item::NotInDiff => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false);
     let in_card = match &items[ix] {
         Item::Header(_) | Item::Row { .. } => true,
+        Item::Card(_) | Item::Box => in_file,
         Item::Notice(text) => !text.ends_with(MORE_FILES),
         _ => false,
     };
@@ -204,22 +365,68 @@ fn item(
                     .into_any_element(),
                 DiffRow::Line { number, sign, text } => {
                     let numbered = matches!(listing.files[*file].body, Body::Rows { .. });
+                    // Removed rows carry old numbers, and `Unnumbered` rows none.
+                    let eligible = numbered && *sign != '-';
+                    let (file, n) = (*file, *number as u32);
+                    let picked = shown.range.as_ref().is_some_and(|(path, a, b)| {
+                        eligible && *path == listing.files[file].path && (*a..=*b).contains(&n)
+                    });
                     let (tint, ink) = match sign {
+                        _ if picked => (Some(aurora::boreal(cx).alpha(0.2)), aurora::tinta_2(cx)),
                         '+' => (Some(added.alpha(0.16)), added),
                         '-' => (Some(removed.alpha(0.14)), removed),
                         _ => (None, aurora::tinta_2(cx)),
                     };
-                    let sign_ink = if tint.is_some() {
-                        ink
-                    } else {
-                        aurora::nevoa(cx)
+                    let sign_ink = match (*sign, picked) {
+                        ('+', _) => added,
+                        ('-', _) => removed,
+                        _ => aurora::nevoa(cx),
                     };
+                    let plus = div()
+                        .id(("review-plus", ix))
+                        .aria_label(format!("Comment on line {n}"))
+                        .test_support()
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(6.))
+                        .size(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(aurora::boreal(cx))
+                        .child(
+                            Icon::new(Lucide::Plus)
+                                .size(px(11.))
+                                .text_color(aurora::on_boreal(cx)),
+                        );
+                    let (starting, hovering, moving, dropping) =
+                        (this.clone(), this.clone(), this.clone(), this.clone());
                     code(h_flex())
                         .id(("review-row", ix))
                         .test_support()
                         .items_start()
                         .min_h(px(ROW))
                         .when_some(tint, |el, tint| el.bg(tint))
+                        .when(eligible, |el| {
+                            el.on_hover(move |on, _, cx| {
+                                hovering.update(cx, |p, cx| p.hover(ix, *on, cx)).ok();
+                            })
+                            .on_mouse_move(move |e, _, cx| {
+                                let down = e.pressed_button == Some(MouseButton::Left);
+                                moving
+                                    .update(cx, |p, cx| p.drag_over(file, n, down, cx))
+                                    .ok();
+                            })
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                move |_, window, cx| {
+                                    dropping
+                                        .update(cx, |p, cx| p.drop_at(file, n, window, cx))
+                                        .ok();
+                                },
+                            )
+                        })
                         .child(
                             said(
                                 ("review-number", ix),
@@ -229,11 +436,19 @@ fn item(
                                     String::new()
                                 },
                             )
+                            .relative()
                             .w(px(44.))
                             .flex_none()
                             .pr_2()
                             .text_right()
-                            .text_color(aurora::nevoa(cx)),
+                            .text_color(aurora::nevoa(cx))
+                            .when(eligible, |el| {
+                                el.cursor_pointer()
+                                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                                        starting.update(cx, |p, cx| p.begin(file, n, cx)).ok();
+                                    })
+                                    .when(shown.hover == Some(ix), |el| el.child(plus))
+                            }),
                         )
                         .child(
                             said(("review-sign", ix), sign.to_string())
@@ -252,6 +467,26 @@ fn item(
                 }
             }
         }
+        Item::Card(c) => match (shown.comments.get(*c), &shown.field) {
+            (Some(_), Some((input, Some(e)))) if e == c => comment_box(ix, true, input, this, cx),
+            (Some(comment), _) => card(ix, *c, comment, this, cx),
+            _ => div().into_any_element(),
+        },
+        Item::Box => match &shown.field {
+            Some((input, None)) => comment_box(ix, false, input, this, cx),
+            _ => div().into_any_element(),
+        },
+        Item::NotInDiff => said("review-not-in-diff", diff::NOT_IN_DIFF)
+            .px_3()
+            .py_1()
+            .text_size(fonts::ui(cx, 13.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(aurora::tinta(cx))
+            .into_any_element(),
+        Item::MissingPath(path) => code(div())
+            .px_3()
+            .child(said(("review-missing", ix), path.clone()).text_color(aurora::tinta_2(cx)))
+            .into_any_element(),
         Item::Notice(text) => {
             let file = items[..ix].iter().rev().find_map(|i| match i {
                 Item::Header(f) => Some(*f),
@@ -289,7 +524,6 @@ fn item(
                     .into_any_element(),
             }
         }
-        _ => return div().into_any_element(),
     };
     let first = matches!(items[ix], Item::Header(_));
     let last = in_card && !continues(items.get(ix + 1));
@@ -326,6 +560,33 @@ pub(crate) struct ReviewPane {
     /// The shown tab's list rows.
     items: Rc<Vec<Item>>,
     list: ListState,
+    /// The row the pointer is on.
+    hover: Option<usize>,
+    /// A gutter drag in progress.
+    drag: Option<Drag>,
+    /// The comment box that is open.
+    open_box: Option<CommentBox>,
+    /// A pass's result kept back while the box is open.
+    held: Option<Found>,
+    /// Follows the session's comments.
+    watching: Option<Subscription>,
+}
+
+/// A drag over the line numbers of one file.
+struct Drag {
+    file: usize,
+    from: u32,
+    to: u32,
+}
+
+struct CommentBox {
+    path: String,
+    start: u32,
+    end: u32,
+    /// The comment this box edits, or none for a new one.
+    editing: Option<usize>,
+    input: Entity<TextareaState>,
+    _typing: Subscription,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewPane {}
@@ -349,9 +610,234 @@ impl ReviewPane {
             runs: 0,
             items: Rc::new(Vec::new()),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
+            hover: None,
+            drag: None,
+            open_box: None,
+            held: None,
+            watching: None,
         };
+        pane.watch(cx);
         pane.run(cx);
         pane
+    }
+
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        self.watching = self.session.as_ref().map(|session| {
+            cx.subscribe(session, |this, _, event: &ChatEvent, cx| {
+                if matches!(event, ChatEvent::CommentsChanged) {
+                    this.comments_changed(cx);
+                }
+            })
+        });
+    }
+
+    fn comments(&self, cx: &App) -> Vec<ReviewComment> {
+        self.session
+            .as_ref()
+            .map(|s| s.read(cx).review_comments.clone())
+            .unwrap_or_default()
+    }
+
+    fn set_comments(&self, comments: Vec<ReviewComment>, cx: &mut Context<Self>) {
+        if let Some(session) = &self.session {
+            session.update(cx, |s, cx| s.set_comments(comments, cx));
+        }
+    }
+
+    /// The comments changed, here or elsewhere: the box may be stale, the cards moved.
+    fn comments_changed(&mut self, cx: &mut Context<Self>) {
+        let count = self.comments(cx).len();
+        if self
+            .open_box
+            .as_ref()
+            .is_some_and(|b| b.editing.is_some_and(|c| c >= count))
+        {
+            self.open_box = None;
+        }
+        self.relayout(true, cx);
+        cx.notify();
+    }
+
+    /// Whether the open box holds text that closing would lose.
+    fn holds_text(&self, cx: &App) -> bool {
+        self.open_box
+            .as_ref()
+            .is_some_and(|b| !b.input.read(cx).value().trim().is_empty())
+    }
+
+    fn hover(&mut self, ix: usize, on: bool, cx: &mut Context<Self>) {
+        let next = match on {
+            true => Some(ix),
+            false if self.hover == Some(ix) => None,
+            false => self.hover,
+        };
+        if next != self.hover {
+            self.hover = next;
+            cx.notify();
+        }
+    }
+
+    /// The gutter was pressed on line `n` of `file`.
+    fn begin(&mut self, file: usize, n: u32, cx: &mut Context<Self>) {
+        if self.holds_text(cx) {
+            return;
+        }
+        self.open_box = None;
+        self.drag = Some(Drag {
+            file,
+            from: n,
+            to: n,
+        });
+        self.relayout(true, cx);
+        cx.notify();
+    }
+
+    fn drag_over(&mut self, file: usize, n: u32, down: bool, cx: &mut Context<Self>) {
+        match (&mut self.drag, down) {
+            (Some(d), true) if d.file == file && d.to != n => {
+                d.to = n;
+                cx.notify();
+            }
+            (Some(d), false) if d.from == d.to => {}
+            (Some(_), false) => {
+                self.drag = None;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// The button went up on line `n`: the box opens under the last line of the range.
+    fn drop_at(&mut self, file: usize, n: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        let Some(Ok(listing)) = &self.listings[slot(self.tab)] else {
+            return;
+        };
+        let to = if drag.file == file { n } else { drag.to };
+        let path = listing.files[drag.file].path.clone();
+        let (start, end) = (drag.from.min(to), drag.from.max(to));
+        self.show_box(path, start, end, None, "", window, cx);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_box(
+        &mut self,
+        path: String,
+        start: u32,
+        end: u32,
+        editing: Option<usize>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8));
+        if !text.is_empty() {
+            input.update(cx, |i, cx| i.set_value(text.to_string(), window, cx));
+        }
+        let typing =
+            cx.subscribe_in(
+                &input,
+                window,
+                |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter {
+                        secondary: true, ..
+                    } => this.submit(cx),
+                    _ => {}
+                },
+            );
+        input.update(cx, |i, cx| i.focus(window, cx));
+        self.open_box = Some(CommentBox {
+            path,
+            start,
+            end,
+            editing,
+            input,
+            _typing: typing,
+        });
+        self.relayout(true, cx);
+        cx.notify();
+    }
+
+    /// Adds the typed comment, or saves the edit.
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = &self.open_box else {
+            return;
+        };
+        let text = open.input.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let mut comments = self.comments(cx);
+        match open.editing {
+            Some(c) if c < comments.len() => comments[c].text = text,
+            Some(_) => return,
+            None => comments.push(ReviewComment {
+                path: open.path.clone(),
+                start: open.start,
+                end: open.end,
+                text,
+            }),
+        }
+        self.open_box = None;
+        self.drag = None;
+        self.set_comments(comments, cx);
+        self.release(cx);
+    }
+
+    /// Closes the box without saving.
+    fn close_box(&mut self, cx: &mut Context<Self>) {
+        self.drag = None;
+        self.open_box = None;
+        self.relayout(true, cx);
+        self.release(cx);
+        cx.notify();
+    }
+
+    /// Applies the pass kept back while the box was open.
+    fn release(&mut self, cx: &mut Context<Self>) {
+        if let Some(held) = self.held.take() {
+            self.found(held, cx);
+        }
+    }
+
+    fn edit(&mut self, c: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.holds_text(cx) {
+            return;
+        }
+        let Some(comment) = self.comments(cx).get(c).cloned() else {
+            return;
+        };
+        self.show_box(
+            comment.path,
+            comment.start,
+            comment.end,
+            Some(c),
+            &comment.text,
+            window,
+            cx,
+        );
+    }
+
+    fn delete(&mut self, c: usize, cx: &mut Context<Self>) {
+        let mut comments = self.comments(cx);
+        if c >= comments.len() {
+            return;
+        }
+        comments.remove(c);
+        match self.open_box.as_ref().and_then(|b| b.editing) {
+            Some(e) if e == c => self.open_box = None,
+            Some(e) if e > c => {
+                if let Some(b) = &mut self.open_box {
+                    b.editing = Some(e - 1);
+                }
+            }
+            _ => {}
+        }
+        self.set_comments(comments, cx);
+        self.release(cx);
     }
 
     pub(crate) fn session(&self) -> Option<&Entity<ChatSession>> {
@@ -370,15 +856,29 @@ impl ReviewPane {
         self.base = None;
         self.counts = [None; 3];
         self.listings = [None, None, None];
-        self.relayout(false);
+        self.open_box = None;
+        self.drag = None;
+        self.held = None;
+        self.hover = None;
+        self.watch(cx);
+        self.relayout(false, cx);
         self.run(cx);
         cx.notify();
     }
 
     /// The list rows of the shown tab; `keep` leaves the scroll where it is.
-    fn relayout(&mut self, keep: bool) {
+    fn relayout(&mut self, keep: bool, cx: &App) {
+        let comments = self.comments(cx);
+        let open = self
+            .open_box
+            .as_ref()
+            .filter(|b| b.editing.is_none())
+            .map(|b| diff::OpenBox {
+                path: b.path.clone(),
+                end: b.end,
+            });
         let items = match &self.listings[slot(self.tab)] {
-            Some(Ok(listing)) => diff::layout(listing, &[], None),
+            Some(Ok(listing)) => diff::layout(listing, &comments, open.as_ref()),
             _ => Vec::new(),
         };
         let top = self.list.logical_scroll_top();
@@ -469,6 +969,11 @@ impl ReviewPane {
     }
 
     fn found(&mut self, found: Found, cx: &mut Context<Self>) {
+        // A box open over a tab already shown keeps its lines still; a first load is never held.
+        if self.open_box.is_some() && self.listings[slot(found.tab)].is_some() {
+            self.held = Some(found);
+            return;
+        }
         let listing = found.listing.map(Rc::new);
         let same = self.base == found.base
             && self.counts == found.counts
@@ -492,7 +997,7 @@ impl ReviewPane {
         self.counts = found.counts;
         self.tab = tab;
         self.listings[slot(found.tab)] = Some(listing);
-        self.relayout(same_tab);
+        self.relayout(same_tab, cx);
         cx.notify();
     }
 
@@ -500,10 +1005,58 @@ impl ReviewPane {
         if tab == self.tab || diff::disabled(tab, self.base.as_ref()).is_some() {
             return;
         }
+        if !self.holds_text(cx) {
+            self.open_box = None;
+        }
+        self.drag = None;
         self.tab = tab;
-        self.relayout(false);
+        self.relayout(false, cx);
         self.run(cx);
         cx.notify();
+    }
+
+    /// The bar that sends or discards the comments, when there are any.
+    fn footer(&self, comments: &[ReviewComment], cx: &Context<Self>) -> Option<impl IntoElement> {
+        let session = self.session.clone()?;
+        if comments.is_empty() {
+            return None;
+        }
+        let n = comments.len();
+        let (agent, ready) = session.read_with(cx, |s, _| {
+            (wai_settings::agent_label(&s.agent), s.can_send_comments())
+        });
+        let discard = campo::button(
+            Button::new("review-discard")
+                .label("Discard")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ReviewEvent::Discard))),
+            cx,
+        );
+        let send = campo::primary(
+            Button::new("review-send")
+                .label(diff::send_label(n, &agent))
+                .disabled(!ready)
+                .on_click(move |_, window, cx| {
+                    session.update(cx, |s, cx| s.send_comments(window, cx));
+                }),
+            cx,
+        );
+        Some(
+            h_flex()
+                .flex_none()
+                .justify_between()
+                .items_center()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .border_t_1()
+                .border_color(aurora::borda(cx))
+                .child(
+                    said("review-footer", diff::footer(n))
+                        .text_size(fonts::ui(cx, 12.))
+                        .text_color(aurora::nevoa(cx)),
+                )
+                .child(h_flex().gap_2().child(discard).child(send)),
+        )
     }
 
     fn default_branch(&self) -> &str {
@@ -592,11 +1145,31 @@ impl Render for ReviewPane {
             }
             Some(Ok(_)) => None,
         };
-        let shown = match (&self.listings[slot(self.tab)], note.is_some()) {
-            (Some(Ok(listing)), false) => Some((listing.clone(), self.items.clone())),
+        let comments = self.comments(cx);
+        let range = match (&self.open_box, &self.drag, &self.listings[slot(self.tab)]) {
+            (_, Some(d), Some(Ok(l))) => Some((
+                l.files[d.file].path.clone(),
+                d.from.min(d.to),
+                d.from.max(d.to),
+            )),
+            (Some(b), None, _) => Some((b.path.clone(), b.start, b.end)),
             _ => None,
         };
-        let (root, this) = (self.root(cx), cx.weak_entity());
+        let field = self.open_box.as_ref().map(|b| (b.input.clone(), b.editing));
+        let this = cx.weak_entity();
+        let shown = match (&self.listings[slot(self.tab)], note.is_some()) {
+            (Some(Ok(listing)), false) => Some(Rc::new(Shown {
+                listing: listing.clone(),
+                items: self.items.clone(),
+                comments: comments.clone(),
+                root: self.root(cx),
+                hover: self.hover,
+                range,
+                field,
+            })),
+            _ => None,
+        };
+        let footer = self.footer(&comments, cx);
         v_flex()
             .size_full()
             .child(header)
@@ -618,15 +1191,16 @@ impl Render for ReviewPane {
                                 .text_color(aurora::nevoa(cx)),
                         )
                     })
-                    .when_some(shown, |el, (listing, items)| {
+                    .when_some(shown, |el, shown| {
                         el.child(
                             list(self.list.clone(), move |ix, _, cx| {
-                                item(ix, &items, &listing, &root, &this, cx)
+                                item(ix, &shown, &this, cx)
                             })
                             .flex_1()
                             .min_h_0(),
                         )
                     })
+                    .children(footer)
             })
     }
 }
@@ -1072,5 +1646,148 @@ mod tests {
         see(super::diff::OPEN_FILE, cx);
         click(("review-open-all", last), cx);
         assert_eq!(*opened.borrow(), vec![(repo.join("big.txt"), 1)]);
+    }
+
+    /// Where the open comment box sits in the list.
+    fn box_ix(pane: &Entity<ReviewPane>, cx: &mut VisualTestContext) -> Option<usize> {
+        pane.read_with(cx, |p, _| {
+            p.items.iter().position(|i| matches!(i, Item::Box))
+        })
+    }
+
+    fn hover(id: impl Into<ElementId>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.hover(id, cx);
+            window.render_frame(cx);
+        });
+    }
+
+    fn plus_seen(ix: usize, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(("review-plus", ix)).is_some()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn rev_hover_shows_comment_plus_on_numbered_lines(cx: &mut TestAppContext) {
+        let (_pane, _repo, cx) = untracked(&[file("f.txt", "alpha\nbeta\n")], cx);
+        see("beta", cx);
+        assert!(!plus_seen(1, cx) && !plus_seen(2, cx), "no plus at rest");
+        hover(("review-row", 2usize), cx);
+        assert!(plus_seen(2, cx), "the plus is on the hovered line");
+        assert!(!plus_seen(1, cx), "and only there");
+        assert_eq!(
+            element(("review-plus", 2usize), cx).label(),
+            Some("Comment on line 2")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn rev_plus_opens_the_box_under_the_line(cx: &mut TestAppContext) {
+        let (pane, _repo, cx) = untracked(&[file("f.txt", "alpha\nbeta\ngamma\n")], cx);
+        see("gamma", cx);
+        hover(("review-row", 2usize), cx);
+        click(("review-plus", 2usize), cx);
+        let ix = box_ix(&pane, cx).expect("the box is open");
+        assert_eq!(ix, 3, "the box follows line 2");
+        let (row, boxed) = (
+            element(("review-row", 2usize), cx).bounds(),
+            element(("review-box", ix), cx).bounds(),
+        );
+        assert!(boxed.top() >= row.bottom(), "the box sits under the line");
+        assert!(
+            element(("review-row", 4usize), cx).bounds().top() >= boxed.bottom(),
+            "and the next line is below the box"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn rev_drag_selects_a_range_and_opens_the_box_under_the_last(cx: &mut TestAppContext) {
+        let (pane, _repo, cx) = untracked(&[file("f.txt", "a1\na2\na3\na4\n")], cx);
+        see("a4", cx);
+        // From the last line up to the first: the range is still 1 to 3 and ends at line 3.
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.drag_to(("review-number", 3usize), ("review-number", 1usize), cx);
+        });
+        let ix = box_ix(&pane, cx).expect("the box is open");
+        assert_eq!(ix, 4, "the box follows line 3, the last of the range");
+        let (row, boxed) = (
+            element(("review-row", 3usize), cx).bounds(),
+            element(("review-box", ix), cx).bounds(),
+        );
+        assert!(boxed.top() >= row.bottom());
+        assert!(element(("review-row", 5usize), cx).bounds().top() >= boxed.bottom());
+        let range = pane.read_with(cx, |p, _| p.open_box.as_ref().map(|b| (b.start, b.end)));
+        assert_eq!(range, Some((1, 3)));
+    }
+
+    #[gpui_kit::test]
+    fn rev_no_gesture_on_removed_or_unnumbered_lines(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = feature_repo(tmp.path());
+        let (_workspace, pane, _sessions, cx) = reviewing(1, &[&repo], cx);
+        see("changed", cx);
+        let removed = (1..6)
+            .find(|ix| element(("review-sign", *ix), cx).label() == Some("-"))
+            .expect("a.txt lost its line");
+        hover(("review-row", removed), cx);
+        assert!(!plus_seen(removed, cx), "no plus on a removed line");
+        cx.update(|window, cx| {
+            window.drag_to(("review-number", removed), ("review-number", removed), cx);
+        });
+        assert!(box_ix(&pane, cx).is_none(), "a removed line takes no box");
+        let added = removed + 1;
+        assert_eq!(element(("review-sign", added), cx).label(), Some("+"));
+        hover(("review-row", added), cx);
+        assert!(plus_seen(added, cx), "the added line next to it does");
+
+        // The rows of a file whose text moved carry no numbers.
+        pane.update(cx, |p, cx| {
+            let slot = super::slot(p.tab);
+            if let Some(Ok(listing)) = &p.listings[slot] {
+                use crate::chat::edits::DiffRow;
+                let copy = |row: &DiffRow| match row {
+                    DiffRow::Line { number, sign, text } => DiffRow::Line {
+                        number: *number,
+                        sign: *sign,
+                        text: text.clone(),
+                    },
+                    DiffRow::Gap => DiffRow::Gap,
+                };
+                let files = (listing.files.iter())
+                    .map(|f| super::ReviewFile {
+                        path: f.path.clone(),
+                        old_path: None,
+                        added: f.added,
+                        removed: f.removed,
+                        body: match &f.body {
+                            super::Body::Rows { rows, .. } => {
+                                super::Body::Unnumbered(rows.iter().map(copy).collect())
+                            }
+                            _ => super::Body::Binary,
+                        },
+                    })
+                    .collect();
+                let moved = super::Listing { files, more: 0 };
+                p.listings[slot] = Some(Ok(Rc::new(moved)));
+            }
+            p.relayout(false, cx);
+            cx.notify();
+        });
+        let line = pane.read_with(cx, |p, _| {
+            p.items
+                .iter()
+                .position(|i| matches!(i, Item::Row { .. }))
+                .unwrap()
+        });
+        hover(("review-row", line), cx);
+        assert!(!plus_seen(line, cx), "no plus without numbers");
+        cx.update(|window, cx| {
+            window.drag_to(("review-number", line), ("review-number", line), cx);
+        });
+        assert!(box_ix(&pane, cx).is_none());
     }
 }

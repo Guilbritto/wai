@@ -1,8 +1,5 @@
 //! What Review shows that needs no window: Git's diff parsed into files and numbered rows.
 
-// Used by the pane in later tasks; until then only the tests reach it.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::path::Path;
 
 use gpui_kit::SharedString;
@@ -540,6 +537,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 /// The activity viewer's words while Review lists `n` files.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn status(n: usize) -> String {
     format!("Reviewing {}", plural(n, "changed file", "changed files"))
 }
@@ -553,6 +551,7 @@ pub(crate) fn send_label(n: usize, agent: &str) -> String {
     format!("Send {} to {agent}", plural(n, "Comment", "Comments"))
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn discard_question(n: usize) -> String {
     format!("Discard {}?", plural(n, "comment", "comments"))
 }

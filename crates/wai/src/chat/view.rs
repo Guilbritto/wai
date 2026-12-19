@@ -440,7 +440,6 @@ impl ChatSession {
         self.id.is_empty()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn set_comments(&mut self, comments: Vec<ReviewComment>, cx: &mut Context<Self>) {
         self.review_comments = comments;
         cx.emit(ChatEvent::CommentsChanged);
@@ -449,7 +448,6 @@ impl ChatSession {
 
     /// Whether the session can take Review's message now: not while it starts, waits on an
     /// approval or a question, is in error or runs in the terminal.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn can_send_comments(&self) -> bool {
         !self.is_starting()
             && self.terminal.is_none()
@@ -459,7 +457,6 @@ impl ChatSession {
     /// Sends the comments as one message, as the composer would (`deliver`), and takes them from
     /// the session at once, so a second call finds none. An unloaded session loads first; if that
     /// fails the comments come back. `false`: nothing to send, or the session cannot take it.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn send_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.review_comments.is_empty() || !self.can_send_comments() {
             return false;

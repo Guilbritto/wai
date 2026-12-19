@@ -528,9 +528,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::tests::rev_hover_shows_comment_plus_on_numbered_lines`, `rev_plus_opens_the_box_under_the_line`, `rev_drag_selects_a_range_and_opens_the_box_under_the_last` and `rev_no_gesture_on_removed_or_unnumbered_lines` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 95 `rev_` tests pass (no silent deletions)
+- [x] `review::tests::rev_hover_shows_comment_plus_on_numbered_lines`, `rev_plus_opens_the_box_under_the_line`, `rev_drag_selects_a_range_and_opens_the_box_under_the_last` and `rev_no_gesture_on_removed_or_unnumbered_lines` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 95 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -942,7 +942,7 @@ Proof: `grep -q "Review button" docs/design-system.md && grep -q "Review diff" d
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** batch 1 (Phase 1, T1-T6) from f9977a6, 2026-12-19 - returned 22028e5; batch 2 (Phases 2-3, T7-T13) from 22028e5, 2026-12-19 - returned fe8ccca (open: a same-size edit of a tracked file over 10 MB still reads as text, REV-70); batch 3 (Phases 4-5, T14-T21) from fe8ccca, 2026-12-19
+**Dispatched:** batch 1 (Phase 1, T1-T6) from f9977a6, 2026-12-19 - returned 22028e5; batch 2 (Phases 2-3, T7-T13) from 22028e5, 2026-12-19 - returned fe8ccca (open: a same-size edit of a tracked file over 10 MB still reads as text, REV-70); batch 3 (Phases 4-5, T14-T21) from fe8ccca, 2026-12-19 - returned 12d8e60 (open: with no free pane Review skips Editor panes when taking the last unfocused one, a refinement of REV-07 to show the user); batch 4 (Phase 6, T22-T26) from 12d8e60, 2026-12-19
 **Walked:** not yet. wai is a native GPUI window, so no browser reaches it; the states the captures draw come from the screenshot build (T30), and the gestures are driven by the window tests in `Run wai`.
 
 ---
