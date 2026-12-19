@@ -2,7 +2,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::review::diff::{BIG_FILE, Listing, MAX_FILES, added_file, parse};
+use crate::review::diff::{BIG_FILE, Body, Listing, MAX_FILES, added_file, parse};
 
 pub(crate) const SUBMODULE_HINT: &str = "Pick the submodule's folder to work in a worktree";
 
@@ -233,7 +233,14 @@ pub(crate) fn untracked(root: &Path) -> Result<Vec<String>, String> {
 /// background executor.
 pub(crate) fn diff_tab(root: &Path, base: &str) -> Result<Listing, String> {
     let mut listing = if has_head(root) {
-        diff_listing(root, base)?
+        let mut listing = diff_listing(root, base)?;
+        // Git compares two files over 10 MB by hash, so an edit that keeps the size reads as text.
+        for file in &mut listing.files {
+            if std::fs::metadata(root.join(&file.path)).is_ok_and(|m| m.len() > BIG_FILE) {
+                (file.added, file.removed, file.body) = (0, 0, Body::Binary);
+            }
+        }
+        listing
     } else {
         Listing {
             files: Vec::new(),
@@ -272,6 +279,8 @@ fn diff_listing(root: &Path, base: &str) -> Result<Listing, String> {
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
             "-M",
             base,
         ])
@@ -749,7 +758,7 @@ pub(crate) mod tests {
         assert_eq!(review_base(&sub).unwrap().root, root);
     }
 
-    use crate::review::diff::{Body, ReviewFile};
+    use crate::review::diff::ReviewFile;
 
     fn paths(listing: &Listing) -> Vec<&str> {
         let mut p: Vec<&str> = listing.files.iter().map(|f| f.path.as_str()).collect();
@@ -838,6 +847,24 @@ pub(crate) mod tests {
         std::fs::write(root.join("big.txt"), big("longer")).unwrap();
         let listing = diff_tab(&root, "HEAD").unwrap();
         assert!(matches!(file(&listing, "big.txt").body, Body::Binary));
+        std::fs::write(root.join("big.txt"), big("two")).unwrap();
+        let listing = diff_tab(&root, "HEAD").unwrap();
+        assert!(matches!(file(&listing, "big.txt").body, Body::Binary));
+    }
+
+    #[test]
+    fn rev_diff_paths_ignore_the_prefix_config() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        std::fs::write(root.join("b.txt"), "b").unwrap();
+        git(&root, &["add", "b.txt"]);
+        for key in ["diff.mnemonicPrefix", "diff.noprefix"] {
+            git(&root, &["config", key, "true"]);
+            let listing = diff_tab(&root, "HEAD").unwrap();
+            assert_eq!(paths(&listing), ["a.txt", "b.txt"], "{key}");
+            git(&root, &["config", "--unset", key]);
+        }
     }
 
     #[test]
