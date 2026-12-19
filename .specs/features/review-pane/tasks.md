@@ -548,9 +548,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::tests::rev_box_shows_field_hint_and_buttons`, `rev_blank_box_cannot_add`, `rev_add_shows_the_card_under_the_last_line`, `rev_cancel_and_escape_close_without_saving`, `rev_box_with_text_blocks_another`, `rev_empty_box_gives_way_to_a_new_one` and `rev_open_box_holds_the_refresh` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 102 `rev_` tests pass (no silent deletions)
+- [x] `review::tests::rev_box_shows_field_hint_and_buttons`, `rev_blank_box_cannot_add`, `rev_add_shows_the_card_under_the_last_line`, `rev_cancel_and_escape_close_without_saving`, `rev_box_with_text_blocks_another`, `rev_empty_box_gives_way_to_a_new_one` and `rev_open_box_holds_the_refresh` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 102 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

@@ -207,9 +207,11 @@ fn comment_box(
             escaping.update(cx, |p, cx| p.close_box(cx)).ok();
         })
         .child(
-            Textarea::new(input)
-                .accessibility_id("review-box-field")
-                .aria_label("Comment"),
+            div()
+                .id("review-box-field")
+                .aria_label("Comment")
+                .test_support()
+                .child(Textarea::new(input).aria_label("Comment")),
         )
         .child(
             h_flex()
@@ -682,13 +684,11 @@ impl ReviewPane {
         if self.holds_text(cx) {
             return;
         }
-        self.open_box = None;
         self.drag = Some(Drag {
             file,
             from: n,
             to: n,
         });
-        self.relayout(true, cx);
         cx.notify();
     }
 
@@ -1789,5 +1789,177 @@ mod tests {
             window.drag_to(("review-number", line), ("review-number", line), cx);
         });
         assert!(box_ix(&pane, cx).is_none());
+    }
+
+    /// Review on a repository of untracked `files`, with the session that is reviewed.
+    fn commenting<'a>(
+        files: &[(String, Vec<u8>)],
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<ReviewPane>,
+        Entity<ChatSession>,
+        PathBuf,
+        &'a mut VisualTestContext,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_with(&tmp.path().join("repo"), &[]);
+        for (name, bytes) in files {
+            std::fs::write(repo.join(name), bytes).unwrap();
+        }
+        let (_workspace, pane, sessions, cx) = reviewing(1, &[&repo], cx);
+        std::mem::forget(tmp);
+        (pane, sessions[0].clone(), repo, cx)
+    }
+
+    /// Opens the box under list row `ix`, as the user does: hover it, click its "+".
+    fn open_box(ix: usize, cx: &mut VisualTestContext) {
+        hover(("review-row", ix), cx);
+        click(("review-plus", ix), cx);
+    }
+
+    fn type_in(text: &str, cx: &mut VisualTestContext) {
+        click("review-box-field", cx);
+        cx.update(|window, cx| {
+            window.input(text, cx);
+            window.render_frame(cx);
+        });
+    }
+
+    fn press(key: &str, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+            window.render_frame(cx);
+        });
+    }
+
+    fn comments(
+        session: &Entity<ChatSession>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<wai_settings::ReviewComment> {
+        session.read_with(cx, |s, _| s.review_comments.clone())
+    }
+
+    #[gpui_kit::test]
+    fn rev_box_shows_field_hint_and_buttons(cx: &mut TestAppContext) {
+        let (pane, _session, _repo, cx) = commenting(&[file("f.txt", "alpha\nbeta\n")], cx);
+        see("beta", cx);
+        open_box(1, cx);
+        assert!(box_ix(&pane, cx).is_some());
+        element("review-box-field", cx);
+        assert_eq!(
+            element("review-box-hint", cx).label(),
+            Some("\u{2318}\u{21a9} adds it")
+        );
+        assert_eq!(element("review-box-cancel", cx).label(), Some("Cancel"));
+        assert_eq!(element("review-box-add", cx).label(), Some("Add Comment"));
+    }
+
+    #[gpui_kit::test]
+    fn rev_blank_box_cannot_add(cx: &mut TestAppContext) {
+        let (pane, session, _repo, cx) = commenting(&[file("f.txt", "alpha\nbeta\n")], cx);
+        see("beta", cx);
+        open_box(1, cx);
+        assert_eq!(element("review-box-add", cx).disabled(), Some(true));
+        press("cmd-enter", cx);
+        type_in("   ", cx);
+        assert_eq!(element("review-box-add", cx).disabled(), Some(true));
+        press("cmd-enter", cx);
+        assert!(comments(&session, cx).is_empty(), "blank text adds nothing");
+        assert!(box_ix(&pane, cx).is_some(), "and the box stays");
+        type_in("hi", cx);
+        assert_ne!(element("review-box-add", cx).disabled(), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn rev_add_shows_the_card_under_the_last_line(cx: &mut TestAppContext) {
+        let (pane, session, _repo, cx) = commenting(&[file("f.txt", "a1\na2\na3\na4\n")], cx);
+        see("a4", cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.drag_to(("review-number", 1usize), ("review-number", 2usize), cx);
+        });
+        type_in("rename this", cx);
+        click("review-box-add", cx);
+        let saved = comments(&session, cx);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            (saved[0].path.as_str(), saved[0].start, saved[0].end),
+            ("f.txt", 1, 2)
+        );
+        assert_eq!(saved[0].text, "rename this");
+        assert!(box_ix(&pane, cx).is_none(), "the box closed");
+        see("rename this", cx);
+        let (row, card) = (
+            element(("review-row", 2usize), cx).bounds(),
+            element(("review-card", 3usize), cx).bounds(),
+        );
+        assert!(card.top() >= row.bottom(), "the card sits under line 2");
+        assert!(element(("review-row", 4usize), cx).bounds().top() >= card.bottom());
+    }
+
+    #[gpui_kit::test]
+    fn rev_cancel_and_escape_close_without_saving(cx: &mut TestAppContext) {
+        let (pane, session, _repo, cx) = commenting(&[file("f.txt", "alpha\nbeta\n")], cx);
+        see("beta", cx);
+        open_box(1, cx);
+        type_in("draft", cx);
+        click("review-box-cancel", cx);
+        assert!(box_ix(&pane, cx).is_none(), "Cancel closes the box");
+        assert!(comments(&session, cx).is_empty());
+        open_box(1, cx);
+        type_in("draft", cx);
+        press("escape", cx);
+        assert!(box_ix(&pane, cx).is_none(), "Escape closes the box");
+        assert!(comments(&session, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn rev_box_with_text_blocks_another(cx: &mut TestAppContext) {
+        let (pane, _session, _repo, cx) = commenting(&[file("f.txt", "a1\na2\na3\na4\n")], cx);
+        see("a4", cx);
+        open_box(1, cx);
+        type_in("keep me", cx);
+        // Line 2 is list row 3, under the box.
+        hover(("review-row", 3usize), cx);
+        click(("review-plus", 3usize), cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.drag_to(("review-number", 3usize), ("review-number", 4usize), cx);
+        });
+        let open = pane.read_with(cx, |p, _| p.open_box.as_ref().map(|b| (b.start, b.end)));
+        assert_eq!(open, Some((1, 1)), "the box with text stays where it is");
+        assert_eq!(box_ix(&pane, cx), Some(2));
+    }
+
+    #[gpui_kit::test]
+    fn rev_empty_box_gives_way_to_a_new_one(cx: &mut TestAppContext) {
+        let (pane, _session, _repo, cx) = commenting(&[file("f.txt", "a1\na2\na3\na4\n")], cx);
+        see("a4", cx);
+        open_box(1, cx);
+        // Line 2 is list row 3 now, under line 1's box.
+        open_box(3, cx);
+        let open = pane.read_with(cx, |p, _| p.open_box.as_ref().map(|b| (b.start, b.end)));
+        assert_eq!(open, Some((2, 2)));
+        assert_eq!(box_ix(&pane, cx), Some(3), "one box, under line 2");
+    }
+
+    #[gpui_kit::test]
+    fn rev_open_box_holds_the_refresh(cx: &mut TestAppContext) {
+        let (pane, _session, repo, cx) = commenting(&[file("f.txt", "alpha\nbeta\n")], cx);
+        see("beta", cx);
+        open_box(1, cx);
+        std::fs::write(repo.join("f.txt"), "alpha\nbeta\ngamma\n").unwrap();
+        pane.update(cx, |p, cx| p.refresh(cx));
+        wait_until(cx, "the pass ends", |cx| {
+            !pane.read_with(cx, |p, _| p.busy())
+        });
+        assert!(
+            !seen("gamma", cx),
+            "the new line waits while the box is open"
+        );
+        assert!(box_ix(&pane, cx).is_some());
+        click("review-box-cancel", cx);
+        see("gamma", cx);
     }
 }
