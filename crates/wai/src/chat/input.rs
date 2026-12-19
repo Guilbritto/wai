@@ -407,6 +407,12 @@ impl ChatSession {
         if message.text() == "/clear" && message.tokens().is_empty() {
             return cx.emit(ChatEvent::Clear);
         }
+        self.deliver(message, cx);
+    }
+
+    /// Gives `message` to the session: a prompt when idle; during a turn into it when the agent
+    /// steers, else into the queue until it ends.
+    pub(super) fn deliver(&mut self, message: Message, cx: &mut Context<Self>) {
         match self.model.in_turn {
             false => self.send_message(message, cx),
             true if self.caps(cx).is_some_and(|c| c.steering) => self.steer(message, cx),

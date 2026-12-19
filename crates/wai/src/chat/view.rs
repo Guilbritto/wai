@@ -1437,7 +1437,7 @@ mod tests {
     use wai_settings::{AppState, Change, OpenSession, Processing, Settings};
 
     use super::{ChatEvent, ChatSession};
-    use crate::agents::RegistryEvent;
+    use crate::agents::{AgentStatus, RegistryEvent};
     use crate::chat::input::{Message, insert_files};
     use crate::chat::model::{
         ChatItem, EditedFile, NoticeKind, Subagent, TurnState, UNSUPPORTED_QUESTION,
@@ -1587,6 +1587,72 @@ mod tests {
         let words: Vec<String> = (0..20).map(|i| format!("w{i}")).collect();
         let reply = format!("{} Steered: also this", words.join(" "));
         assert_eq!(agent_texts(&session, cx), reply);
+    }
+
+    /// `deliver` is the composer's send branch: idle gives a prompt, a turn the agent steers
+    /// takes the message in, a turn it cannot steer queues it.
+    #[gpui_kit::test]
+    fn rev_deliver_prompts_steers_or_queues(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let flags = format!("--steering {}", slow_reply(40, 50));
+        let (workspace, cx) = open(cx, fake_settings(&flags));
+        let session = start_session(&workspace, cx);
+
+        session.update(cx, |s, cx| s.deliver(Message::new("idle one"), cx));
+        wait_until(cx, "the first chunk", |cx| {
+            last_agent_text(&session, cx).is_some()
+        });
+        assert_eq!(user_texts(&session, cx), ["idle one"], "a prompt went out");
+
+        session.update(cx, |s, cx| s.deliver(Message::new("into the turn"), cx));
+        let steered = ChatItem::Steered {
+            text: "into the turn".into(),
+        };
+        wait_until(cx, "the steered message", |cx| {
+            session.read_with(cx, |s, _| s.model.items.contains(&steered))
+        });
+        assert!(session.read_with(cx, |s, _| s.queued.is_empty()));
+        assert_eq!(
+            user_texts(&session, cx),
+            ["idle one"],
+            "a second prompt went out"
+        );
+
+        // The same agent, taken as one that cannot steer: the message waits for the turn's end.
+        let (registry, agent) = (
+            workspace.read_with(cx, |w, _| w.registry.clone()),
+            session.read_with(cx, |s, _| s.agent.clone()),
+        );
+        registry.update(cx, |r, cx| {
+            let Some(AgentStatus::Ready(caps)) = r.status(&agent).cloned() else {
+                panic!("agent not ready");
+            };
+            let caps = wai_agent::AgentCaps {
+                steering: false,
+                ..caps
+            };
+            r.set_status(&agent, AgentStatus::Ready(caps), cx);
+        });
+        assert_eq!(state(&session, cx), TurnState::Working);
+        session.update(cx, |s, cx| s.deliver(Message::new("wait for it"), cx));
+        let queued = |cx: &mut VisualTestContext| {
+            session.read_with(cx, |s, _| {
+                (s.queued.iter())
+                    .map(|m| m.text().to_string())
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(queued(cx), ["wait for it"]);
+        assert_eq!(
+            user_texts(&session, cx),
+            ["idle one"],
+            "it went out at once"
+        );
+        wait_until(cx, "the queued prompt", |cx| {
+            user_texts(&session, cx).len() == 2
+        });
+        assert_eq!(user_texts(&session, cx), ["idle one", "wait for it"]);
+        assert!(queued(cx).is_empty());
     }
 
     /// A message steered while a card waits stays pinned until the agent reads it, then joins

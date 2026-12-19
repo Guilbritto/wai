@@ -309,10 +309,10 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `chat::view::tests::rev_deliver_prompts_steers_or_queues` passes (idle: a prompt; in a turn with `--steering`: steered; in a turn without: queued)
-- [ ] The existing `chat::view::tests::message_sent_during_a_turn_steers_it`, `steer_without_a_turn_sends_a_prompt` and `messages_sent_during_a_turn_queue_until_it_ends` pass unchanged
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 51 `rev_` tests pass (no silent deletions)
+- [x] `chat::view::tests::rev_deliver_prompts_steers_or_queues` passes (idle: a prompt; in a turn with `--steering`: steered; in a turn without: queued)
+- [x] The existing `chat::view::tests::message_sent_during_a_turn_steers_it`, `steer_without_a_turn_sends_a_prompt` and `messages_sent_during_a_turn_queue_until_it_ends` pass unchanged
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 51 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
