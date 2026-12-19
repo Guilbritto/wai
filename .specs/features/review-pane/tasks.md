@@ -408,9 +408,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `workspace::tests::rev_cmd_alt_r_toggles_review`, `rev_review_takes_an_empty_pane_then_a_new_one_then_the_last_unfocused`, `rev_only_one_review_pane`, `rev_close_button_closes_review` and `rev_review_is_closed_after_relaunch` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 66 `rev_` tests pass (no silent deletions)
+- [x] `workspace::tests::rev_cmd_alt_r_toggles_review`, `rev_review_takes_an_empty_pane_then_a_new_one_then_the_last_unfocused`, `rev_only_one_review_pane`, `rev_close_button_closes_review` and `rev_review_is_closed_after_relaunch` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 66 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

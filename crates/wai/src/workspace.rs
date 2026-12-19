@@ -32,7 +32,7 @@ use crate::agents::{AgentRegistry, AgentStatus, RegistryEvent};
 use crate::agents_view::{AgentsView, ShowSession};
 use crate::app::{
     ClosePane, FocusNextPane, FocusPane, FocusPrevPane, NewSession, OpenFolder, OpenSettings, Quit,
-    Save, ToggleBrowser, ToggleDevTools, ToggleDone, ToggleTerminal,
+    Save, ToggleBrowser, ToggleDevTools, ToggleDone, ToggleReview, ToggleTerminal,
 };
 use crate::appearance::colors::Palette;
 use crate::appearance::{self, fonts};
@@ -52,6 +52,7 @@ use crate::icon_theme::ActiveIcons;
 use crate::layout::{self, Slot, Zone};
 use crate::lifecycle::{self, Lifecycle, unix_now};
 use crate::notify::{self, NotifyKind, should_notify};
+use crate::review::{ReviewEvent, ReviewPane};
 use crate::search_view::{OpenMatch, SearchView};
 use crate::settings_view::{
     AgentRow, RowStatus, Section, SettingsData, SettingsEvent, SettingsView,
@@ -100,6 +101,8 @@ pub enum Pane {
     /// A session's browser page; its view is also in `Workspace::browsers`. Not kept between
     /// runs.
     Browser(Entity<BrowserPane>),
+    /// The changes of the session in focus; one pane at most. Not kept between runs.
+    Review(Entity<ReviewPane>),
 }
 
 impl Pane {
@@ -3074,6 +3077,76 @@ impl Workspace {
         self.focus_pane(ix, window, cx);
     }
 
+    /// ⌘⌥R: closes Review when it is open, else opens it.
+    pub(crate) fn toggle_review(
+        &mut self,
+        _: &ToggleReview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.review_pane() {
+            Some(ix) => self.close_pane(ix, window, cx),
+            None => {
+                self.open_review(window, cx);
+            }
+        }
+    }
+
+    /// The Review pane, if one is open.
+    pub(crate) fn review(&self) -> Option<&Entity<ReviewPane>> {
+        self.panes.iter().find_map(|pane| match pane {
+            Pane::Review(review) => Some(review),
+            _ => None,
+        })
+    }
+
+    fn review_pane(&self) -> Option<usize> {
+        (self.panes.iter()).position(|pane| matches!(pane, Pane::Review(_)))
+    }
+
+    /// The Review pane, made on first use in the first empty pane, else a new one to the right
+    /// while there are fewer than `MAX_PANES`, else the last pane that is not focused (and is not
+    /// the editor's, whose tabs would go). The focus stays where it was.
+    pub(crate) fn open_review(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<ReviewPane> {
+        if let Some(review) = self.review() {
+            return review.clone();
+        }
+        let session = self.panes[self.focused_pane].session().cloned();
+        let review = cx.new(|cx| ReviewPane::new(session, window, cx));
+        cx.subscribe_in(
+            &review,
+            window,
+            |this, review, event: &ReviewEvent, window, cx| {
+                let ix =
+                    (this.panes.iter()).position(|p| matches!(p, Pane::Review(r) if r == review));
+                if let (ReviewEvent::Close, Some(ix)) = (event, ix) {
+                    this.close_pane(ix, window, cx);
+                }
+            },
+        )
+        .detach();
+        let (len, focused) = (self.panes.len(), self.focused_pane);
+        let empty = (self.panes.iter()).position(|p| matches!(p, Pane::Empty(_)));
+        let ix = empty.unwrap_or_else(|| {
+            if len < MAX_PANES {
+                self.panes.push(Pane::Empty(None));
+                len
+            } else {
+                (0..len)
+                    .rev()
+                    .find(|&ix| ix != focused && !matches!(self.panes[ix], Pane::Editor(_)))
+                    .unwrap_or(len - 1)
+            }
+        });
+        self.panes[ix] = Pane::Review(review.clone());
+        cx.notify();
+        review
+    }
+
     /// ⌥⌘I: the DevTools of the focused browser, or of the focused session's shown browser.
     fn toggle_devtools(&mut self, _: &ToggleDevTools, window: &mut Window, cx: &mut Context<Self>) {
         let browser = match &self.panes[self.focused_pane] {
@@ -5389,6 +5462,7 @@ impl Render for Workspace {
                     }
                     Pane::Extension(view) => self.extension_pane(ix, view, cx).into_any_element(),
                     Pane::Browser(browser) => self.browser_pane(ix, browser, cx).into_any_element(),
+                    Pane::Review(review) => review.clone().into_any_element(),
                 })
                 .when(dragging, |el| el.relative().child(Self::drop_zones(ix, cx)));
             // Flat paper; a split's panes are told apart by a rule (the mockup's `.pane`).
@@ -5543,6 +5617,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::close_focused_pane))
             .on_action(cx.listener(Self::toggle_browser))
+            .on_action(cx.listener(Self::toggle_review))
             .on_action(cx.listener(Self::toggle_devtools))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::toggle_done))
@@ -11489,5 +11564,131 @@ pub(crate) mod tests {
         let done = listed.iter().find(|e| e["session"] == "def").unwrap();
         assert_eq!(done["lifecycle"], "done");
         assert!(done.get("snoozed_until").is_none());
+    }
+
+    /// The first `n` history rows resumed: the first in pane 0, each other in a new pane to
+    /// the right.
+    fn review_sessions(
+        n: usize,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Workspace>, &mut VisualTestContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, history_settings(n));
+        let rows = load_history(&workspace, n, cx);
+        for (i, row) in rows.iter().enumerate() {
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(row, i > 0, window, cx)));
+        }
+        cx.run_until_parked();
+        (workspace, cx)
+    }
+
+    fn toggle_review_pane(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.toggle_review(&app::ToggleReview, window, cx))
+        });
+        cx.run_until_parked();
+    }
+
+    fn focus_at(workspace: &Entity<Workspace>, ix: usize, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_pane(ix, window, cx)));
+    }
+
+    /// The panes as one letter each: Session, Empty, Review, Editor, other.
+    fn pane_shape(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+        workspace.read_with(cx, |w, _| {
+            (w.panes.iter())
+                .map(|p| match p {
+                    Pane::Session(_) => 'S',
+                    Pane::Empty(_) => 'E',
+                    Pane::Review(_) => 'R',
+                    Pane::Editor(_) => 'D',
+                    _ => '?',
+                })
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn rev_cmd_alt_r_toggles_review(cx: &mut TestAppContext) {
+        let (workspace, cx) = review_sessions(1, cx);
+        assert_eq!(pane_shape(&workspace, cx), "S");
+        cx.simulate_keystrokes("secondary-alt-r");
+        assert_eq!(pane_shape(&workspace, cx), "SR");
+        cx.simulate_keystrokes("secondary-alt-r");
+        assert_eq!(pane_shape(&workspace, cx), "S");
+    }
+
+    #[gpui_kit::test]
+    fn rev_review_takes_an_empty_pane_then_a_new_one_then_the_last_unfocused(
+        cx: &mut TestAppContext,
+        new_pane: &mut TestAppContext,
+        last: &mut TestAppContext,
+        last_focused: &mut TestAppContext,
+    ) {
+        // The first empty pane, not a new one.
+        let (workspace, cx) = review_sessions(1, cx);
+        workspace.update(cx, |w, _| w.panes.insert(0, Pane::Empty(None)));
+        toggle_review_pane(&workspace, cx);
+        assert_eq!(pane_shape(&workspace, cx), "RS");
+        // Room left: a new pane at the right end.
+        let (workspace, cx) = review_sessions(3, new_pane);
+        focus_at(&workspace, 0, cx);
+        toggle_review_pane(&workspace, cx);
+        assert_eq!(pane_shape(&workspace, cx), "SSSR");
+        // No room: the last pane that is not focused.
+        let max = super::MAX_PANES;
+        let (workspace, cx) = review_sessions(max, last);
+        assert_eq!(pane_shape(&workspace, cx), "SSSS");
+        focus_at(&workspace, 0, cx);
+        toggle_review_pane(&workspace, cx);
+        assert_eq!(pane_shape(&workspace, cx), "SSSR");
+        let (workspace, cx) = review_sessions(max, last_focused);
+        focus_at(&workspace, max - 1, cx);
+        toggle_review_pane(&workspace, cx);
+        assert_eq!(pane_shape(&workspace, cx), "SSRS");
+    }
+
+    #[gpui_kit::test]
+    fn rev_only_one_review_pane(cx: &mut TestAppContext) {
+        let (workspace, cx) = review_sessions(1, cx);
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| {
+                    w.open_review(window, cx);
+                })
+            });
+        }
+        assert_eq!(pane_shape(&workspace, cx), "SR");
+    }
+
+    #[gpui_kit::test]
+    fn rev_close_button_closes_review(cx: &mut TestAppContext) {
+        let (workspace, cx) = review_sessions(1, cx);
+        toggle_review_pane(&workspace, cx);
+        assert_eq!(pane_shape(&workspace, cx), "SR");
+        click("review-close", cx);
+        assert_eq!(pane_shape(&workspace, cx), "S");
+    }
+
+    #[gpui_kit::test]
+    fn rev_review_is_closed_after_relaunch(cx: &mut TestAppContext, relaunch: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let state = AppState {
+            open_sessions: vec![saved("fake", "abc", 0)],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
+        launch(&workspace, cx);
+        toggle_review_pane(&workspace, cx);
+        assert_eq!(pane_shape(&workspace, cx), "SR");
+        workspace.read_with(cx, |w, cx| w.save_state(cx));
+
+        relaunch.executor().allow_parking();
+        let (workspace, cx) = open_at(relaunch, fake_settings(""), Some(path));
+        launch(&workspace, cx);
+        assert_eq!(pane_shape(&workspace, cx), "S");
     }
 }

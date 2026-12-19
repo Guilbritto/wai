@@ -1,8 +1,5 @@
 //! Review: the changes of a session, as a diff pane shows them.
 
-// Wired into the workspace by T16.
-#![allow(dead_code)]
-
 use std::path::PathBuf;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -23,10 +20,12 @@ const CLOSE: &str = "Close Review, \u{2318}\u{2325}R";
 pub(crate) enum ReviewEvent {
     Close,
     /// Open `path` (absolute) at `line` in the editor.
+    #[allow(dead_code)]
     OpenFile {
         path: PathBuf,
         line: u32,
     },
+    #[allow(dead_code)]
     Discard,
 }
 
@@ -55,6 +54,7 @@ impl ReviewPane {
         Self { session }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn set_session(
         &mut self,
         session: Option<Entity<ChatSession>>,
