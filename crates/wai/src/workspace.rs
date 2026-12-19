@@ -11714,6 +11714,7 @@ pub(crate) mod tests {
         new_pane: &mut TestAppContext,
         last: &mut TestAppContext,
         last_focused: &mut TestAppContext,
+        editor: &mut TestAppContext,
     ) {
         // The first empty pane, not a new one.
         let (workspace, cx) = review_sessions(1, cx);
@@ -11736,6 +11737,14 @@ pub(crate) mod tests {
         focus_at(&workspace, max - 1, cx);
         toggle_review_pane(&workspace, cx);
         assert_eq!(pane_shape(&workspace, cx), "SSRS");
+        // Nor the editor's, whose tabs and unsaved edits would go with it.
+        let (workspace, cx) = review_sessions(max, editor);
+        workspace.update(cx, |w, cx| {
+            w.panes[max - 1] = Pane::Editor(cx.new(|_| crate::editor::EditorPane::new()));
+        });
+        focus_at(&workspace, 0, cx);
+        toggle_review_pane(&workspace, cx);
+        assert_eq!(pane_shape(&workspace, cx), "SSRD");
     }
 
     #[gpui_kit::test]
@@ -12013,6 +12022,10 @@ pub(crate) mod tests {
         assert!(asked(cx));
         cx.update(|window, _| {
             window.find_by_label(&crate::review::diff::discard_question(2));
+            assert_eq!(
+                window.find("confirm-body").label(),
+                Some("They are deleted and not sent.")
+            );
             assert_eq!(window.find("confirm").label(), Some("Discard"));
             assert_eq!(window.find("cancel").label(), Some("Cancel"));
         });

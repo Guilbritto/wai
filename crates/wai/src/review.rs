@@ -1392,6 +1392,7 @@ mod tests {
             repo_with(&tmp.path().join("a"), &["feat"]),
             repo_with(&tmp.path().join("b"), &["other"]),
         );
+        std::fs::write(b.join("extra.txt"), "x").unwrap();
         let plain = tmp.path().join("plain");
         std::fs::create_dir_all(&plain).unwrap();
         let (workspace, _pane, _sessions, cx) = reviewing(3, &[&a, &b, &plain], cx);
@@ -1399,7 +1400,8 @@ mod tests {
         click("review-tab-against", cx);
         assert_eq!(tab("review-tab-against", cx).selected(), Some(true));
         workspace.update_in(cx, |w, window, cx| w.focus_pane(1, window, cx));
-        see("Against main 1", cx);
+        see("Against main 2", cx);
+        see("extra.txt", cx);
         assert_eq!(tab("review-tab-against", cx).selected(), Some(true), "kept");
         workspace.update_in(cx, |w, window, cx| w.focus_pane(2, window, cx));
         wait_until(cx, "This Turn", |cx| {
@@ -1431,12 +1433,32 @@ mod tests {
         let dir = tmp.path().join("fresh");
         std::fs::create_dir_all(&dir).unwrap();
         git(&dir, &["init", "-b", "main"]);
+        std::fs::write(dir.join(".gitignore"), "skip.txt\n").unwrap();
         std::fs::write(dir.join("a.txt"), "a").unwrap();
         std::fs::write(dir.join("b.txt"), "b").unwrap();
+        std::fs::write(dir.join("skip.txt"), "s").unwrap();
         let (_workspace, _pane, _sessions, cx) = reviewing(1, &[&dir], cx);
-        see("Uncommitted 2", cx);
-        see("a.txt", cx);
-        see("b.txt", cx);
+        see("Uncommitted 3", cx);
+        let labels = |id: &'static str, cx: &mut VisualTestContext| -> Vec<_> {
+            (0usize..6)
+                .filter_map(|ix| {
+                    cx.update(|window, cx| {
+                        window.render_frame(cx);
+                        window
+                            .try_find((id, ix))
+                            .map(|e| e.label().map(str::to_string))
+                    })
+                })
+                .collect()
+        };
+        // The ignored skip.txt is not listed; `.gitignore` names it in its line.
+        assert_eq!(
+            labels("review-title", cx),
+            [".gitignore", "a.txt", "b.txt"].map(|t| Some(t.to_string()))
+        );
+        let signs = labels("review-sign", cx);
+        assert_eq!(signs.len(), 3, "one line per file");
+        assert!(signs.iter().all(|s| s.as_deref() == Some("+")), "{signs:?}");
         assert_eq!(
             tab("review-tab-against", cx).description(),
             Some("No commits yet")
@@ -1532,6 +1554,19 @@ mod tests {
             .advance_clock(std::time::Duration::from_secs(1));
         cx.run_until_parked();
         assert_eq!(pane.read_with(cx, |p, _| p.runs()) - before, 2);
+
+        // Idle: refreshes inside the settling time make one run.
+        let before = pane.read_with(cx, |p, _| p.runs());
+        for _ in 0..5 {
+            pane.update(cx, |p, cx| p.refresh(cx));
+            cx.executor().advance_clock(super::SETTLE / 10);
+            cx.run_until_parked();
+        }
+        wait_until(cx, "the run", |cx| !pane.read_with(cx, |p, _| p.busy()));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(pane.read_with(cx, |p, _| p.runs()) - before, 1);
     }
 
     #[gpui_kit::test]
@@ -1946,6 +1981,20 @@ mod tests {
         );
         assert!(card.top() >= row.bottom(), "the card sits under line 2");
         assert!(element(("review-row", 4usize), cx).bounds().top() >= card.bottom());
+
+        // ⌘↩ adds it the same way. Line 4 is list row 5, under the card.
+        open_box(5, cx);
+        type_in("and this", cx);
+        press("cmd-enter", cx);
+        let saved = comments(&session, cx);
+        assert_eq!(saved.len(), 2);
+        assert_eq!((saved[1].start, saved[1].end), (4, 4));
+        assert_eq!(saved[1].text, "and this");
+        assert!(
+            box_ix(&pane, cx).is_none(),
+            "\u{2318}\u{21a9} closed the box"
+        );
+        see("and this", cx);
     }
 
     #[gpui_kit::test]
@@ -2104,6 +2153,16 @@ mod tests {
             "Cancel keeps it"
         );
         see("first draft", cx);
+
+        // ⌘↩ saves it.
+        click(("review-edit", 0usize), cx);
+        click("review-box-field", cx);
+        press("cmd-a", cx);
+        cx.update(|window, cx| window.input("saved by keys", cx));
+        press("cmd-enter", cx);
+        assert_eq!(comments(&session, cx)[0].text, "saved by keys");
+        assert!(pane.read_with(cx, |p, _| p.open_box.is_none()));
+        see("saved by keys", cx);
     }
 
     #[gpui_kit::test]
@@ -2207,10 +2266,11 @@ mod tests {
     fn rev_no_comments_no_footer(cx: &mut TestAppContext) {
         let (_pane, session, _repo, cx) = commenting(&[file("f.txt", "a1\n")], cx);
         see("a1", cx);
-        assert!(!seen("review-send", cx) && !seen("Discard", cx));
         assert!(cx.update(|window, cx| {
             window.render_frame(cx);
-            window.try_find("review-footer").is_none()
+            ["review-footer", "review-send", "review-discard"]
+                .iter()
+                .all(|id| window.try_find(*id).is_none())
         }));
         seed(&session, vec![note("f.txt", 1, 1, "one")], cx);
         see("one", cx);
@@ -2225,14 +2285,35 @@ mod tests {
         see("one", cx);
         assert_ne!(element("review-send", cx).disabled(), Some(true));
         let before = user_messages(&session, cx);
-        session.update(cx, |s, cx| {
-            s.model.state = crate::chat::TurnState::NeedsYou;
-            cx.notify();
-        });
-        assert_eq!(element("review-send", cx).disabled(), Some(true));
-        click("review-send", cx);
-        assert_eq!(comments(&session, cx).len(), 1, "nothing was sent");
-        assert_eq!(user_messages(&session, cx), before);
+        let id = session.read_with(cx, |s, _| s.id.clone());
+        type Block = fn(&mut ChatSession, &mut gpui_kit::Context<ChatSession>);
+        let cases: [(&str, Block); 4] = [
+            ("starting", |s, _| s.id.clear()),
+            ("an approval or a question", |s, _| {
+                s.model.state = crate::chat::TurnState::NeedsYou
+            }),
+            ("in error", |s, _| {
+                s.model.state = crate::chat::TurnState::Error("boom".into())
+            }),
+            ("in the terminal", |s, cx| {
+                s.open_terminal(Some("/bin/cat".into()), true, cx)
+            }),
+        ];
+        for (why, block) in cases {
+            session.update(cx, |s, cx| {
+                block(s, cx);
+                cx.notify();
+            });
+            assert_eq!(element("review-send", cx).disabled(), Some(true), "{why}");
+            click("review-send", cx);
+            assert_eq!(comments(&session, cx).len(), 1, "nothing was sent: {why}");
+            assert_eq!(user_messages(&session, cx), before, "{why}");
+            session.update(cx, |s, cx| {
+                s.id = id.clone();
+                s.model.state = crate::chat::TurnState::Idle;
+                cx.notify();
+            });
+        }
     }
 
     #[gpui_kit::test]
