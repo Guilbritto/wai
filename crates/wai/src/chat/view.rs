@@ -15,7 +15,7 @@ use wai_agent::{
     AgentError, AgentHandle, ConfigCategory, ConfigValue, FileDiff, Location, ModeInfo,
     PermissionChoice, PermissionRequest, QuestionRequest, SessionEvent, SessionStarted, StopReason,
 };
-use wai_settings::Processing;
+use wai_settings::{Processing, ReviewComment};
 
 use super::edits::open_line;
 use super::input::{Message, joined};
@@ -49,6 +49,8 @@ pub enum ChatEvent {
     StateChanged,
     /// The session's lifecycle changed: Done, Snoozed or Active.
     LifecycleChanged,
+    /// Review's comments on this session changed.
+    CommentsChanged,
     TitleChanged,
     /// The agent gave or loaded this session's id.
     Bound,
@@ -278,6 +280,8 @@ pub struct ChatSession {
     flush: Option<Task<()>>,
     /// Claude Code on this conversation, drawn in the chat's place; the chat is closed meanwhile.
     pub(super) terminal: Option<(Entity<TerminalView>, Subscription)>,
+    /// Review's comments on this session's changes, not yet sent.
+    pub review_comments: Vec<ReviewComment>,
     pub(super) _subscriptions: Vec<Subscription>,
 }
 
@@ -391,6 +395,7 @@ impl ChatSession {
             drawer_scroll: ScrollHandle::new(),
             flush: None,
             terminal: None,
+            review_comments: Vec::new(),
             _subscriptions: subscriptions,
         };
         this.set_modes(started.modes, started.current_mode, window, cx);
@@ -430,6 +435,22 @@ impl ChatSession {
     /// Whether the agent has not given this session an id yet.
     pub fn is_starting(&self) -> bool {
         self.id.is_empty()
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn set_comments(&mut self, comments: Vec<ReviewComment>, cx: &mut Context<Self>) {
+        self.review_comments = comments;
+        cx.emit(ChatEvent::CommentsChanged);
+        cx.notify();
+    }
+
+    /// Whether the session can take Review's message now: not while it starts, waits on an
+    /// approval or a question, is in error or runs in the terminal.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn can_send_comments(&self) -> bool {
+        !self.is_starting()
+            && self.terminal.is_none()
+            && matches!(self.model.state, TurnState::Idle | TurnState::Working)
     }
 
     /// Adds a step line to the transcript; `end_step` closes it.
@@ -1434,7 +1455,7 @@ mod tests {
         ChoiceKind, Location, PermissionChoice, PermissionRequest, SessionEvent, StopReason,
         SubagentPatch, SubagentState, ToolCallView, ToolStatus,
     };
-    use wai_settings::{AppState, Change, OpenSession, Processing, Settings};
+    use wai_settings::{AppState, Change, OpenSession, Processing, ReviewComment, Settings};
 
     use super::{ChatEvent, ChatSession};
     use crate::agents::{AgentStatus, RegistryEvent};
@@ -1653,6 +1674,92 @@ mod tests {
         });
         assert_eq!(user_texts(&session, cx), ["idle one", "wait for it"]);
         assert!(queued(cx).is_empty());
+    }
+
+    fn note(path: &str, line: u32, text: &str) -> ReviewComment {
+        ReviewComment {
+            path: path.into(),
+            start: line,
+            end: line,
+            text: text.into(),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn rev_set_comments_emits_comments_changed(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        let emitted = Rc::new(RefCell::new(0));
+        cx.update(|_, cx| {
+            let emitted = emitted.clone();
+            cx.subscribe(&session, move |_, event: &ChatEvent, _| {
+                if matches!(event, ChatEvent::CommentsChanged) {
+                    *emitted.borrow_mut() += 1;
+                }
+            })
+            .detach()
+        });
+        let list = vec![note("a.rs", 3, "one"), note("b.rs", 9, "two")];
+        session.update(cx, |s, cx| s.set_comments(list.clone(), cx));
+        assert_eq!(*emitted.borrow(), 1);
+        assert_eq!(
+            session.read_with(cx, |s, _| s.review_comments.clone()),
+            list
+        );
+        session.update(cx, |s, cx| s.set_comments(Vec::new(), cx));
+        assert_eq!(*emitted.borrow(), 2);
+        assert!(session.read_with(cx, |s, _| s.review_comments.is_empty()));
+    }
+
+    /// Send is allowed when idle (and in a turn); refused while the session starts, waits on a
+    /// permission card or a question, is in error, or runs in the terminal.
+    #[gpui_kit::test]
+    fn rev_send_is_refused_while_the_session_cannot_take_it(
+        cx: &mut TestAppContext,
+        ax: &mut TestAppContext,
+        qx: &mut TestAppContext,
+        ex: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let can = |session: &Entity<ChatSession>, cx: &mut VisualTestContext| {
+            session.read_with(cx, |s, _| s.can_send_comments())
+        };
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        assert!(can(&session, cx), "idle allows it");
+        let id = session.update(cx, |s, _| std::mem::take(&mut s.id));
+        assert!(!can(&session, cx), "starting");
+        session.update(cx, |s, _| s.id = id);
+        assert!(can(&session, cx));
+        session.update(cx, |s, cx| {
+            s.open_terminal(Some("/bin/cat".into()), true, cx)
+        });
+        assert!(!can(&session, cx), "in the terminal");
+
+        let (workspace, ax) = open(ax, fake_settings("--ask-permission"));
+        let session = start_session(&workspace, ax);
+        send("edit", ax);
+        wait_until(ax, "the permission card", |cx| {
+            state(&session, cx) == TurnState::NeedsYou
+        });
+        assert!(!can(&session, ax), "an approval waits");
+
+        let (workspace, qx) = open(qx, fake_settings("--ask-question"));
+        let session = start_session(&workspace, qx);
+        send("ask", qx);
+        wait_until(qx, "the question card", |cx| {
+            state(&session, cx) == TurnState::NeedsYou
+        });
+        assert!(!can(&session, qx), "a question waits");
+
+        let (workspace, ex) = open(ex, fake_settings("--crash-after 1"));
+        let session = start_session(&workspace, ex);
+        send("hi", ex);
+        wait_until(ex, "the error", |cx| {
+            matches!(state(&session, cx), TurnState::Error(_))
+        });
+        assert!(!can(&session, ex), "in error");
     }
 
     /// A message steered while a card waits stays pinned until the agent reads it, then joins

@@ -330,9 +330,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `chat::view::tests::rev_set_comments_emits_comments_changed` and `rev_send_is_refused_while_the_session_cannot_take_it` (starting, `--ask-permission` card open, `--ask-question` card open, `--crash-after` error, in the terminal; idle allows it) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 53 `rev_` tests pass (no silent deletions)
+- [x] `chat::view::tests::rev_set_comments_emits_comments_changed` and `rev_send_is_refused_while_the_session_cannot_take_it` (starting, `--ask-permission` card open, `--ask-question` card open, `--crash-after` error, in the terminal; idle allows it) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 53 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
