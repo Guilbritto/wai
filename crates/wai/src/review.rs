@@ -135,7 +135,8 @@ fn first_change(file: &ReviewFile) -> u32 {
         .unwrap_or(1)
 }
 
-const MORE_FILES: &str = "more files not shown";
+/// The end of the notice under the last file: "N more files not shown".
+const MORE_FILES: &str = "not shown";
 const ROW: f32 = 20.;
 
 /// Whether the card of the file goes on after an item that is followed by `next`.
@@ -1071,7 +1072,7 @@ impl ReviewPane {
                     said("review-footer", diff::footer(n))
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .whitespace_normal()
                         .text_size(fonts::ui(cx, 12.))
                         .text_color(aurora::nevoa(cx)),
                 )

@@ -270,8 +270,9 @@ pub(crate) fn layout(
         }
     }
     if listing.more > 0 {
+        let files = if listing.more == 1 { "file" } else { "files" };
         items.push(Item::Notice(format!(
-            "{} more files not shown",
+            "{} more {files} not shown",
             listing.more
         )));
     }
@@ -1301,6 +1302,11 @@ index 111..000
         assert_eq!(
             words(layout(&l, &[], None)),
             ["H0", "R0.0", "N:17 more files not shown"]
+        );
+        let l = listing(vec![file("a.rs", &[(' ', 1)], plain)], 1);
+        assert_eq!(
+            words(layout(&l, &[], None)),
+            ["H0", "R0.0", "N:1 more file not shown"]
         );
         assert_eq!(
             words(layout(&listing(vec![], 0), &[], None)),
