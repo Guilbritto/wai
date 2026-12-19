@@ -668,8 +668,8 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `Review button` and the four headings are in the doc
-- [ ] `**Build**` line passes
+- [x] `Review button` and the four headings are in the doc
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build
