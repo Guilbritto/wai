@@ -721,6 +721,14 @@ impl ReviewPane {
         self.show_box(path, start, end, None, "", window, cx);
     }
 
+    /// The button went up off the line numbers: the range ends where the drag last was.
+    fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(d) = &self.drag {
+            let (file, n) = (d.file, d.to);
+            self.drop_at(file, n, window, cx);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn show_box(
         &mut self,
@@ -1182,8 +1190,17 @@ impl Render for ReviewPane {
             _ => None,
         };
         let footer = self.footer(&comments, cx);
+        // A row's own mouse-up takes the drag first; these catch a release anywhere else.
         v_flex()
             .size_full()
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.end_drag(window, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.end_drag(window, cx)),
+            )
             .child(header)
             .when(self.session.is_none(), |el| {
                 el.child(
@@ -1734,6 +1751,20 @@ mod tests {
         assert!(element(("review-row", 5usize), cx).bounds().top() >= boxed.bottom());
         let range = pane.read_with(cx, |p, _| p.open_box.as_ref().map(|b| (b.start, b.end)));
         assert_eq!(range, Some((1, 3)));
+    }
+
+    #[gpui_kit::test]
+    fn rev_drag_released_off_the_numbers_still_opens_the_box(cx: &mut TestAppContext) {
+        let (pane, _repo, cx) = untracked(&[file("f.txt", "a1\na2\na3\n")], cx);
+        see("a3", cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.drag_to(("review-number", 2usize), "review-title", cx);
+        });
+        assert!(box_ix(&pane, cx).is_some(), "the box is open");
+        // On its way up to the title the pointer crossed line 1.
+        let range = pane.read_with(cx, |p, _| p.open_box.as_ref().map(|b| (b.start, b.end)));
+        assert_eq!(range, Some((1, 2)));
     }
 
     #[gpui_kit::test]
