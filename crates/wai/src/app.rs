@@ -442,6 +442,8 @@ fn type_text(text: &str, window: &mut Window, cx: &mut App) {
 /// `WAI_SHOT_LIFECYCLE=inbox|snoozed`: see `lifecycle_shot`. Light or dark follows the settings'
 /// `[theme] mode`, so run it with a throwaway `HOME` whose `.config/wai/settings.toml` holds
 /// the fake agent (`--sessions 10`) and the mode.
+/// `WAI_SHOT_REVIEW=1`: see `review_shot`, run like `WAI_SHOT_LIFECYCLE` with the fake agent at
+/// `--sessions 6`.
 /// `WAI_SHOT_HISTORY=1`, with any of the above: the sidebar's History tab.
 /// `WAI_SHOT_DRAG=left|center|right`: see `drag_open_row`.
 #[cfg(feature = "screenshot")]
@@ -600,6 +602,8 @@ fn screenshot(
                 })
                 .ok();
             executor.timer(Duration::from_secs(1)).await;
+        } else if std::env::var("WAI_SHOT_REVIEW").is_ok() {
+            review_shot((window, workspace.clone()), cx).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_LIFECYCLE") {
             lifecycle_shot((window, workspace.clone()), &kind, cx).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_DIALOG") {
@@ -1227,6 +1231,277 @@ async fn lifecycle_shot(
         executor.timer(Duration::from_millis(100)).await;
     }
     executor.timer(Duration::from_millis(500)).await;
+}
+
+/// A throwaway repository on branch `theme-import`: three files changed since HEAD, and two more
+/// committed since `main`.
+#[cfg(feature = "screenshot")]
+fn review_repo() -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("wai-shot-review-{}", std::process::id()))
+        .join("wai");
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(["-c", "user.name=wai", "-c", "user.email=wai@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(done.status.success(), "git {args:?}");
+    };
+    let write = |path: &str, text: String| {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let filler = |n: usize| {
+        (1..=n)
+            .map(|i| format!("    // step {i}\n"))
+            .collect::<String>()
+    };
+    let zed = |changed: bool| {
+        let mut text = format!(
+            "fn syntax(json: &Json, theme: &mut Theme) -> Result<()> {{\n{}",
+            filler(54)
+        );
+        text += "    let syntax = json.style.syntax;\n    for (key, style) in syntax {\n";
+        if changed {
+            text += "        let Some(ours) = map_key(&key) else {\n            continue;\n        };\n";
+        }
+        text += "        theme.syntax.insert(ours, style.into());\n    }\n";
+        if changed {
+            text += "    let color = Hsla::from_hex(&hex[..7])?;\n    let alpha = 1.0;\n";
+        }
+        text += "    Ok(color.opacity(alpha))\n}\n";
+        text + &filler(8)
+    };
+    let module = |changed: bool| {
+        let mut text = filler(11) + "pub mod builtin;\n";
+        text += match changed {
+            true => {
+                "pub mod zed;\n\npub fn load(path: &Path) -> Result<Theme> {\n    if ext(path) == \"json\" { return zed::load(path); }\n"
+            }
+            false => "\npub fn load(path: &Path) -> Theme {\n",
+        };
+        text + "    builtin::load(path)\n}\n" + &filler(8)
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    write("crates/wai/src/theme/zed.rs", zed(false));
+    write("crates/wai/src/theme/mod.rs", module(false));
+    write(
+        "crates/wai/src/theme/zed_keys.rs",
+        "const KEYS: [&str; 2] = [\"a\", \"b\"];\n".into(),
+    );
+    write(
+        "crates/wai/src/theme/palette.rs",
+        "pub const BASE: u32 = 1;\n".into(),
+    );
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "init"]);
+    git(&["checkout", "-q", "-b", "theme-import"]);
+    write(
+        "crates/wai/src/theme/palette.rs",
+        "pub const BASE: u32 = 2;\npub const SOFT: u32 = 3;\n".into(),
+    );
+    write(
+        "crates/wai/tests/theme_import.rs",
+        "#[test]\nfn imports() {}\n".into(),
+    );
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "palette"]);
+    write("crates/wai/src/theme/zed.rs", zed(true));
+    write("crates/wai/src/theme/mod.rs", module(true));
+    write(
+        "crates/wai/src/theme/zed_keys.rs",
+        "const KEYS: [&str; 3] = [\"a\", \"b\", \"c\"];\nconst SKIPPED: usize = 2;\n".into(),
+    );
+    wai_settings::canonical(&dir)
+}
+
+/// `WAI_SHOT_REVIEW`: six resumed fake sessions; "Theme import from Zed" is shown with its
+/// folder a throwaway repository (`review_repo`), Review open on Uncommitted with two saved
+/// comments, the box open under lines 63 and 64 with text, and the pointer on line 13 of
+/// `mod.rs`. The gestures are the user's: a drag over the line numbers, typing, a hover.
+#[cfg(feature = "screenshot")]
+async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), cx: &mut AsyncApp) {
+    use crate::chat::{ChatItem, TurnState};
+    use gpui_kit::test::TestWindowExt as _;
+    const COUNT: usize = 6;
+    // The OS keeps a window inside the screen: ask again for the size the capture needs.
+    if let Some((w, h)) = (std::env::var("WAI_SHOT_SIZE").ok()).and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        window
+            .update(cx, |_, window, _| window.resize(size(px(w), px(h))))
+            .ok();
+    }
+    let executor = cx.background_executor().clone();
+    workspace.update(cx, |w, cx| w.start_agent(cx));
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.history_rows().len() >= COUNT) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    let rows: Vec<_> = workspace.read_with(cx, |w, _| {
+        w.history_rows().into_iter().take(COUNT).cloned().collect()
+    });
+    for row in &rows {
+        window
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |w, cx| w.resume(row, false, window, cx))
+            })
+            .ok();
+    }
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.sessions.len() >= rows.len()) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    executor.timer(Duration::from_millis(3000)).await;
+    let repo = review_repo();
+    let titles = [
+        "Fix flaky ext_host tests",
+        "Release notes for 0.34",
+        "Theme import from Zed",
+        "Updater retries on 502",
+        "Routines: weekly digest",
+        "Terminal tab reorder",
+    ];
+    let edit = |path: &str, new: &str| wai_agent::FileDiff {
+        path: path.into(),
+        old_text: Some(String::new()),
+        new_text: new.into(),
+    };
+    let sessions: Vec<_> = workspace.read_with(cx, |w, _| w.sessions.clone());
+    for (session, title) in sessions.iter().zip(titles) {
+        let theme = title.starts_with("Theme");
+        let head = crate::git::head(&repo);
+        session.update(cx, |s, cx| {
+            s.rename(Some(title.into()), cx);
+            s.agent = "claude".into();
+            s.model.state = TurnState::Idle;
+            if theme {
+                s.cwd = repo.clone();
+                s.set_home(head, cx);
+                s.model.items = vec![
+                    ChatItem::User {
+                        text: "Import Zed themes from a theme JSON file.".into(),
+                    },
+                    ChatItem::Tool(crate::chat::ToolItem {
+                        id: "e1".into(),
+                        title: "Edit".into(),
+                        kind: "edit".into(),
+                        status: wai_agent::ToolStatus::Completed,
+                        text: String::new(),
+                        diffs: vec![
+                            edit(
+                                "crates/wai/src/theme/zed.rs",
+                                "        let Some(ours) = map_key(&key) else {\n            continue;\n        };\n",
+                            ),
+                            edit("crates/wai/src/theme/mod.rs", "pub mod zed;\n"),
+                        ],
+                        locations: Vec::new(),
+                        first_sight: Vec::new(),
+                        expanded: false,
+                        subagent: None,
+                    }),
+                    ChatItem::Agent {
+                        text: "Added `ZedTheme::from_json` and mapped 41 of its syntax keys to ours. Two keys have no match yet, so they fall back to the default palette.".into(),
+                    },
+                ];
+            }
+            s.sync_all(cx);
+            cx.notify();
+        });
+    }
+    let theme = sessions[2].clone();
+    let comment = |path: &str, start, end, text: &str| wai_settings::ReviewComment {
+        path: path.into(),
+        start,
+        end,
+        text: text.into(),
+    };
+    theme.update(cx, |s, cx| {
+        s.set_comments(
+            vec![
+                comment(
+                    "crates/wai/src/theme/zed.rs",
+                    58,
+                    60,
+                    "Keep the fallback, but log each unmapped key once so we can find them later.",
+                ),
+                comment(
+                    "crates/wai/src/theme/mod.rs",
+                    16,
+                    16,
+                    "Our own themes are JSON too. Check for the Zed schema key instead of the extension.",
+                ),
+            ],
+            cx,
+        )
+    });
+    window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.show(theme.clone(), false, window, cx);
+                w.open_review(window, cx);
+            })
+        })
+        .ok();
+    let review = workspace.read_with(cx, |w, _| w.review().cloned());
+    let Some(review) = review else {
+        return eprintln!("wai: Review did not open");
+    };
+    for _ in 0..100 {
+        if review.read_with(cx, |r, _| !r.busy() && r.count() == Some(3)) {
+            break;
+        }
+        executor.timer(Duration::from_millis(100)).await;
+    }
+    executor.timer(Duration::from_millis(500)).await;
+    // The list row that shows line `number` (the numbers shown here are unique per row).
+    let row = |number: &str, cx: &mut AsyncApp| {
+        window
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                (0..120usize).find(|ix| {
+                    (window.try_find(("review-number", *ix)))
+                        .is_some_and(|e| e.label() == Some(number))
+                })
+            })
+            .ok()
+            .flatten()
+    };
+    let (Some(from), Some(to)) = (row("63", cx), row("64", cx)) else {
+        return eprintln!("wai: lines 63 and 64 are not listed");
+    };
+    window
+        .update(cx, |_, window, cx| {
+            window.drag_to(("review-number", from), ("review-number", to), cx);
+            window.render_frame(cx);
+            window.click("review-box-field", cx);
+            window.input(
+                "Read the alpha from the last two hex digits instead of forcing 1.0.",
+                cx,
+            );
+            window.render_frame(cx);
+        })
+        .ok();
+    executor.timer(Duration::from_millis(300)).await;
+    if let Some(line) = row("13", cx) {
+        window
+            .update(cx, |_, window, cx| {
+                window.hover(("review-row", line), cx);
+                window.render_frame(cx);
+            })
+            .ok();
+    }
+    executor.timer(Duration::from_millis(300)).await;
 }
 
 #[cfg(feature = "screenshot")]

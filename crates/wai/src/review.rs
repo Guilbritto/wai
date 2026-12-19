@@ -1060,10 +1060,13 @@ impl ReviewPane {
                 .border_color(aurora::borda(cx))
                 .child(
                     said("review-footer", diff::footer(n))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
                         .text_size(fonts::ui(cx, 12.))
                         .text_color(aurora::nevoa(cx)),
                 )
-                .child(h_flex().gap_2().child(discard).child(send)),
+                .child(h_flex().flex_none().gap_2().child(discard).child(send)),
         )
     }
 

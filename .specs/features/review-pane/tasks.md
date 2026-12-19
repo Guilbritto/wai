@@ -687,8 +687,8 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `.specs/features/review-pane/captures/r04-review-light.running.png` and `.specs/features/review-pane/captures/r04-review-dark.running.png` saved at 1512x982 from the screenshot build
-- [ ] `**Build**` line passes
+- [x] `.specs/features/review-pane/captures/r04-review-light.running.png` and `.specs/features/review-pane/captures/r04-review-dark.running.png` saved at 1512x982 from the screenshot build
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build
