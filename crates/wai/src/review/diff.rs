@@ -551,7 +551,6 @@ pub(crate) fn send_label(n: usize, agent: &str) -> String {
     format!("Send {} to {agent}", plural(n, "Comment", "Comments"))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn discard_question(n: usize) -> String {
     format!("Discard {}?", plural(n, "comment", "comments"))
 }

@@ -608,9 +608,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `workspace::tests::rev_discard_asks_with_the_count`, `rev_confirmed_discard_deletes_the_comments`, `rev_comments_survive_close_tab_switch_and_relaunch` and `rev_ending_the_session_drops_its_comments` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 115 `rev_` tests pass (no silent deletions)
+- [x] `workspace::tests::rev_discard_asks_with_the_count`, `rev_confirmed_discard_deletes_the_comments`, `rev_comments_survive_close_tab_switch_and_relaunch` and `rev_ending_the_session_drops_its_comments` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 115 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

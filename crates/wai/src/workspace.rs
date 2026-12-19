@@ -1202,6 +1202,7 @@ impl Workspace {
             };
             session.update(cx, |s, cx| {
                 s.model.name = saved.name;
+                s.review_comments = saved.review_comments;
                 s.model.lifecycle = lifecycle::restored(lifecycle, unix_now());
                 if saved.terminal {
                     // Never loaded, so nothing to close in the agent: `claude --resume` takes it
@@ -1374,7 +1375,7 @@ impl Workspace {
                     Lifecycle::Snoozed { at, .. } => Some(at),
                     _ => None,
                 },
-                review_comments: Vec::new(),
+                review_comments: s.review_comments.clone(),
             }
         });
         let unrestored = self.unrestored.iter().cloned();
@@ -1675,6 +1676,7 @@ impl Workspace {
                     return cx.notify();
                 }
                 ChatEvent::ItemsChanged(ix) => return this.feed_session(session, *ix, cx),
+                ChatEvent::CommentsChanged => return this.save_state(cx),
                 ChatEvent::PermissionAsked(_)
                 | ChatEvent::PermissionAnswered { .. }
                 | ChatEvent::QuestionAsked(_)
@@ -3194,6 +3196,22 @@ impl Workspace {
                     (ReviewEvent::Close, Some(ix)) => this.close_pane(ix, window, cx),
                     (ReviewEvent::OpenFile { path, line }, _) => {
                         this.open_file(path.clone(), Some(*line), window, cx)
+                    }
+                    (ReviewEvent::Discard, _) => {
+                        let Some(session) = review.read(cx).session().cloned() else {
+                            return;
+                        };
+                        let n = session.read(cx).review_comments.len();
+                        this.confirm(
+                            crate::review::diff::discard_question(n),
+                            "They are deleted and not sent.",
+                            "Discard",
+                            move |_, _, cx| {
+                                session.update(cx, |s, cx| s.set_comments(Vec::new(), cx))
+                            },
+                            window,
+                            cx,
+                        )
                     }
                     _ => {}
                 }
@@ -11956,5 +11974,151 @@ pub(crate) mod tests {
         wait_until(cx, "the editor", |cx| {
             workspace.read_with(cx, |w, cx| w.has_tab(&path, cx))
         });
+    }
+
+    fn note(text: &str) -> wai_settings::ReviewComment {
+        wai_settings::ReviewComment {
+            path: "a.txt".into(),
+            start: 1,
+            end: 1,
+            text: text.into(),
+        }
+    }
+
+    fn comment_count(session: &Entity<ChatSession>, cx: &mut VisualTestContext) -> usize {
+        session.read_with(cx, |s, _| s.review_comments.len())
+    }
+
+    /// Review open on a session holding `texts` as comments.
+    fn commented<'a>(
+        texts: &[&str],
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        Entity<ChatSession>,
+        &'a mut VisualTestContext,
+    ) {
+        let (workspace, cx) = review_sessions(1, cx);
+        let session = pane_session(&workspace, 0, cx);
+        toggle_review_pane(&workspace, cx);
+        let comments = texts.iter().map(|t| note(t)).collect();
+        session.update(cx, |s, cx| s.set_comments(comments, cx));
+        (workspace, session, cx)
+    }
+
+    #[gpui_kit::test]
+    fn rev_discard_asks_with_the_count(cx: &mut TestAppContext) {
+        let (_workspace, session, cx) = commented(&["one", "two"], cx);
+        click("review-discard", cx);
+        assert!(asked(cx));
+        cx.update(|window, _| {
+            window.find_by_label(&crate::review::diff::discard_question(2));
+            assert_eq!(window.find("confirm").label(), Some("Discard"));
+            assert_eq!(window.find("cancel").label(), Some("Cancel"));
+        });
+        click("cancel", cx);
+        assert_eq!(comment_count(&session, cx), 2, "Cancel keeps them");
+        assert!(!asked(cx));
+
+        session.update(cx, |s, cx| s.set_comments(vec![note("only")], cx));
+        click("review-discard", cx);
+        cx.update(|window, _| {
+            window.find_by_label(&crate::review::diff::discard_question(1));
+        });
+        click("cancel", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_confirmed_discard_deletes_the_comments(cx: &mut TestAppContext) {
+        let (_workspace, session, cx) = commented(&["one", "two"], cx);
+        click("review-discard", cx);
+        click("confirm", cx);
+        assert_eq!(comment_count(&session, cx), 0);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("review-footer").is_none(),
+                "the footer left"
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn rev_comments_survive_close_tab_switch_and_relaunch(
+        cx: &mut TestAppContext,
+        relaunch: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let state = AppState {
+            open_sessions: vec![saved("fake", "abc", 0), saved("fake", "def", 1)],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
+        launch(&workspace, cx);
+        let (first, second) = (
+            pane_session(&workspace, 0, cx),
+            pane_session(&workspace, 1, cx),
+        );
+        first.update(cx, |s, cx| {
+            s.set_comments(vec![note("one"), note("two")], cx)
+        });
+        assert_eq!(
+            AppState::load(&path).open_sessions[0].review_comments,
+            vec![note("one"), note("two")],
+            "saved as they change"
+        );
+
+        // Closing Review and switching to another session keep them.
+        toggle_review_pane(&workspace, cx);
+        toggle_review_pane(&workspace, cx);
+        focus_at(&workspace, 1, cx);
+        focus_at(&workspace, 0, cx);
+        assert_eq!(comment_count(&first, cx), 2);
+        assert_eq!(comment_count(&second, cx), 0);
+        workspace.read_with(cx, |w, cx| w.save_state(cx));
+
+        relaunch.executor().allow_parking();
+        let (workspace, cx) = open_at(relaunch, fake_settings(""), Some(path));
+        launch(&workspace, cx);
+        let (first, second) = (
+            pane_session(&workspace, 0, cx),
+            pane_session(&workspace, 1, cx),
+        );
+        assert_eq!(
+            first.read_with(cx, |s, _| s.review_comments.clone()),
+            vec![note("one"), note("two")]
+        );
+        assert_eq!(comment_count(&second, cx), 0);
+    }
+
+    #[gpui_kit::test]
+    fn rev_ending_the_session_drops_its_comments(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let state = AppState {
+            open_sessions: vec![saved("fake", "abc", 0)],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
+        launch(&workspace, cx);
+        let session = pane_session(&workspace, 0, cx);
+        session.update(cx, |s, cx| s.set_comments(vec![note("one")], cx));
+        assert_eq!(AppState::load(&path).open_sessions.len(), 1);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.end_session(&session, window, cx)));
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, cx| w.save_state(cx));
+        let left = AppState::load(&path);
+        assert!(
+            left.open_sessions
+                .iter()
+                .all(|s| s.review_comments.is_empty()),
+            "its comments left with it"
+        );
+        assert!(left.open_sessions.is_empty());
     }
 }
