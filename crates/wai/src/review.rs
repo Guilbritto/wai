@@ -2099,4 +2099,84 @@ mod tests {
         );
         see("on the new file", cx);
     }
+
+    fn user_messages(session: &Entity<ChatSession>, cx: &mut VisualTestContext) -> usize {
+        session.read_with(cx, |s, _| {
+            s.model
+                .items
+                .iter()
+                .filter(|i| matches!(i, crate::chat::ChatItem::User { .. }))
+                .count()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn rev_footer_counts_and_names_the_agent(cx: &mut TestAppContext) {
+        let (_pane, session, _repo, cx) = commenting(&[file("f.txt", "a1\na2\n")], cx);
+        see("a2", cx);
+        seed(
+            &session,
+            vec![note("f.txt", 1, 1, "one"), note("f.txt", 2, 2, "two")],
+            cx,
+        );
+        see(&super::diff::footer(2), cx);
+        let agent = session.read_with(cx, |s, _| wai_settings::agent_label(&s.agent));
+        assert_eq!(
+            element("review-send", cx).label(),
+            Some(super::diff::send_label(2, &agent).as_str())
+        );
+        assert_eq!(element("review-discard", cx).label(), Some("Discard"));
+        click(("review-delete", 0usize), cx);
+        see(&super::diff::footer(1), cx);
+        assert_eq!(
+            element("review-send", cx).label(),
+            Some(super::diff::send_label(1, &agent).as_str())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn rev_no_comments_no_footer(cx: &mut TestAppContext) {
+        let (_pane, session, _repo, cx) = commenting(&[file("f.txt", "a1\n")], cx);
+        see("a1", cx);
+        assert!(!seen("review-send", cx) && !seen("Discard", cx));
+        assert!(cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find("review-footer").is_none()
+        }));
+        seed(&session, vec![note("f.txt", 1, 1, "one")], cx);
+        see("one", cx);
+        element("review-footer", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_send_is_disabled_while_the_session_cannot_take_it(cx: &mut TestAppContext) {
+        let (_pane, session, _repo, cx) = commenting(&[file("f.txt", "a1\n")], cx);
+        see("a1", cx);
+        seed(&session, vec![note("f.txt", 1, 1, "one")], cx);
+        see("one", cx);
+        assert_ne!(element("review-send", cx).disabled(), Some(true));
+        let before = user_messages(&session, cx);
+        session.update(cx, |s, cx| {
+            s.model.state = crate::chat::TurnState::NeedsYou;
+            cx.notify();
+        });
+        assert_eq!(element("review-send", cx).disabled(), Some(true));
+        click("review-send", cx);
+        assert_eq!(comments(&session, cx).len(), 1, "nothing was sent");
+        assert_eq!(user_messages(&session, cx), before);
+    }
+
+    #[gpui_kit::test]
+    fn rev_double_send_sends_one_message(cx: &mut TestAppContext) {
+        let (_pane, session, _repo, cx) = commenting(&[file("f.txt", "a1\n")], cx);
+        see("a1", cx);
+        seed(&session, vec![note("f.txt", 1, 1, "one")], cx);
+        see("one", cx);
+        let before = user_messages(&session, cx);
+        let at = element("review-send", cx).bounds().center();
+        cx.simulate_click(at, Default::default());
+        cx.simulate_click(at, Default::default());
+        assert_eq!(user_messages(&session, cx), before + 1, "one message went");
+        assert!(comments(&session, cx).is_empty(), "and the comments left");
+    }
 }

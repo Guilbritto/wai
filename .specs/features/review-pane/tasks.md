@@ -588,9 +588,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::tests::rev_footer_counts_and_names_the_agent`, `rev_no_comments_no_footer`, `rev_send_is_disabled_while_the_session_cannot_take_it` and `rev_double_send_sends_one_message` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 111 `rev_` tests pass (no silent deletions)
+- [x] `review::tests::rev_footer_counts_and_names_the_agent`, `rev_no_comments_no_footer`, `rev_send_is_disabled_while_the_session_cannot_take_it` and `rev_double_send_sends_one_message` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 111 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
