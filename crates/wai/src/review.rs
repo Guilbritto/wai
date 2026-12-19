@@ -1,17 +1,22 @@
 //! Review: the changes of a session, as a diff pane shows them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::appearance::fonts;
 use crate::aurora;
-use crate::chat::ChatSession;
+use crate::chat::{ChatItem, ChatSession};
+use crate::git::{self, ReviewBase};
 
 pub(crate) mod diff;
+
+use diff::{Listing, Tab};
 
 pub(crate) const NO_SESSION: &str = "Open a session to review its changes.";
 const CLOSE: &str = "Close Review, \u{2318}\u{2325}R";
@@ -39,8 +44,77 @@ fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> impl IntoEle
         .child(text)
 }
 
+const TABS: [Tab; 3] = [Tab::ThisTurn, Tab::Uncommitted, Tab::Against];
+
+fn slot(tab: Tab) -> usize {
+    TABS.iter().position(|t| *t == tab).unwrap_or(0)
+}
+
+fn tab_id(tab: Tab) -> &'static str {
+    match tab {
+        Tab::ThisTurn => "review-tab-this-turn",
+        Tab::Uncommitted => "review-tab-uncommitted",
+        Tab::Against => "review-tab-against",
+    }
+}
+
+/// What one Git pass found for a session.
+struct Found {
+    base: Option<ReviewBase>,
+    /// The tab the listing is of: the asked one, or This Turn when that is disabled.
+    tab: Tab,
+    counts: [Option<usize>; 3],
+    listing: Result<Listing, String>,
+}
+
+/// Blocking: background executor.
+fn find(cwd: &Path, items: &[ChatItem], asked: Tab) -> Found {
+    let base = git::review_base(cwd);
+    let root = base
+        .as_ref()
+        .map_or_else(|| cwd.to_path_buf(), |b| b.root.clone());
+    let turn = diff::this_turn(items, &root, |p| std::fs::read_to_string(p).ok());
+    let tab = match diff::disabled(asked, base.as_ref()) {
+        Some(_) => Tab::ThisTurn,
+        None => asked,
+    };
+    let mut counts = [Some(turn.files.len() + turn.more), None, None];
+    let mut listing = Ok(Listing {
+        files: Vec::new(),
+        more: 0,
+    });
+    let mut turn = Some(turn);
+    if let Some(base) = &base {
+        let against = base.merge_base.as_deref().filter(|_| base.has_head);
+        for (tab_, from) in [(Tab::Uncommitted, Some("HEAD")), (Tab::Against, against)] {
+            let Some(from) = from else { continue };
+            counts[slot(tab_)] = git::tab_count(&base.root, from).ok();
+            if tab == tab_ {
+                listing = git::diff_tab(&base.root, from);
+            }
+        }
+    }
+    if tab == Tab::ThisTurn {
+        listing = Ok(turn.take().unwrap_or(Listing {
+            files: Vec::new(),
+            more: 0,
+        }));
+    }
+    Found {
+        base,
+        tab,
+        counts,
+        listing,
+    }
+}
+
 pub(crate) struct ReviewPane {
     session: Option<Entity<ChatSession>>,
+    tab: Tab,
+    base: Option<ReviewBase>,
+    counts: [Option<usize>; 3],
+    listings: [Option<Result<Rc<Listing>, String>>; 3],
+    load: Option<Task<()>>,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewPane {}
@@ -49,9 +123,18 @@ impl ReviewPane {
     pub(crate) fn new(
         session: Option<Entity<ChatSession>>,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Self {
-        Self { session }
+        let mut pane = Self {
+            session,
+            tab: Tab::Uncommitted,
+            base: None,
+            counts: [None; 3],
+            listings: [None, None, None],
+            load: None,
+        };
+        pane.refresh(cx);
+        pane
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -68,7 +151,103 @@ impl ReviewPane {
             return;
         }
         self.session = session;
+        self.base = None;
+        self.counts = [None; 3];
+        self.listings = [None, None, None];
+        self.refresh(cx);
         cx.notify();
+    }
+
+    /// Reads the session's changes again.
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else {
+            self.load = None;
+            return;
+        };
+        let (cwd, items) = session.read_with(cx, |s, _| (s.cwd.clone(), s.model.items.clone()));
+        let asked = self.tab;
+        let found = cx.background_spawn(async move { find(&cwd, &items, asked) });
+        self.load = Some(cx.spawn(async move |this, cx| {
+            let found = found.await;
+            this.update(cx, |this, cx| {
+                if this.session.as_ref() == Some(&session) {
+                    this.found(found, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn found(&mut self, found: Found, cx: &mut Context<Self>) {
+        self.base = found.base;
+        self.counts = found.counts;
+        self.tab = found.tab;
+        self.listings[slot(found.tab)] = Some(found.listing.map(Rc::new));
+        cx.notify();
+    }
+
+    fn pick(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if tab == self.tab || diff::disabled(tab, self.base.as_ref()).is_some() {
+            return;
+        }
+        self.tab = tab;
+        self.refresh(cx);
+        cx.notify();
+    }
+
+    fn default_branch(&self) -> &str {
+        self.base.as_ref().map_or("main", |b| b.default.as_str())
+    }
+
+    fn tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (track, raised) = (aurora::vidro(cx), aurora::noite_2(cx));
+        let (on, off) = (aurora::tinta(cx), aurora::nevoa(cx));
+        let default = self.default_branch().to_string();
+        let side = |tab: Tab| {
+            let shown = tab == self.tab;
+            let tip = diff::disabled(tab, self.base.as_ref());
+            let label = match self.counts[slot(tab)] {
+                Some(n) if tip.is_none() => format!("{} {n}", diff::tab_label(tab, &default)),
+                _ => diff::tab_label(tab, &default),
+            };
+            div()
+                .id(tab_id(tab))
+                .flex_1()
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .text_size(fonts::ui(cx, 12.))
+                .role(Role::Tab)
+                .aria_label(label.clone())
+                .aria_selected(shown)
+                .map(|el| match (&tip, shown) {
+                    (Some(_), _) => el.text_color(off).opacity(0.5),
+                    (None, true) => el
+                        .bg(raised)
+                        .text_color(on)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .cursor_pointer(),
+                    (None, false) => el.text_color(off).cursor_pointer(),
+                })
+                .when_some(tip, |el, tip| {
+                    el.aria_description(tip.clone())
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                })
+                .child(label)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick(tab, cx)))
+                .test_support()
+        };
+        h_flex()
+            .flex_none()
+            .mx_4()
+            .mb_2()
+            .p(px(2.))
+            .gap(px(2.))
+            .rounded_full()
+            .bg(track)
+            .children(TABS.map(side))
     }
 }
 
@@ -93,6 +272,10 @@ impl Render for ReviewPane {
                     .text_color(aurora::tinta(cx)),
             )
             .child(close);
+        let files = match &self.listings[slot(self.tab)] {
+            Some(Ok(listing)) => listing.files.iter().map(diff::title).collect(),
+            _ => Vec::new(),
+        };
         v_flex()
             .size_full()
             .child(header)
@@ -102,6 +285,20 @@ impl Render for ReviewPane {
                         .px_4()
                         .text_size(fonts::ui(cx, 13.))
                         .text_color(aurora::nevoa(cx)),
+                )
+            })
+            .when(self.session.is_some(), |el| {
+                el.child(self.tabs(cx)).children(
+                    files
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, title)| {
+                            said(("review-file", i), title)
+                                .px_4()
+                                .text_size(fonts::ui(cx, 12.))
+                                .text_color(aurora::tinta(cx))
+                        })
+                        .collect::<Vec<_>>(),
                 )
             })
     }
@@ -118,8 +315,13 @@ mod tests {
 
     use super::{NO_SESSION, ReviewEvent, ReviewPane};
     use crate::app;
+    use crate::chat::ChatSession;
+    use crate::git::tests::{git, repo_with};
+    use crate::workspace::Workspace;
     use crate::workspace::tests::click;
+    use crate::workspace::tests::{review_sessions, wait_until};
     use gpui_kit::Entity;
+    use std::path::{Path, PathBuf};
 
     fn bare_pane(cx: &mut TestAppContext) -> (Entity<ReviewPane>, &mut VisualTestContext) {
         cx.update(|cx| app::init(&Settings::default(), cx));
@@ -155,5 +357,164 @@ mod tests {
         });
         click("review-close", cx);
         assert_eq!(*closed.borrow(), 1);
+    }
+
+    /// `n` sessions in `dirs` (the rest keep their folder) with Review open on the first.
+    fn reviewing<'a>(
+        n: usize,
+        dirs: &[&Path],
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        Entity<ReviewPane>,
+        Vec<Entity<ChatSession>>,
+        &'a mut VisualTestContext,
+    ) {
+        let (workspace, cx) = review_sessions(n, cx);
+        let sessions = workspace.read_with(cx, |w: &Workspace, _| w.sessions.clone());
+        for (session, dir) in sessions.iter().zip(dirs) {
+            session.update(cx, |s, _| s.cwd = dir.to_path_buf());
+        }
+        // Review shows the session last focused.
+        workspace.update_in(cx, |w, window, cx| w.focus_pane(0, window, cx));
+        crate::workspace::tests::toggle_review_pane(&workspace, cx);
+        let pane = workspace.read_with(cx, |w, _| w.review().cloned().unwrap());
+        (workspace, pane, sessions, cx)
+    }
+
+    fn seen(label: &str, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find_by_label(label).is_some()
+        })
+    }
+
+    fn see(label: &str, cx: &mut VisualTestContext) {
+        wait_until(cx, label, |cx| seen(label, cx));
+    }
+
+    fn tab(id: &'static str, cx: &mut VisualTestContext) -> gpui_kit::test::ElementSnapshot {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(id)
+        })
+    }
+
+    /// A repository on `feat` (one commit past `main`) with `a.txt` edited and `new.txt` untracked.
+    fn feature_repo(tmp: &Path) -> PathBuf {
+        let repo = repo_with(&tmp.join("repo"), &["feat"]);
+        std::fs::write(repo.join("a.txt"), "changed").unwrap();
+        std::fs::write(repo.join("new.txt"), "n").unwrap();
+        repo
+    }
+
+    #[gpui_kit::test]
+    fn rev_tabs_show_their_file_counts(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = feature_repo(tmp.path());
+        let (_workspace, _pane, _sessions, cx) = reviewing(1, &[&repo], cx);
+        see("Against main 3", cx);
+        see("Uncommitted 2", cx);
+        see("This Turn 0", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_review_opens_on_uncommitted(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = feature_repo(tmp.path());
+        let (_workspace, _pane, _sessions, cx) = reviewing(1, &[&repo], cx);
+        see("Uncommitted 2", cx);
+        assert_eq!(tab("review-tab-uncommitted", cx).selected(), Some(true));
+        assert_eq!(tab("review-tab-this-turn", cx).selected(), Some(false));
+        assert_eq!(tab("review-tab-against", cx).selected(), Some(false));
+    }
+
+    #[gpui_kit::test]
+    fn rev_picking_a_tab_shows_its_diff(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = feature_repo(tmp.path());
+        let (_workspace, _pane, _sessions, cx) = reviewing(1, &[&repo], cx);
+        see("new.txt", cx);
+        assert!(
+            !seen("feat.txt", cx),
+            "Uncommitted does not list the branch's commit"
+        );
+        click("review-tab-against", cx);
+        see("feat.txt", cx);
+        assert_eq!(tab("review-tab-against", cx).selected(), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn rev_switching_session_keeps_the_tab_or_falls_back(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (
+            repo_with(&tmp.path().join("a"), &["feat"]),
+            repo_with(&tmp.path().join("b"), &["other"]),
+        );
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        let (workspace, _pane, _sessions, cx) = reviewing(3, &[&a, &b, &plain], cx);
+        see("Against main 1", cx);
+        click("review-tab-against", cx);
+        assert_eq!(tab("review-tab-against", cx).selected(), Some(true));
+        workspace.update_in(cx, |w, window, cx| w.focus_pane(1, window, cx));
+        see("Against main 1", cx);
+        assert_eq!(tab("review-tab-against", cx).selected(), Some(true), "kept");
+        workspace.update_in(cx, |w, window, cx| w.focus_pane(2, window, cx));
+        wait_until(cx, "This Turn", |cx| {
+            tab("review-tab-this-turn", cx).selected() == Some(true)
+        });
+    }
+
+    #[gpui_kit::test]
+    fn rev_outside_git_selects_this_turn_and_disables_the_rest(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_workspace, _pane, _sessions, cx) = reviewing(1, &[tmp.path()], cx);
+        wait_until(cx, "This Turn", |cx| {
+            tab("review-tab-this-turn", cx).selected() == Some(true)
+        });
+        for id in ["review-tab-uncommitted", "review-tab-against"] {
+            assert_eq!(
+                tab(id, cx).description(),
+                Some("Not a Git repository"),
+                "{id}"
+            );
+        }
+        click("review-tab-uncommitted", cx);
+        assert_eq!(tab("review-tab-this-turn", cx).selected(), Some(true));
+    }
+
+    #[gpui_kit::test]
+    fn rev_no_commits_lists_all_files_and_disables_against(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("fresh");
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-b", "main"]);
+        std::fs::write(dir.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.join("b.txt"), "b").unwrap();
+        let (_workspace, _pane, _sessions, cx) = reviewing(1, &[&dir], cx);
+        see("Uncommitted 2", cx);
+        see("a.txt", cx);
+        see("b.txt", cx);
+        assert_eq!(
+            tab("review-tab-against", cx).description(),
+            Some("No commits yet")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn rev_unrelated_history_disables_against(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_with(&tmp.path().join("repo"), &[]);
+        git(&repo, &["checkout", "--orphan", "other"]);
+        git(&repo, &["commit", "-m", "unrelated"]);
+        let (_workspace, _pane, _sessions, cx) = reviewing(1, &[&repo], cx);
+        wait_until(cx, "the tip", |cx| {
+            tab("review-tab-against", cx).description().is_some()
+        });
+        assert_eq!(
+            tab("review-tab-against", cx).description(),
+            Some("No common commit with main")
+        );
     }
 }

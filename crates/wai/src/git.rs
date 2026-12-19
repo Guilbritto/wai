@@ -141,7 +141,6 @@ pub(crate) fn repo(folder: &Path) -> Option<Repo> {
 }
 
 /// Where Review's tabs start from.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReviewBase {
     /// The repository's top level, also when the session's folder is a subfolder.
@@ -154,7 +153,6 @@ pub(crate) struct ReviewBase {
 
 /// A Review Git process: `command` that takes no optional locks, so reading never wakes the
 /// project watcher.
-#[cfg_attr(not(test), allow(dead_code))]
 fn review_command(dir: &Path) -> Command {
     let mut c = command(dir);
     c.env("GIT_OPTIONAL_LOCKS", "0");
@@ -177,7 +175,6 @@ fn review_run(dir: &Path, args: &[&str]) -> Result<String, String> {
     review_out(dir, args).map(|out| String::from_utf8_lossy(&out).trim().to_string())
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 fn first_error_line(stderr: &[u8], status: std::process::ExitStatus) -> String {
     String::from_utf8_lossy(stderr)
         .lines()
@@ -187,7 +184,6 @@ fn first_error_line(stderr: &[u8], status: std::process::ExitStatus) -> String {
 
 /// The bases of Review's tabs for a session folder; `None` outside Git. Blocking: background
 /// executor.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn review_base(dir: &Path) -> Option<ReviewBase> {
     let top = review_run(dir, &["rev-parse", "--show-toplevel"]).ok()?;
     let root = wai_settings::try_canonical(Path::new(&top)).ok()?;
@@ -220,7 +216,6 @@ fn has_head(root: &Path) -> bool {
 
 /// Files Git does not track and does not ignore, relative to `root`; with no commits, every file
 /// Git does not ignore (they all count as added).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn untracked(root: &Path) -> Result<Vec<String>, String> {
     let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z"];
     if !has_head(root) {
@@ -236,7 +231,6 @@ pub(crate) fn untracked(root: &Path) -> Result<Vec<String>, String> {
 /// A tab's diff against `base` (a commit) plus the untracked files as added, held to
 /// `MAX_FILES` files. With no commits there is no diff: every file is added. Blocking:
 /// background executor.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn diff_tab(root: &Path, base: &str) -> Result<Listing, String> {
     let mut listing = if has_head(root) {
         diff_listing(root, base)?
@@ -315,7 +309,6 @@ fn diff_listing(root: &Path, base: &str) -> Result<Listing, String> {
 }
 
 /// How many files `diff_tab` would list, without reading them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn tab_count(root: &Path, base: &str) -> Result<usize, String> {
     let changed = if has_head(root) {
         String::from_utf8_lossy(&review_out(

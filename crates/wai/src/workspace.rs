@@ -11597,7 +11597,7 @@ pub(crate) mod tests {
 
     /// The first `n` history rows resumed: the first in pane 0, each other in a new pane to
     /// the right.
-    fn review_sessions(
+    pub(crate) fn review_sessions(
         n: usize,
         cx: &mut TestAppContext,
     ) -> (Entity<Workspace>, &mut VisualTestContext) {
@@ -11611,7 +11611,7 @@ pub(crate) mod tests {
         (workspace, cx)
     }
 
-    fn toggle_review_pane(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    pub(crate) fn toggle_review_pane(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
             workspace.update(cx, |w, cx| w.toggle_review(&app::ToggleReview, window, cx))
         });

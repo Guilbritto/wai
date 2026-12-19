@@ -18,8 +18,6 @@ const MAX_ROWS: usize = 2000;
 /// Files kept per listing; the rest are only counted.
 pub(crate) const MAX_FILES: usize = 300;
 
-// Unused until the pane (T5, T9) builds them.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tab {
     ThisTurn,

@@ -448,9 +448,9 @@ T27 → T28 → T29 → T30
 
 **Done when**:
 
-- [ ] `review::tests::rev_tabs_show_their_file_counts`, `rev_review_opens_on_uncommitted`, `rev_picking_a_tab_shows_its_diff`, `rev_switching_session_keeps_the_tab_or_falls_back`, `rev_outside_git_selects_this_turn_and_disables_the_rest`, `rev_no_commits_lists_all_files_and_disables_against` and `rev_unrelated_history_disables_against` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 75 `rev_` tests pass (no silent deletions)
+- [x] `review::tests::rev_tabs_show_their_file_counts`, `rev_review_opens_on_uncommitted`, `rev_picking_a_tab_shows_its_diff`, `rev_switching_session_keeps_the_tab_or_falls_back`, `rev_outside_git_selects_this_turn_and_disables_the_rest`, `rev_no_commits_lists_all_files_and_disables_against` and `rev_unrelated_history_disables_against` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 75 `rev_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
