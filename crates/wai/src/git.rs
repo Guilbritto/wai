@@ -1,7 +1,9 @@
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
+use crate::proc;
 use crate::review::diff::{BIG_FILE, Body, Listing, MAX_FILES, added_file, parse};
 use crate::source_control::rules::{Status, parse_status};
 
@@ -663,6 +665,49 @@ pub(crate) fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
 pub(crate) fn discard(root: &Path, tracked: &[String], untracked: &[String]) -> Result<(), String> {
     on_paths(root, &["restore", "--worktree"], tracked)?;
     on_paths(root, &["clean", "-f"], untracked)
+}
+
+/// Longest a commit may take: its hooks may run a build.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Runs `args` in `root` through `proc::run`, with `stdin`: Git's first error line on failure.
+fn run_with(
+    root: &Path,
+    args: &[&str],
+    timeout: Duration,
+    stdin: Option<&[u8]>,
+) -> Result<String, String> {
+    let mut cmd = command(root);
+    cmd.args(args);
+    let out = proc::run(cmd, timeout, stdin).map_err(|e| match e {
+        proc::RunError::Spawn(e) => format!("could not run git: {e}"),
+        proc::RunError::TimedOut => proc::timed_out(timeout),
+    })?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+    }
+    Err(first_error_line(&out.stderr, out.status))
+}
+
+/// Commits the staged files with `message`, running the repository's hooks. Blocking:
+/// background executor.
+#[allow(dead_code)] // ponytail: the Commit button calls it (Phase 5).
+pub(crate) fn commit(root: &Path, message: &str) -> Result<(), String> {
+    run_with(
+        root,
+        &["commit", "-F", "-"],
+        COMMIT_TIMEOUT,
+        Some(message.as_bytes()),
+    )
+    .map(drop)
+}
+
+/// Undoes `HEAD`, keeping its changes staged; returns its message.
+#[allow(dead_code)] // ponytail: Undo Last Commit calls it (Phase 5).
+pub(crate) fn undo_last(root: &Path) -> Result<String, String> {
+    let message = run(root, &["log", "-1", "--format=%B"])?;
+    run(root, &["reset", "--soft", "HEAD~1"])?;
+    Ok(message)
 }
 
 #[cfg(test)]
@@ -1613,5 +1658,90 @@ pub(crate) mod tests {
         let s = status(&root).unwrap();
         assert!(!file_of(&s, "a.txt").conflicted);
         assert_eq!(letters(&s, "a.txt"), (Some('M'), None));
+    }
+
+    /// Git's own identity answer would depend on the machine: this repository has none or one.
+    fn identity(root: &Path, set: bool) {
+        git(root, &["config", "user.useConfigOnly", "true"]);
+        git(root, &["config", "commit.gpgsign", "false"]);
+        if set {
+            git(root, &["config", "user.name", "wai"]);
+            git(root, &["config", "user.email", "wai@example.invalid"]);
+        }
+    }
+
+    #[cfg(unix)]
+    fn hook(root: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = root.join(".git/hooks/pre-commit");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cpr_commit_runs_hooks_and_takes_the_message() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        identity(&root, true);
+        hook(&root, "echo ran > hook-ran.txt");
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        git(&root, &["add", "a.txt"]);
+        let message = "feat: say \"hi\"\n\nBody line one.\nBody line two.";
+        commit(&root, message).unwrap();
+        assert_eq!(git(&root, &["log", "-1", "--format=%B"]), message);
+        assert!(
+            root.join("hook-ran.txt").exists(),
+            "the pre-commit hook ran"
+        );
+        assert_eq!(git(&root, &["rev-list", "--count", "HEAD"]), "2");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cpr_a_failing_hook_returns_its_first_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        identity(&root, true);
+        hook(
+            &root,
+            "echo 'lint failed: unused import' >&2\necho 'second line' >&2\nexit 1",
+        );
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        git(&root, &["add", "a.txt"]);
+        assert_eq!(
+            commit(&root, "feat: x").unwrap_err(),
+            "lint failed: unused import"
+        );
+        assert_eq!(git(&root, &["rev-list", "--count", "HEAD"]), "1");
+    }
+
+    #[test]
+    fn cpr_commit_without_identity_fails_with_gits_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        identity(&root, false);
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        git(&root, &["add", "a.txt"]);
+        let err = commit(&root, "feat: x").unwrap_err();
+        assert!(err.contains("identity unknown"), "{err}");
+        assert_eq!(git(&root, &["rev-list", "--count", "HEAD"]), "1");
+    }
+
+    #[test]
+    fn cpr_undo_last_keeps_changes_staged_and_returns_the_message() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &["feat"]);
+        let message = git(&root, &["log", "-1", "--format=%B"]);
+        let undone = undo_last(&root).unwrap();
+        assert_eq!(undone, message);
+        assert_eq!(undone, "feat");
+        assert_eq!(git(&root, &["rev-list", "--count", "HEAD"]), "1");
+        let s = status(&root).unwrap();
+        assert_eq!(letters(&s, "feat.txt"), (Some('A'), None));
+        assert_eq!(
+            std::fs::read_to_string(root.join("feat.txt")).unwrap(),
+            "feat"
+        );
     }
 }

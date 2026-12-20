@@ -230,9 +230,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `git::tests::cpr_commit_runs_hooks_and_takes_the_message`, `cpr_a_failing_hook_returns_its_first_line`, `cpr_commit_without_identity_fails_with_gits_error` and `cpr_undo_last_keeps_changes_staged_and_returns_the_message` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 26 `cpr_` tests pass (no silent deletions)
+- [x] `git::tests::cpr_commit_runs_hooks_and_takes_the_message`, `cpr_a_failing_hook_returns_its_first_line`, `cpr_commit_without_identity_fails_with_gits_error` and `cpr_undo_last_keeps_changes_staged_and_returns_the_message` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 26 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: quick
