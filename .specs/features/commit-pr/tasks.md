@@ -873,10 +873,10 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `sidebar::tests::cpr_active_row_reads_the_pr_subtitle`, `cpr_working_or_needs_you_keep_their_subtitle` and `cpr_done_row_reads_merged_or_closed` pass
-- [ ] The existing `sidebar::tests::` pass unchanged
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 191 `cpr_` tests pass (no silent deletions)
+- [x] `sidebar::tests::cpr_active_row_reads_the_pr_subtitle`, `cpr_working_or_needs_you_keep_their_subtitle` and `cpr_done_row_reads_merged_or_closed` pass
+- [x] The existing `sidebar::tests::` pass unchanged
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 191 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

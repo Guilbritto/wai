@@ -121,13 +121,24 @@ pub(crate) fn initials(title: &str) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Detail {
     Doing(String),
-    Edit { who: Option<String>, file: String },
-    Approval { who: Option<String>, title: String },
-    Question { who: Option<String>, text: String },
+    Edit {
+        who: Option<String>,
+        file: String,
+    },
+    Approval {
+        who: Option<String>,
+        title: String,
+    },
+    Question {
+        who: Option<String>,
+        text: String,
+    },
     Finished(usize),
     PlanWritten,
     MarkedDone,
     Until(String),
+    /// Where the session's pull request stands (`pr::row`).
+    Pr(String),
     Idle,
     Exited,
     Draft,
@@ -209,6 +220,20 @@ pub(crate) fn detail(m: &ChatModel, files: usize) -> Detail {
     }
 }
 
+/// The row's second line: an Active or Done session with a pull request reads where it stands
+/// (and a session snoozed until its checks finish); Working, Needs You and a timed snooze keep
+/// `status`.
+pub(crate) fn pr_line(status: &Detail, pr: Option<&wai_settings::PullRequest>) -> Detail {
+    match (status, pr) {
+        (
+            Detail::Idle | Detail::Finished(_) | Detail::PlanWritten | Detail::MarkedDone,
+            Some(pr),
+        ) => Detail::Pr(crate::pr::row(pr).subtitle),
+        (Detail::Until(_), Some(pr)) if pr.until_checks => Detail::Pr(crate::pr::row(pr).subtitle),
+        _ => status.clone(),
+    }
+}
+
 /// A row's status in plain words.
 pub(crate) fn words(detail: &Detail) -> String {
     let lead = |who: &Option<String>, wants: String| match who {
@@ -230,7 +255,7 @@ pub(crate) fn words(detail: &Detail) -> String {
         Detail::Finished(n) => format!("Finished, {n} files changed"),
         Detail::PlanWritten => "Plan written".into(),
         Detail::MarkedDone => "Marked as done".into(),
-        Detail::Until(text) => text.clone(),
+        Detail::Until(text) | Detail::Pr(text) => text.clone(),
         Detail::Idle => "Idle".into(),
         Detail::Exited => "Agent exited, restart to continue".into(),
         Detail::Draft => "Not started".into(),
@@ -1941,7 +1966,7 @@ impl Workspace {
         });
         let detail = line_two(
             ("open-detail", ix),
-            status.clone(),
+            pr_line(&status, s.pr.as_ref()),
             live_subagents(&s.model),
             cx,
         );
@@ -4648,6 +4673,88 @@ pub(crate) mod tests {
             Some("#3, merged")
         );
         assert_eq!(label(("open-pr-grey", 3usize), cx).as_deref(), Some("#4"));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_active_row_reads_the_pr_subtitle(cx: &mut TestAppContext) {
+        use wai_settings::{Check, CheckStatus, PrReview};
+        let (workspace, cx) = with_idle(5, cx);
+        let check = |status| Check {
+            name: "ci".into(),
+            status,
+            started: None,
+            finished: None,
+            link: String::new(),
+        };
+        link_pr(&workspace, 0, 10, |p| p.conflict = true, cx);
+        link_pr(
+            &workspace,
+            1,
+            11,
+            |p| p.checks = vec![check(CheckStatus::Failed)],
+            cx,
+        );
+        link_pr(
+            &workspace,
+            2,
+            12,
+            |p| p.review = PrReview::ChangesRequested { by: "ana".into() },
+            cx,
+        );
+        link_pr(
+            &workspace,
+            3,
+            13,
+            |p| p.checks = vec![check(CheckStatus::Running)],
+            cx,
+        );
+        link_pr(&workspace, 4, 14, |_| {}, cx);
+        let words: Vec<_> = (0..5).map(|ix| row_words(ix, cx)).collect();
+        assert_eq!(
+            words,
+            [
+                "Conflict on #10",
+                "Checks failed on #11",
+                "Changes requested on #12",
+                "Checks running on #13",
+                "Waiting on review"
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_working_or_needs_you_keep_their_subtitle(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(2, cx);
+        link_pr(&workspace, 0, 10, |p| p.conflict = true, cx);
+        link_pr(&workspace, 1, 11, |p| p.conflict = true, cx);
+        let session = |ix: usize, cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, _| w.sessions[ix].clone())
+        };
+        session(0, cx).update(cx, |s, cx| {
+            s.model.state = TurnState::Working;
+            cx.notify();
+        });
+        session(1, cx).update(cx, |s, cx| {
+            s.model.state = TurnState::Error("boom".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let (a, b) = (row_words(0, cx), row_words(1, cx));
+        assert_eq!(a, "Thinking…", "working keeps R-01's words");
+        assert_eq!(b, "Agent exited, restart to continue");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_done_row_reads_merged_or_closed(cx: &mut TestAppContext) {
+        use wai_settings::PrState;
+        let (workspace, cx) = with_idle(2, cx);
+        link_pr(&workspace, 0, 40, |p| p.state = PrState::Merged, cx);
+        link_pr(&workspace, 1, 41, |p| p.state = PrState::Closed, cx);
+        park(&workspace, 0, Lifecycle::Done, TurnState::Idle, cx);
+        park(&workspace, 1, Lifecycle::Done, TurnState::Idle, cx);
+        let mut words = vec![row_words(0, cx), row_words(1, cx)];
+        words.sort();
+        assert_eq!(words, ["Closed #41", "Merged in #40"]);
     }
 
     fn row_outlined(ix: usize, cx: &mut VisualTestContext) -> bool {
