@@ -972,7 +972,12 @@ impl ChatSession {
             && self.source_control.is_none()
         {
             let root = h.root.clone();
-            let sc = cx.new(|_| crate::source_control::SourceControl::new(root));
+            let owner = self.owner.clone();
+            let sc = cx.new(|_| {
+                let mut sc = crate::source_control::SourceControl::new(root);
+                sc.owner = owner;
+                sc
+            });
             sc.update(cx, |sc, cx| sc.refresh(cx));
             // A change of status redraws the inspector, which draws it.
             self._subscriptions

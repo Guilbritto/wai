@@ -734,7 +734,7 @@ impl Render for AgentsView {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
     use wai_settings::{AppState, Settings};
 
@@ -743,6 +743,7 @@ mod tests {
     use crate::sidebar::SidebarTab;
     use wai_agent::SubagentState;
 
+    use crate::workspace::Pane;
     use crate::workspace::Workspace;
     use crate::workspace::tests::{click, fake_settings, open, open_at, start_now, wait_until};
 
@@ -1371,5 +1372,256 @@ mod tests {
             sc_label("sc-group-Changes-count", cx).as_deref(),
             Some("305")
         );
+    }
+
+    /// The row of `path` in `group`, and whether it is drawn.
+    fn sc_row(group: &str, path: &str) -> String {
+        format!("sc-row-{group}-{path}")
+    }
+
+    fn sc_found(id: &str, cx: &mut VisualTestContext) -> bool {
+        found(gpui_kit::SharedString::from(id.to_string()), cx)
+    }
+
+    /// A button of the section: drawn, and not transparent.
+    fn sc_visible(id: &str, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window
+                .try_find(gpui_kit::SharedString::from(id.to_string()))
+                .is_some_and(|b| b.visible())
+        })
+    }
+
+    fn sc_hover(id: &str, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.hover(gpui_kit::SharedString::from(id.to_string()), cx));
+    }
+
+    fn sc_unhover(cx: &mut VisualTestContext) {
+        cx.simulate_mouse_move(
+            gpui_kit::point(px(0.), px(0.)),
+            None,
+            gpui_kit::Modifiers::none(),
+        );
+    }
+
+    /// Presses a button of the section with the pointer on it.
+    fn sc_press(id: &str, cx: &mut VisualTestContext) {
+        let id = gpui_kit::SharedString::from(id.to_string());
+        let at = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(id.clone()).bounds().center()
+        });
+        cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+        click(id, cx);
+    }
+
+    /// Tab until `id` has the focus; whether it did.
+    fn sc_tab_to(id: &str, cx: &mut VisualTestContext) -> bool {
+        let id = gpui_kit::SharedString::from(id.to_string());
+        for _ in 0..300 {
+            let focused = cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.try_find(id.clone()).and_then(|b| b.focused())
+            });
+            if focused == Some(true) {
+                return true;
+            }
+            cx.simulate_keystrokes("tab");
+        }
+        false
+    }
+
+    fn sc_status(repo: &std::path::Path) -> String {
+        crate::git::tests::git(repo, &["status", "--porcelain"])
+    }
+
+    #[gpui_kit::test]
+    fn cpr_changes_row_shows_discard_and_stage_on_hover_and_focus(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        let row = sc_row("Changes", "src/lib.rs");
+        let (discard, stage) = (format!("{row}-discard"), format!("{row}-stage"));
+        assert!(
+            !sc_visible(&discard, cx) && !sc_visible(&stage, cx),
+            "hidden"
+        );
+        sc_hover(&row, cx);
+        assert!(
+            sc_visible(&discard, cx) && sc_visible(&stage, cx),
+            "hovered"
+        );
+        assert_eq!(
+            sc_label(&discard, cx).as_deref(),
+            Some("Discard changes\u{2026}")
+        );
+        assert_eq!(sc_label(&stage, cx).as_deref(), Some("Stage"));
+        sc_unhover(cx);
+        assert!(!sc_visible(&stage, cx));
+        assert!(sc_tab_to(&stage, cx), "Tab reaches Stage");
+        assert!(sc_visible(&stage, cx), "shown while focused");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_staged_row_shows_unstage_on_hover_and_focus(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        let row = sc_row("Staged", "src/new.rs");
+        let unstage = format!("{row}-unstage");
+        assert!(!sc_visible(&unstage, cx), "hidden");
+        sc_hover(&row, cx);
+        assert!(sc_visible(&unstage, cx), "hovered");
+        assert_eq!(sc_label(&unstage, cx).as_deref(), Some("Unstage"));
+        assert!(!sc_found(&format!("{row}-stage"), cx));
+        sc_unhover(cx);
+        assert!(sc_tab_to(&unstage, cx), "Tab reaches Unstage");
+        assert!(sc_visible(&unstage, cx), "shown while focused");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_stage_click_moves_the_row(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        sc_press(&format!("{}-stage", sc_row("Changes", "src/lib.rs")), cx);
+        wait_until(cx, "the row in Staged", |cx| {
+            sc_found(&sc_row("Staged", "src/lib.rs"), cx)
+        });
+        assert!(!sc_found(&sc_row("Changes", "src/lib.rs"), cx));
+        assert!(sc_status(&repo).contains("M  src/lib.rs"));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_unstage_click_moves_the_row(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        sc_press(&format!("{}-unstage", sc_row("Staged", "src/new.rs")), cx);
+        wait_until(cx, "the row in Changes", |cx| {
+            sc_found(&sc_row("Changes", "src/new.rs"), cx)
+        });
+        assert!(!sc_found(&sc_row("Staged", "src/new.rs"), cx));
+        assert_eq!(
+            std::fs::read_to_string(repo.join("src/new.rs")).unwrap(),
+            "a\nb\nc\n",
+            "the changes stay in the file"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_stage_all_stages_untracked_too(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        sc_press("sc-group-Changes-stage-all", cx);
+        wait_until(cx, "Changes empty", |cx| {
+            sc_found("sc-group-Changes-empty", cx)
+        });
+        let status = sc_status(&repo);
+        assert!(!status.contains("??") && !status.contains(" M"), "{status}");
+        assert!(sc_found(&sc_row("Staged", "notes.md"), cx));
+        assert!(sc_found(&sc_row("Staged", "src/lib.rs"), cx));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_unstage_all_keeps_the_changes(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        sc_press("sc-group-Staged-unstage-all", cx);
+        wait_until(cx, "Staged empty", |cx| {
+            sc_found("sc-group-Staged-empty", cx)
+        });
+        assert!(!sc_status(&repo).contains("A  "));
+        assert!(repo.join("src/new.rs").exists());
+        assert!(sc_found(&sc_row("Changes", "src/new.rs"), cx));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_clicking_a_row_opens_review_at_the_file(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (workspace, _s, _sc, cx) = in_repo(&repo, cx);
+        click(sc_row("Changes", "src/lib.rs"), cx);
+        let reviewing = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, _| {
+                w.panes.iter().any(|p| matches!(p, Pane::Review(_)))
+            })
+        };
+        wait_until(cx, "Review", |cx| reviewing(cx));
+        let top = |label: &str, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window
+                    .try_find_by_label(label)
+                    .map(|header| header.bounds().top())
+            })
+        };
+        wait_until(cx, "the file's header", |cx| {
+            top("src/lib.rs", cx).is_some()
+        });
+        let tab = cx.update(|window, cx| window.find("review-tab-uncommitted").selected());
+        assert_eq!(tab, Some(true), "the Uncommitted tab");
+        let tabs = cx.update(|window, _| window.find("review-tab-uncommitted").bounds());
+        // At the top of the list, right under the tabs; below them it would be a later card.
+        let file = top("src/lib.rs", cx).unwrap();
+        assert!(file - tabs.bottom() < px(40.), "{file:?} {tabs:?}");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_conflicts_group_sits_above_staged_and_staging_resolves(cx: &mut TestAppContext) {
+        use crate::git::tests::{git, repo_with};
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_with(&tmp.path().join("repo"), &[]);
+        git(&repo, &["checkout", "-b", "other"]);
+        std::fs::write(repo.join("a.txt"), "other").unwrap();
+        git(&repo, &["commit", "-am", "other"]);
+        git(&repo, &["checkout", "main"]);
+        std::fs::write(repo.join("a.txt"), "main").unwrap();
+        git(&repo, &["commit", "-am", "main"]);
+        let merge = std::process::Command::new("git")
+            .current_dir(&repo)
+            .args([
+                "-c",
+                "user.name=wai",
+                "-c",
+                "user.email=wai@example.invalid",
+            ])
+            .args(["merge", "other"])
+            .output()
+            .unwrap();
+        assert!(!merge.status.success());
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        let top = |id: &str, cx: &mut VisualTestContext| {
+            let id = gpui_kit::SharedString::from(id.to_string());
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(id).bounds().top()
+            })
+        };
+        let (conflicts, staged) = (
+            top("sc-group-Conflicts-name", cx),
+            top("sc-group-Staged-name", cx),
+        );
+        assert!(conflicts < staged, "{conflicts:?} {staged:?}");
+        assert_eq!(
+            sc_label("sc-row-Conflicts-a.txt-letter", cx).as_deref(),
+            Some("C")
+        );
+        sc_press(&format!("{}-stage", sc_row("Conflicts", "a.txt")), cx);
+        wait_until(cx, "the conflict resolved", |cx| {
+            !sc_found("sc-group-Conflicts-name", cx)
+        });
+        assert!(sc_found(&sc_row("Staged", "a.txt"), cx));
     }
 }

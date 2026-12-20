@@ -346,7 +346,8 @@ pub(crate) fn status_letters(folder: &Path) -> std::collections::HashMap<PathBuf
     let Ok(top) = wai_settings::try_canonical(Path::new(&top)) else {
         return Default::default();
     };
-    let Ok(out) = command(&top)
+    // Reading must not rewrite the index: that wakes the watcher, which reads again.
+    let Ok(out) = review_command(&top)
         .args(["status", "--porcelain=v1", "-z"])
         .output()
     else {
@@ -643,13 +644,11 @@ fn on_paths(root: &Path, args: &[&str], paths: &[String]) -> Result<(), String> 
 }
 
 /// Stages every change to `paths`: new files, deletions, and the resolution of a conflict.
-#[allow(dead_code)] // ponytail: the inspector's rows call it (Phase 5).
 pub(crate) fn stage(root: &Path, paths: &[String]) -> Result<(), String> {
     on_paths(root, &["add", "-A"], paths)
 }
 
 /// Takes `paths` out of the index, keeping their changes in the files.
-#[allow(dead_code)] // ponytail: the inspector's rows call it (Phase 5).
 pub(crate) fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
     if has_head(root) {
         on_paths(root, &["restore", "--staged"], paths)

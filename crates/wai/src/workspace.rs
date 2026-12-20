@@ -1655,6 +1655,9 @@ impl Workspace {
         let processing = self.settings.conversation.processing;
         let owner = cx.weak_entity();
         session.update(cx, |s, cx| {
+            if let Some(sc) = &s.source_control {
+                sc.update(cx, |sc, _| sc.owner = Some(owner.clone()));
+            }
             s.owner = Some(owner);
             s.set_processing(processing, cx)
         });
@@ -3295,7 +3298,6 @@ impl Workspace {
     }
 
     /// Review on its Uncommitted tab with `file` at the top (SC-21).
-    #[allow(dead_code)] // ponytail: Phase 5's file rows call it.
     pub(crate) fn open_review_at(
         &mut self,
         file: &str,

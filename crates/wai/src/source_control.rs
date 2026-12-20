@@ -7,7 +7,7 @@ mod view;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, Task};
+use gpui_kit::{AppContext as _, Context, Task, WeakEntity};
 
 use crate::git;
 use rules::Status;
@@ -22,6 +22,8 @@ pub(crate) struct SourceControl {
     pub(crate) status: Option<Status>,
     /// The first line of what the last failed Git command said, until the next action.
     pub(crate) error: Option<String>,
+    /// The workspace that holds the session: a row opens Review through it.
+    pub(crate) owner: Option<WeakEntity<crate::workspace::Workspace>>,
     running: bool,
     pending: bool,
     settling: Option<Task<()>>,
@@ -37,6 +39,7 @@ impl SourceControl {
             root,
             status: None,
             error: None,
+            owner: None,
             running: false,
             pending: false,
             settling: None,
@@ -94,6 +97,20 @@ impl SourceControl {
             })
             .ok();
         }));
+    }
+
+    /// Paths of the files `pick` keeps, past a group's 300 rows too.
+    pub(crate) fn paths(&self, pick: impl Fn(&rules::File) -> bool) -> Vec<String> {
+        let files = self.status.iter().flat_map(|s| s.files.iter());
+        files.filter(|f| pick(f)).map(|f| f.path.clone()).collect()
+    }
+
+    pub(crate) fn stage(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        self.act(move |root| git::stage(root, &paths), cx);
+    }
+
+    pub(crate) fn unstage(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        self.act(move |root| git::unstage(root, &paths), cx);
     }
 
     /// Runs `work` in the repository off the UI thread, then reads the status again. A failure

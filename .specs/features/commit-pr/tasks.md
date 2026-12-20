@@ -572,9 +572,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `agents_view::tests::cpr_changes_row_shows_discard_and_stage_on_hover_and_focus`, `cpr_staged_row_shows_unstage_on_hover_and_focus`, `cpr_stage_click_moves_the_row`, `cpr_unstage_click_moves_the_row`, `cpr_stage_all_stages_untracked_too`, `cpr_unstage_all_keeps_the_changes`, `cpr_clicking_a_row_opens_review_at_the_file` and `cpr_conflicts_group_sits_above_staged_and_staging_resolves` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 129 `cpr_` tests pass (no silent deletions)
+- [x] `agents_view::tests::cpr_changes_row_shows_discard_and_stage_on_hover_and_focus`, `cpr_staged_row_shows_unstage_on_hover_and_focus`, `cpr_stage_click_moves_the_row`, `cpr_unstage_click_moves_the_row`, `cpr_stage_all_stages_untracked_too`, `cpr_unstage_all_keeps_the_changes`, `cpr_clicking_a_row_opens_review_at_the_file` and `cpr_conflicts_group_sits_above_staged_and_staging_resolves` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 129 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

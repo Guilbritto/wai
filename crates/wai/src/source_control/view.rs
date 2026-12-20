@@ -1,13 +1,14 @@
 //! The Source Control section's body: the branch line and the groups of files.
 
 use gpui_kit::assets::IconName as Lucide;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::SourceControl;
-use super::rules::{self, Group, Row};
+use super::rules::{self, Group, GroupKind, Row};
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::files::file_mark;
@@ -53,12 +54,13 @@ impl Render for SourceControl {
             );
         let groups = rules::groups(status)
             .into_iter()
-            .map(|group| group_view(group, cx));
+            .map(|group| group_view(group, cx))
+            .collect::<Vec<_>>();
         v_flex().child(branch).children(groups).into_any_element()
     }
 }
 
-fn group_view(group: Group, cx: &App) -> Stateful<Div> {
+fn group_view(group: Group, cx: &mut Context<SourceControl>) -> Stateful<Div> {
     let id = format!("sc-group-{}", group.title);
     let heading = h_flex()
         .h(px(24.))
@@ -82,8 +84,11 @@ fn group_view(group: Group, cx: &App) -> Stateful<Div> {
                 .text_color(aurora::nevoa(cx))
                 .child(group.count.to_string()),
         )
-        .child(div().flex_1());
-    let rows = group.rows.iter().map(|row| row_view(&group, row, cx));
+        .child(div().flex_1())
+        .children(heading_actions(&group, &id, cx));
+    let rows: Vec<_> = (group.rows.iter())
+        .map(|row| row_view(&group, row, cx))
+        .collect();
     let empty = group.empty.filter(|_| group.rows.is_empty()).map(|text| {
         div()
             .id(format!("{id}-empty"))
@@ -113,7 +118,7 @@ fn group_view(group: Group, cx: &App) -> Stateful<Div> {
         .children(more)
 }
 
-fn row_view(group: &Group, row: &Row, cx: &App) -> Stateful<Div> {
+fn row_view(group: &Group, row: &Row, cx: &mut Context<SourceControl>) -> impl IntoElement + use<> {
     let id = format!("sc-row-{}-{}", group.title, row.path);
     let muted = aurora::nevoa(cx);
     let letter_ink = match row.letter {
@@ -143,8 +148,20 @@ fn row_view(group: &Group, row: &Row, cx: &App) -> Stateful<Div> {
                 .text_color(aurora::erro(cx))
                 .child(format!("\u{2212}{}", row.removed)),
         );
+    let open = row.path.clone();
+    let actions = row_actions(group.kind, &id, row, cx);
     h_flex()
         .id(id.clone())
+        .test_support()
+        .group(ROW_GROUP)
+        .relative()
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, window, cx| {
+            let owner = this.owner.as_ref().and_then(|o| o.upgrade());
+            if let Some(owner) = owner {
+                owner.update(cx, |w, cx| w.open_review_at(&open, window, cx));
+            }
+        }))
         .min_h(px(26.))
         .px_1()
         .mx(px(-4.))
@@ -191,4 +208,95 @@ fn row_view(group: &Group, row: &Row, cx: &App) -> Stateful<Div> {
                 .text_color(letter_ink)
                 .child(row.letter.to_string()),
         )
+        .child(actions)
+}
+
+/// The group the rows' hover actions follow.
+const ROW_GROUP: &str = "sc-row";
+
+/// A row's hover actions: at its right end, shown while the row is hovered or one has focus.
+fn row_actions(
+    kind: GroupKind,
+    id: &str,
+    row: &Row,
+    cx: &mut Context<SourceControl>,
+) -> gpui_kit::AnyElement {
+    let button = |suffix: &str, icon: Lucide, tip: &'static str| {
+        Button::new(format!("{id}-{suffix}"))
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .tooltip(tip)
+            .accessibility_label(tip)
+            .opacity(0.)
+            .group_hover(ROW_GROUP, |style| style.opacity(1.))
+            .focus_visible(|style| style.opacity(1.))
+    };
+    let path = row.path.clone();
+    let stage = button("stage", Lucide::Plus, "Stage").on_click(cx.listener({
+        let path = path.clone();
+        move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.stage(vec![path.clone()], cx);
+        }
+    }));
+    let unstage =
+        button("unstage", Lucide::Minus, "Unstage").on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.unstage(vec![path.clone()], cx);
+        }));
+    let discard = button("discard", Lucide::Undo2, "Discard changes\u{2026}");
+    let fill = aurora::vidro(cx);
+    h_flex()
+        .absolute()
+        .top(px(2.))
+        .right(px(4.))
+        .gap(px(2.))
+        .rounded(px(6.))
+        .group_hover(ROW_GROUP, |style| style.bg(fill))
+        .children(match kind {
+            GroupKind::Changes => vec![discard.into_any_element(), stage.into_any_element()],
+            GroupKind::Staged => vec![unstage.into_any_element()],
+            GroupKind::Conflicts => vec![stage.into_any_element()],
+        })
+        .into_any_element()
+}
+
+/// A heading's buttons: Unstage all, or Discard all and Stage all.
+fn heading_actions(
+    group: &Group,
+    id: &str,
+    cx: &mut Context<SourceControl>,
+) -> Vec<gpui_kit::AnyElement> {
+    let button = |suffix: &str, icon: Lucide, tip: &'static str| {
+        Button::new(format!("{id}-{suffix}"))
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .tooltip(tip)
+            .accessibility_label(tip)
+    };
+    if group.count == 0 {
+        return Vec::new();
+    }
+    match group.kind {
+        GroupKind::Conflicts => Vec::new(),
+        GroupKind::Staged => vec![
+            button("unstage-all", Lucide::Minus, "Unstage all")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let paths = this.paths(|f| f.staged.is_some());
+                    this.unstage(paths, cx);
+                }))
+                .into_any_element(),
+        ],
+        GroupKind::Changes => vec![
+            button("discard-all", Lucide::Undo2, "Discard all\u{2026}").into_any_element(),
+            button("stage-all", Lucide::Plus, "Stage all")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let paths = this.paths(|f| f.unstaged.is_some());
+                    this.stage(paths, cx);
+                }))
+                .into_any_element(),
+        ],
+    }
 }
