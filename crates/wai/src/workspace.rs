@@ -3251,6 +3251,20 @@ impl Workspace {
         review
     }
 
+    /// Review on its Uncommitted tab with `file` at the top (SC-21).
+    #[allow(dead_code)] // ponytail: Phase 5's file rows call it.
+    pub(crate) fn open_review_at(
+        &mut self,
+        file: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let review = self.open_review(window, cx);
+        review.update(cx, |r, cx| {
+            r.show(crate::review::diff::Tab::Uncommitted, file, cx)
+        });
+    }
+
     /// ⌥⌘I: the DevTools of the focused browser, or of the focused session's shown browser.
     fn toggle_devtools(&mut self, _: &ToggleDevTools, window: &mut Window, cx: &mut Context<Self>) {
         let browser = match &self.panes[self.focused_pane] {

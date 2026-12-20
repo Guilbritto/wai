@@ -510,10 +510,10 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `review::tests::cpr_show_picks_the_tab_and_puts_the_file_on_top` passes
-- [ ] The existing `review::tests::rev_` tests pass unchanged
-- [ ] Gate check passes: `Run wai`, then the `**Build**` line (end of Phase 4)
-- [ ] Test count: 111 `cpr_` tests pass (no silent deletions)
+- [x] `review::tests::cpr_show_picks_the_tab_and_puts_the_file_on_top` passes
+- [x] The existing `review::tests::rev_` tests pass unchanged
+- [x] Gate check passes: `Run wai`, then the `**Build**` line (end of Phase 4)
+- [x] Test count: 111 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: build

@@ -573,6 +573,8 @@ pub(crate) struct ReviewPane {
     held: Option<Found>,
     /// Follows the session's comments.
     watching: Option<Subscription>,
+    /// The file `show` asked for, until its card sits on top.
+    top: Option<String>,
 }
 
 /// A drag over the line numbers of one file.
@@ -618,6 +620,7 @@ impl ReviewPane {
             open_box: None,
             held: None,
             watching: None,
+            top: None,
         };
         pane.watch(cx);
         pane.run(cx);
@@ -1021,7 +1024,35 @@ impl ReviewPane {
         self.tab = tab;
         self.listings[slot(found.tab)] = Some(listing);
         self.relayout(same_tab, cx);
+        self.scroll_top();
         cx.notify();
+    }
+
+    /// Picks `tab` and puts `file`'s card (relative to the repository) on top, once it loads.
+    #[cfg_attr(not(test), allow(dead_code))] // ponytail: Phase 5's file rows call it.
+    pub(crate) fn show(&mut self, tab: Tab, file: &str, cx: &mut Context<Self>) {
+        self.pick(tab, cx);
+        self.top = Some(file.to_string());
+        self.scroll_top();
+        cx.notify();
+    }
+
+    fn scroll_top(&mut self) {
+        let Some(file) = &self.top else { return };
+        let Some(Ok(listing)) = &self.listings[slot(self.tab)] else {
+            return;
+        };
+        let at = self
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Header(i) if listing.files[*i].path == *file));
+        if let Some(item_ix) = at {
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: px(0.),
+            });
+            self.top = None;
+        }
     }
 
     fn pick(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -1705,6 +1736,26 @@ mod tests {
 
     fn file(name: &str, text: &str) -> (String, Vec<u8>) {
         (name.to_string(), text.as_bytes().to_vec())
+    }
+
+    #[gpui_kit::test]
+    fn cpr_show_picks_the_tab_and_puts_the_file_on_top(cx: &mut TestAppContext) {
+        // Tall cards: a short list cannot scroll its last files to the top.
+        let text: String = (0..80).map(|n| format!("line {n}\n")).collect();
+        let files: Vec<_> = (0..8).map(|n| file(&format!("f{n}.txt"), &text)).collect();
+        let (pane, _repo, cx) = untracked(&files, cx);
+        see("f0.txt", cx);
+        pane.update(cx, |p, cx| p.pick(super::Tab::ThisTurn, cx));
+        pane.update(cx, |p, cx| p.show(super::Tab::Uncommitted, "f5.txt", cx));
+        wait_until(cx, "the file on top", |cx| {
+            pane.read_with(cx, |p, _| {
+                let at = p.list.logical_scroll_top().item_ix;
+                p.tab == super::Tab::Uncommitted
+                    && matches!(p.items.get(at), Some(Item::Header(i))
+                        if matches!(&p.listings[super::slot(super::Tab::Uncommitted)],
+                            Some(Ok(l)) if l.files[*i].path == "f5.txt"))
+            })
+        });
     }
 
     #[gpui_kit::test]
