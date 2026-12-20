@@ -715,17 +715,14 @@ pub(crate) fn undo_last(root: &Path) -> Result<String, String> {
 }
 
 /// Longest a push, pull or fetch may run before it is stopped.
-#[allow(dead_code)] // ponytail: Source Control's network actions pass it (Phase 5).
 pub(crate) const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Sends the branch to its upstream.
-#[allow(dead_code)] // ponytail: the Push button calls it (Phase 5).
 pub(crate) fn push(root: &Path, timeout: Duration) -> Result<(), String> {
     run_with(root, &["push"], timeout, None).map(drop)
 }
 
 /// Sends `HEAD` to `origin` and makes that its upstream.
-#[allow(dead_code)] // ponytail: the Publish Branch button calls it (Phase 5).
 pub(crate) fn publish(root: &Path, timeout: Duration) -> Result<(), String> {
     run_with(
         root,

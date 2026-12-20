@@ -364,29 +364,105 @@ impl SourceControl {
                 let paths = self.paths(|_| true);
                 self.stage(paths, cx);
             }
-            // ponytail: Push, Publish and Pull are wired with the remote actions; Create PR with Phase 6.
+            rules::Action::Push => self.push(cx),
+            rules::Action::Publish => self.publish(cx),
+            // ponytail: Pull is wired with the other remote actions; Create PR with Phase 6.
             _ => {}
         }
+    }
+
+    /// Does what the menu's `item` says, when it is enabled.
+    pub(crate) fn pick(
+        &mut self,
+        item: rules::MenuAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let enabled = self.facts(cx).is_some_and(|facts| {
+            let items = rules::menu(&facts).into_iter().flat_map(|g| g.items);
+            items.into_iter().any(|i| i.action == item && i.enabled)
+        });
+        if !enabled {
+            return;
+        }
+        match item {
+            rules::MenuAction::Commit => self.commit(window, cx),
+            // ponytail: the pull request step belongs to Phase 6; until then the chain ends at the push.
+            rules::MenuAction::CommitPush | rules::MenuAction::CommitPushPr => {
+                self.commit_and_push(window, cx)
+            }
+            rules::MenuAction::Push => self.push_or_publish(cx),
+            _ => {}
+        }
+    }
+
+    fn has_upstream(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| s.upstream.is_some())
+    }
+
+    fn push_or_publish(&mut self, cx: &mut Context<Self>) {
+        if self.has_upstream() {
+            self.push(cx)
+        } else {
+            self.publish(cx)
+        }
+    }
+
+    fn push(&mut self, cx: &mut Context<Self>) {
+        self.act(
+            "Pushing\u{2026}",
+            |root| git::push(root, git::NETWORK_TIMEOUT),
+            cx,
+        );
+    }
+
+    fn publish(&mut self, cx: &mut Context<Self>) {
+        self.act(
+            "Publishing\u{2026}",
+            |root| git::publish(root, git::NETWORK_TIMEOUT),
+            cx,
+        );
     }
 
     /// Commits the staged files with the box's message, running the repository's hooks. The box
     /// empties on success and keeps its text on a failure.
     pub(crate) fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(input) = self.message.clone() else {
-            return;
-        };
         let ready = self.facts(cx).map(|f| rules::primary(&f));
         if !ready.is_some_and(|p| p.enabled && p.action == rules::Action::Commit) {
             return;
         }
+        self.commit_then(false, window, cx);
+    }
+
+    /// Commit, then push or publish; a failed step stops the rest.
+    fn commit_and_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_then(true, window, cx);
+    }
+
+    fn commit_then(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.message.clone() else {
+            return;
+        };
         let message = input.read(cx).value().trim().to_string();
+        let publish = !self.has_upstream();
         let root = self.root.clone();
         self.begin("Committing\u{2026}", cx);
-        let done = cx.background_spawn(async move { git::commit(&root, &message) });
+        // The box empties once the commit is made, whatever the push does after it.
+        let made = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = made.clone();
+        let done = cx.background_spawn(async move {
+            git::commit(&root, &message)?;
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            match (push, publish) {
+                (false, _) => Ok(()),
+                (true, false) => git::push(&root, git::NETWORK_TIMEOUT),
+                (true, true) => git::publish(&root, git::NETWORK_TIMEOUT),
+            }
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = done.await;
             this.update_in(cx, |this, window, cx| {
-                if result.is_ok() {
+                if made.load(std::sync::atomic::Ordering::SeqCst) {
                     input.update(cx, |i, cx| i.set_value("", window, cx));
                 }
                 this.finish(result, cx);

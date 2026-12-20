@@ -653,9 +653,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `agents_view::tests::cpr_chevron_opens_the_menu`, `cpr_commit_and_push_commits_then_publishes`, `cpr_failed_chain_step_stops_the_rest` and `cpr_escape_or_outside_click_closes_the_menu` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 150 `cpr_` tests pass (no silent deletions)
+- [x] `agents_view::tests::cpr_chevron_opens_the_menu`, `cpr_commit_and_push_commits_then_publishes`, `cpr_failed_chain_step_stops_the_rest` and `cpr_escape_or_outside_click_closes_the_menu` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 150 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

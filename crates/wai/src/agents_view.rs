@@ -1991,6 +1991,146 @@ mod tests {
         assert_eq!(log, "feat: second\nfeat: first");
     }
 
+    /// Opens the chevron's menu.
+    fn sc_open_menu(cx: &mut VisualTestContext) {
+        sc_press("popup", cx);
+    }
+
+    /// Picks the menu item named `label`.
+    fn sc_pick(label: &str, cx: &mut VisualTestContext) {
+        let at = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window
+                .find(gpui_kit::SharedString::from(format!("sc-menu-{label}")))
+                .bounds()
+                .center()
+        });
+        cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+        cx.simulate_click(at, gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    /// `repo` with an empty bare `origin` next to it.
+    fn add_origin(repo: &std::path::Path) -> std::path::PathBuf {
+        let bare = repo.parent().unwrap().join("origin.git");
+        crate::git::tests::git(
+            repo.parent().unwrap(),
+            &["init", "--bare", "-b", "main", bare.to_str().unwrap()],
+        );
+        crate::git::tests::git(repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        bare
+    }
+
+    #[gpui_kit::test]
+    fn cpr_chevron_opens_the_menu(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        sc_set_message(&sc, "feat: x", cx);
+        assert!(!sc_found("sc-menu-Commit", cx), "closed until opened");
+        sc_open_menu(cx);
+        for label in [
+            "Commit",
+            "Commit & Push",
+            "Commit, Push & Create PR",
+            "Push",
+            "Pull",
+            "Fetch",
+            "Undo Last Commit",
+        ] {
+            assert!(sc_found(&format!("sc-menu-{label}"), cx), "{label}");
+        }
+        let note = |label: &str, cx: &mut VisualTestContext| {
+            sc_label(&format!("sc-menu-{label}-note"), cx)
+        };
+        assert_eq!(note("Pull", cx).as_deref(), Some("Nothing to pull"));
+        assert_eq!(
+            note("Push", cx).as_deref(),
+            Some("Add a remote named origin to publish")
+        );
+        assert_eq!(note("Commit", cx), None, "Commit is enabled");
+        let named = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window
+                .find_all_by_label("More commit and remote actions")
+                .len()
+        });
+        assert!(named > 0, "the chevron is named");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_commit_and_push_commits_then_publishes(cx: &mut TestAppContext) {
+        use crate::git::tests::git;
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = committing_repo(&tmp.path().join("repo"), "exit 0");
+        let bare = add_origin(&repo);
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        sc_set_message(&sc, "feat: add new.rs", cx);
+        sc_open_menu(cx);
+        sc_pick("Commit & Push", cx);
+        wait_until(cx, "the publish", |cx| sc_ahead(cx) == "0 ahead, 0 behind");
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+        assert_eq!(git(&bare, &["rev-parse", "main"]), head);
+        assert_eq!(
+            git(&repo, &["log", "-1", "--format=%s"]),
+            "feat: add new.rs"
+        );
+        assert_eq!(
+            git(&repo, &["rev-parse", "--abbrev-ref", "@{u}"]),
+            "origin/main"
+        );
+        assert_eq!(sc_message(&sc, cx), "");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_failed_chain_step_stops_the_rest(cx: &mut TestAppContext) {
+        use crate::git::tests::git;
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = committing_repo(&tmp.path().join("repo"), "echo 'hook says no' >&2; exit 1");
+        let bare = add_origin(&repo);
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        sc_set_message(&sc, "feat: add new.rs", cx);
+        sc_open_menu(cx);
+        sc_pick("Commit & Push", cx);
+        wait_until(cx, "the failure", |cx| {
+            sc_label("sc-hint", cx).as_deref() == Some("hook says no")
+        });
+        assert_eq!(git(&bare, &["branch", "--list"]), "", "nothing was pushed");
+        assert_eq!(sc_ahead(cx), "2 ahead, 0 behind");
+        assert_eq!(sc_message(&sc, cx), "feat: add new.rs");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_escape_or_outside_click_closes_the_menu(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        sc_open_menu(cx);
+        assert!(sc_found("sc-menu-Fetch", cx));
+        cx.update(|window, cx| window.press("escape", cx));
+        cx.run_until_parked();
+        assert!(!sc_found("sc-menu-Fetch", cx), "Escape closes it");
+        sc_open_menu(cx);
+        assert!(sc_found("sc-menu-Fetch", cx));
+        let outside = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("sc-branch").bounds().center()
+        });
+        cx.simulate_click(outside, gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+        assert!(!sc_found("sc-menu-Fetch", cx), "a click outside closes it");
+    }
+
     #[cfg(unix)]
     #[gpui_kit::test]
     fn cpr_successful_commit_empties_box_and_grows_ahead(cx: &mut TestAppContext) {

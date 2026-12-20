@@ -3,6 +3,7 @@
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::input::Textarea;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
@@ -59,9 +60,11 @@ impl Render for SourceControl {
             .map(|group| group_view(group, cx))
             .collect::<Vec<_>>();
         let message = message_view(self, window, cx);
-        let primary = self.facts(cx).map(|facts| rules::primary(&facts));
+        let facts = self.facts(cx);
+        let primary = facts.as_ref().map(rules::primary);
+        let menu = facts.as_ref().map(rules::menu).unwrap_or_default();
         let hint = hint_view(self, primary.as_ref(), cx);
-        let split = primary.map(|p| primary_view(p, cx));
+        let split = primary.map(|p| primary_view(p, &menu, cx));
         v_flex()
             .child(branch)
             .child(message)
@@ -155,6 +158,7 @@ fn hint_view(
 /// The split button: the primary action, with a spinner and the action's label while it runs.
 fn primary_view(
     primary: rules::Primary,
+    groups: &[rules::MenuGroup],
     cx: &mut Context<SourceControl>,
 ) -> impl IntoElement + use<> {
     let action = primary.action;
@@ -180,8 +184,57 @@ fn primary_view(
                 })
                 .child(label),
         );
+    let this = cx.entity().downgrade();
+    let groups = groups.to_vec();
+    let (ink, note) = (aurora::tinta(cx), aurora::nevoa(cx));
     DropdownButton::new("sc-split")
         .button(button)
+        .menu_accessibility_label("More commit and remote actions")
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu;
+            for (ix, group) in groups.iter().enumerate() {
+                if ix > 0 {
+                    menu = menu.separator();
+                }
+                for item in &group.items {
+                    let (label, hint, action) = (item.label, item.note, item.action);
+                    let this = this.clone();
+                    let entry = PopupMenuItem::element(move |_, _| {
+                        h_flex()
+                            .w_full()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .id(format!("sc-menu-{label}"))
+                                    .test_support()
+                                    .aria_label(label)
+                                    .flex_1()
+                                    .text_color(ink)
+                                    .child(label),
+                            )
+                            .when_some(hint, |row, hint| {
+                                row.child(
+                                    div()
+                                        .id(format!("sc-menu-{label}-note"))
+                                        .test_support()
+                                        .aria_label(hint)
+                                        .text_size(px(11.))
+                                        .opacity(0.7)
+                                        .text_color(note)
+                                        .child(hint),
+                                )
+                            })
+                    })
+                    .disabled(!item.enabled)
+                    .on_click(move |_, window, cx| {
+                        this.update(cx, |this, cx| this.pick(action, window, cx))
+                            .ok();
+                    });
+                    menu = menu.item(entry);
+                }
+            }
+            menu
+        })
         .w_full()
         .mt_2()
 }
