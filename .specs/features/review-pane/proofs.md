@@ -1,14 +1,14 @@
 # review-pane proofs
 
-**HEAD**: 58ca565
+**HEAD**: 239ecc3
 **Tree**: clean
 **Shell**: /bin/sh
-**Result**: 81 pass, 2 fail
+**Result**: 83 pass, 0 fail
 
 | Check | Proof | Result |
 | --- | --- | --- |
-| C1 | `browser captures/r04-review-light.running.png` | **diverges** (screens.md) |
-| C2 | `browser captures/r04-review-dark.running.png` | **diverges** (screens.md) |
+| C1 | `browser captures/r04-review-light.running.png` | pass |
+| C2 | `browser captures/r04-review-dark.running.png` | pass |
 | C3 | `run wai / topbar::tests::rev_review_button_sits_between_search_and_inspector ... ok` | pass |
 | C4 | `run wai / topbar::tests::rev_review_button_is_pressed_while_open ... ok` | pass |
 | C5 | `run wai / workspace::tests::rev_cmd_alt_r_toggles_review ... ok` | pass |
@@ -105,11 +105,11 @@ test workspace::tests::rev_turn_end_refreshes_review ... ok
 test workspace::tests::rev_git_internal_changes_do_not_refresh ... ok
 test workspace::tests::rev_review_takes_an_empty_pane_then_a_new_one_then_the_last_unfocused ... ok
 
-test result: ok. 128 passed; 0 failed; 0 ignored; 0 measured; 1126 filtered out; finished in 18.85s
+test result: ok. 128 passed; 0 failed; 0 ignored; 0 measured; 1126 filtered out; finished in 18.48s
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.40s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
    Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/review-pane/crates/wai)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.35s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.57s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 
