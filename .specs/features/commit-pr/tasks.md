@@ -673,9 +673,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `agents_view::tests::cpr_push_button_pushes_upstream`, `cpr_publish_button_sets_origin_upstream`, `cpr_pull_button_fast_forwards`, `cpr_fetch_item_updates_behind`, `cpr_undo_puts_the_message_back_and_keeps_files_staged` and `source_control::tests::cpr_undo_is_disabled_for_pushed_root_or_merge_heads` pass
-- [ ] Gate check passes: `Run wai`, then the `**Build**` line (end of Phase 5)
-- [ ] Test count: 156 `cpr_` tests pass (no silent deletions)
+- [x] `agents_view::tests::cpr_push_button_pushes_upstream`, `cpr_publish_button_sets_origin_upstream`, `cpr_pull_button_fast_forwards`, `cpr_fetch_item_updates_behind`, `cpr_undo_puts_the_message_back_and_keeps_files_staged` and `source_control::tests::cpr_undo_is_disabled_for_pushed_root_or_merge_heads` pass
+- [x] Gate check passes: `Run wai`, then the `**Build**` line (end of Phase 5)
+- [x] Test count: 156 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: build

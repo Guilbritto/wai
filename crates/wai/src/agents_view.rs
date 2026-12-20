@@ -1569,7 +1569,7 @@ mod tests {
         wait_until(cx, "the file's header", |cx| {
             top("src/lib.rs", cx).is_some()
         });
-        let tab = cx.update(|window, cx| window.find("review-tab-uncommitted").selected());
+        let tab = cx.update(|window, _| window.find("review-tab-uncommitted").selected());
         assert_eq!(tab, Some(true), "the Uncommitted tab");
         let tabs = cx.update(|window, _| window.find("review-tab-uncommitted").bounds());
         // At the top of the list, right under the tabs; below them it would be a later card.
@@ -2129,6 +2129,111 @@ mod tests {
         cx.simulate_click(outside, gpui_kit::Modifiers::none());
         cx.run_until_parked();
         assert!(!sc_found("sc-menu-Fetch", cx), "a click outside closes it");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_push_button_pushes_upstream(cx: &mut TestAppContext) {
+        use crate::git::tests::{commit_file, git, with_origin};
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, bare, _) = with_origin(tmp.path());
+        commit_file(&repo, "one.txt", 5);
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        assert_eq!(sc_label("sc-primary", cx).as_deref(), Some("Push 1"));
+        sc_press("sc-primary", cx);
+        wait_until(cx, "the push", |cx| sc_ahead(cx) == "0 ahead, 0 behind");
+        assert_eq!(
+            git(&bare, &["rev-parse", "main"]),
+            git(&repo, &["rev-parse", "HEAD"])
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_publish_button_sets_origin_upstream(cx: &mut TestAppContext) {
+        use crate::git::tests::{commit_file, git, with_origin};
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, bare, _) = with_origin(tmp.path());
+        git(&repo, &["checkout", "-b", "topic"]);
+        commit_file(&repo, "one.txt", 5);
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        let label = sc_label("sc-primary", cx).unwrap_or_default();
+        assert!(label.starts_with("Publish Branch"), "{label}");
+        sc_press("sc-primary", cx);
+        wait_until(cx, "the publish", |cx| {
+            sc_label("sc-primary", cx).is_some_and(|l| !l.starts_with("Publish"))
+        });
+        assert_eq!(
+            git(&bare, &["rev-parse", "topic"]),
+            git(&repo, &["rev-parse", "HEAD"])
+        );
+        assert_eq!(
+            git(&repo, &["rev-parse", "--abbrev-ref", "@{u}"]),
+            "origin/topic"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_pull_button_fast_forwards(cx: &mut TestAppContext) {
+        use crate::git::tests::{commit_file, git, with_origin};
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _, other) = with_origin(tmp.path());
+        commit_file(&other, "theirs.txt", 5);
+        git(&other, &["push"]);
+        git(&repo, &["fetch"]);
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        assert_eq!(sc_label("sc-primary", cx).as_deref(), Some("Pull 1"));
+        sc_press("sc-primary", cx);
+        wait_until(cx, "the pull", |cx| sc_ahead(cx) == "0 ahead, 0 behind");
+        assert!(repo.join("theirs.txt").exists());
+        assert_eq!(
+            git(&repo, &["rev-list", "--merges", "--count", "HEAD"]),
+            "0"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_fetch_item_updates_behind(cx: &mut TestAppContext) {
+        use crate::git::tests::{commit_file, git, with_origin};
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _, other) = with_origin(tmp.path());
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        commit_file(&other, "theirs.txt", 5);
+        git(&other, &["push"]);
+        assert_eq!(
+            sc_ahead(cx),
+            "0 ahead, 0 behind",
+            "the count moves only on a fetch"
+        );
+        sc_open_menu(cx);
+        sc_pick("Fetch", cx);
+        wait_until(cx, "the fetch", |cx| sc_ahead(cx) == "0 ahead, 1 behind");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_undo_puts_the_message_back_and_keeps_files_staged(cx: &mut TestAppContext) {
+        use crate::git::tests::git;
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = committing_repo(&tmp.path().join("repo"), "exit 0");
+        git(&repo, &["commit", "-m", "feat: add new.rs\n\nwith a body"]);
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        assert!(!sc_found(&sc_row("Staged", "src/new.rs"), cx));
+        sc_open_menu(cx);
+        sc_pick("Undo Last Commit", cx);
+        wait_until(cx, "the undo", |cx| {
+            sc_found(&sc_row("Staged", "src/new.rs"), cx)
+        });
+        assert_eq!(sc_message(&sc, cx), "feat: add new.rs\n\nwith a body");
+        assert!(sc_status(&repo).contains("A  src/new.rs"));
     }
 
     #[cfg(unix)]

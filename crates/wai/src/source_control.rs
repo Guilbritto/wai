@@ -1,6 +1,4 @@
 //! Source Control: a session's repository status, and the actions on it.
-// ponytail: Phase 1-4 build the parts before the section uses them; remove with the section's wiring.
-#![allow(dead_code)]
 pub(crate) mod rules;
 mod view;
 
@@ -83,6 +81,7 @@ impl SourceControl {
         self.runs
     }
 
+    #[cfg(test)]
     pub(crate) fn busy(&self) -> bool {
         self.running || self.pending || self.settling.is_some() || self.working > 0
     }
@@ -366,7 +365,8 @@ impl SourceControl {
             }
             rules::Action::Push => self.push(cx),
             rules::Action::Publish => self.publish(cx),
-            // ponytail: Pull is wired with the other remote actions; Create PR with Phase 6.
+            rules::Action::Pull => self.pull(cx),
+            // ponytail: Create PR is wired with Phase 6.
             _ => {}
         }
     }
@@ -392,7 +392,13 @@ impl SourceControl {
                 self.commit_and_push(window, cx)
             }
             rules::MenuAction::Push => self.push_or_publish(cx),
-            _ => {}
+            rules::MenuAction::Pull => self.pull(cx),
+            rules::MenuAction::Fetch => self.act(
+                "Fetching\u{2026}",
+                |root| git::fetch(root, git::NETWORK_TIMEOUT),
+                cx,
+            ),
+            rules::MenuAction::Undo => self.undo(window, cx),
         }
     }
 
@@ -414,6 +420,34 @@ impl SourceControl {
             |root| git::push(root, git::NETWORK_TIMEOUT),
             cx,
         );
+    }
+
+    fn pull(&mut self, cx: &mut Context<Self>) {
+        self.act(
+            "Pulling\u{2026}",
+            |root| git::pull(root, git::NETWORK_TIMEOUT),
+            cx,
+        );
+    }
+
+    /// Undoes `HEAD`, keeping its changes staged, and puts its message in the box.
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.message(window, cx);
+        let root = self.root.clone();
+        self.begin("Undoing\u{2026}", cx);
+        let done = cx.background_spawn(async move { git::undo_last(&root) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = done.await;
+            this.update_in(cx, |this, window, cx| {
+                let result = result.map(|message| {
+                    let text = message.trim().to_string();
+                    input.update(cx, |i, cx| i.set_value(text, window, cx));
+                });
+                this.finish(result, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn publish(&mut self, cx: &mut Context<Self>) {
@@ -484,7 +518,7 @@ pub(crate) mod tests {
 
     use gpui_kit::gpui::{Entity, TestAppContext, VisualTestContext};
 
-    use super::SourceControl;
+    use super::{SourceControl, rules};
     use crate::chat::{ChatEvent, ChatSession};
     use crate::git::tests::{git, repo_with};
     use crate::workspace::Workspace;
@@ -546,6 +580,44 @@ pub(crate) mod tests {
             let status = sc.status.as_ref().unwrap();
             status.files.iter().map(|f| f.path.clone()).collect()
         })
+    }
+
+    #[gpui_kit::test]
+    fn cpr_undo_is_disabled_for_pushed_root_or_merge_heads(cx: &mut TestAppContext) {
+        use crate::git::tests::{commit_file, with_origin};
+        let undo = |sc: &Entity<SourceControl>, cx: &mut VisualTestContext| {
+            let facts = sc.read_with(cx, |sc, cx| sc.facts(cx).unwrap());
+            let items = rules::menu(&facts).into_iter().flat_map(|g| g.items);
+            let item = items
+                .into_iter()
+                .find(|i| i.action == rules::MenuAction::Undo);
+            let item = item.unwrap();
+            (item.enabled, item.note)
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        // A root commit has no parent; it is pushed too.
+        let (repo, _, _) = with_origin(&tmp.path().join("a"));
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        assert_eq!(undo(&sc, cx), (false, Some("Nothing to undo")));
+        // A local commit on top of it can be undone.
+        commit_file(&repo, "one.txt", 5);
+        sc.update(cx, |sc, cx| sc.refresh(cx));
+        settle(100, &sc, cx);
+        assert_eq!(undo(&sc, cx), (true, None));
+        // Pushed, it cannot.
+        git(&repo, &["push"]);
+        sc.update(cx, |sc, cx| sc.refresh(cx));
+        settle(100, &sc, cx);
+        assert_eq!(undo(&sc, cx), (false, Some("Nothing to undo")));
+        // A merge cannot, even unpushed.
+        git(&repo, &["checkout", "-b", "side"]);
+        commit_file(&repo, "side.txt", 6);
+        git(&repo, &["checkout", "main"]);
+        commit_file(&repo, "main.txt", 7);
+        git(&repo, &["merge", "--no-ff", "-m", "merge", "side"]);
+        sc.update(cx, |sc, cx| sc.refresh(cx));
+        settle(100, &sc, cx);
+        assert_eq!(undo(&sc, cx), (false, Some("Nothing to undo")));
     }
 
     #[gpui_kit::test]

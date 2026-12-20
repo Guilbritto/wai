@@ -707,7 +707,6 @@ pub(crate) fn commit(root: &Path, message: &str) -> Result<(), String> {
 }
 
 /// Undoes `HEAD`, keeping its changes staged; returns its message.
-#[allow(dead_code)] // ponytail: Undo Last Commit calls it (Phase 5).
 pub(crate) fn undo_last(root: &Path) -> Result<String, String> {
     let message = run(root, &["log", "-1", "--format=%B"])?;
     run(root, &["reset", "--soft", "HEAD~1"])?;
@@ -734,13 +733,11 @@ pub(crate) fn publish(root: &Path, timeout: Duration) -> Result<(), String> {
 }
 
 /// Brings in the upstream's commits when `HEAD` can fast-forward; never makes a merge.
-#[allow(dead_code)] // ponytail: the Pull button calls it (Phase 5).
 pub(crate) fn pull(root: &Path, timeout: Duration) -> Result<(), String> {
     run_with(root, &["pull", "--ff-only"], timeout, None).map(drop)
 }
 
 /// Updates the remote branches from the upstream's remote, `origin` without an upstream.
-#[allow(dead_code)] // ponytail: the Fetch item calls it (Phase 5).
 pub(crate) fn fetch(root: &Path, timeout: Duration) -> Result<(), String> {
     let remote = run(root, &["symbolic-ref", "-q", "HEAD"])
         .and_then(|head| {
@@ -1791,7 +1788,7 @@ pub(crate) mod tests {
     }
 
     /// `root` with a bare `origin` it has pushed `main` to, and a second clone of it.
-    fn with_origin(tmp: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    pub(crate) fn with_origin(tmp: &Path) -> (PathBuf, PathBuf, PathBuf) {
         let root = repo_with(&tmp.join("work"), &[]);
         identity(&root, true);
         let bare = tmp.join("origin.git");
@@ -1810,7 +1807,7 @@ pub(crate) mod tests {
         (root, bare, other)
     }
 
-    fn commit_file(dir: &Path, name: &str, n: usize) {
+    pub(crate) fn commit_file(dir: &Path, name: &str, n: usize) {
         std::fs::write(dir.join(name), name).unwrap();
         commit_all(dir, n, name);
     }

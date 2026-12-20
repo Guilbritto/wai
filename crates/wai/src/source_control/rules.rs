@@ -551,6 +551,7 @@ pub(crate) fn draft_prompt(branch: &str, name_status: &str, patch: &str) -> Stri
     out
 }
 
+#[allow(dead_code)] // ponytail: the Create PR action uses it (Phase 6).
 pub(crate) fn pr_prompt(base: &str, log: &str) -> String {
     format!(
         "{DRAFT_MARK}\nWrite a pull request title and body for the commits below, which merge into {base}. First line: the title, at most 72 characters, no trailing period. Then a blank line and the body in Markdown. Reply with the text only.\n\nCommits since {base}:\n{log}\n"
@@ -558,6 +559,7 @@ pub(crate) fn pr_prompt(base: &str, log: &str) -> String {
 }
 
 /// The title (first line) and the body (after the blank line) of the agent's reply.
+#[allow(dead_code)] // ponytail: the Create PR action uses it (Phase 6).
 pub(crate) fn pr_text(reply: &str) -> Option<(String, String)> {
     let (title, body) = reply.trim().split_once('\n').unwrap_or((reply.trim(), ""));
     let title = title.trim();
