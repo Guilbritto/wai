@@ -1105,7 +1105,6 @@ impl ReviewPane {
             };
             div()
                 .id(tab_id(tab))
-                .min_w_0()
                 .px_4()
                 .h(px(22.))
                 .flex()
@@ -1113,7 +1112,6 @@ impl ReviewPane {
                 .justify_center()
                 .gap_1()
                 .whitespace_nowrap()
-                .overflow_hidden()
                 .rounded_full()
                 .text_size(fonts::ui(cx, 12.))
                 .role(Role::Tab)
@@ -1132,7 +1130,13 @@ impl ReviewPane {
                     el.aria_description(tip.clone())
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 })
-                .child(div().min_w_0().truncate().child(name))
+                .child(
+                    div()
+                        .id(("review-tab-name", slot(tab)))
+                        .truncate()
+                        .test_support()
+                        .child(name),
+                )
                 .when_some(count, |el, n| {
                     el.child(
                         div()
@@ -1150,7 +1154,6 @@ impl ReviewPane {
             div()
                 .grid()
                 .grid_cols(TABS.len() as u16)
-                .min_w_0()
                 .p(px(2.))
                 .gap(px(2.))
                 .rounded_full()
@@ -1388,14 +1391,17 @@ mod tests {
         for other in [uncommitted, against] {
             assert!((other.size.width - turn.size.width).abs() < px(0.5));
         }
-        // Not stretched to the close button's column, and on the diff's left edge.
+        // Not stretched to the close button's column, and under the pane's title.
         let (close, title) = cx.update(|window, cx| {
             window.render_frame(cx);
-            let title = window.find(("review-title", 0usize)).bounds();
+            let title = window.find("review-title").bounds();
             (window.find("review-close").bounds(), title)
         });
         assert!(against.right() < close.left());
-        assert!((turn.left() - title.left()).abs() < px(24.));
+        assert!(
+            (turn.left() - title.left()).abs() < px(4.),
+            "{turn:?} {title:?}"
+        );
     }
 
     #[gpui_kit::test]
@@ -1404,7 +1410,7 @@ mod tests {
         let repos: Vec<_> = ["a", "b", "c"]
             .map(|name| feature_repo(&tmp.path().join(name)))
             .into();
-        let (_workspace, _pane, _sessions, cx) =
+        let (workspace, _pane, _sessions, cx) =
             reviewing(3, &[&repos[0], &repos[1], &repos[2]], cx);
         see("Against main 3", cx);
         let [turn, uncommitted, against] = TABS.map(|t| tab(tab_id(t), cx).bounds());
@@ -1419,8 +1425,26 @@ mod tests {
         for other in [uncommitted, against] {
             assert!((other.size.width - turn.size.width).abs() < px(0.5));
         }
+        let name = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(("review-tab-name", 2usize)).bounds()
+            })
+        };
+        let cut = name(cx);
+        assert!(cut.right() <= against.right());
         click("review-tab-against", cx);
         assert_eq!(tab("review-tab-against", cx).selected(), Some(true));
+        // With the other sessions closed Review widens and the name gets its whole width back.
+        workspace.update_in(cx, |w, window, cx| {
+            w.close_pane(2, window, cx);
+            w.close_pane(1, window, cx);
+        });
+        let whole = name(cx);
+        assert!(
+            cut.size.width + px(8.) < whole.size.width,
+            "{cut:?} {whole:?}"
+        );
     }
 
     #[gpui_kit::test]
