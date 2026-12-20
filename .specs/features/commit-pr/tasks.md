@@ -853,9 +853,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `sidebar::tests::cpr_row_shows_the_pr_tag_in_place_of_the_agent` and `cpr_row_tag_takes_its_tone` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 188 `cpr_` tests pass (no silent deletions)
+- [x] `sidebar::tests::cpr_row_shows_the_pr_tag_in_place_of_the_agent` and `cpr_row_tag_takes_its_tone` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 188 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

@@ -31,6 +31,7 @@ use crate::bars::{HideEntry, hide_menu};
 use crate::chat::{ChatItem, ChatModel, ChatSession, DraftView, TurnState};
 use crate::ext_host::PanelIcon;
 use crate::lifecycle::{Lifecycle, Preset, preset_until};
+use crate::pr::{RowPr, Tone};
 use crate::settings_view::Section;
 use crate::workspace::{Dragged, DraggedSession, MAX_PANES, Pane, Preview, Renamed, Workspace};
 
@@ -1928,6 +1929,7 @@ impl Workspace {
             }
         };
         let agent = s.agent.clone();
+        let row_pr = s.pr.as_ref().map(crate::pr::row);
         let title = session_title(s).to_string();
         // ponytail: repainted by the sessions' own ticks, so an idle row's time moves only when
         // something else repaints; a 1 s timer while any row shows a time if that matters.
@@ -1996,7 +1998,7 @@ impl Workspace {
                 .child(age)
                 .test_support()
         });
-        let meta = meta(age, agent, ("open-agent", ix), cx);
+        let meta = meta(age, agent, ("open-agent", ix), row_pr, cx);
         two_line_row(active, grouped, cx)
             .id(("open-row", ix))
             // Another open row dropped here takes this one's place.
@@ -2127,7 +2129,7 @@ impl Workspace {
                             )
                             .child(line),
                     )
-                    .child(meta(None::<Div>, agent, ("draft-agent", ix), cx))
+                    .child(meta(None::<Div>, agent, ("draft-agent", ix), None, cx))
                     .aria_label(title)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show_draft(open.clone(), window, cx)
@@ -2376,7 +2378,7 @@ impl Workspace {
                                     .child(line),
                             ),
                     )
-                    .child(meta(date, agent, ("history-agent", ix), cx))
+                    .child(meta(date, agent, ("history-agent", ix), None, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.resume(&open, false, window, cx)
@@ -2685,9 +2687,27 @@ fn hover_chip() -> Div {
         .gap(px(2.))
 }
 
-/// A row's time over its agent (the mockup's `.s-meta`), hidden while the row's buttons show.
-fn meta(time: Option<impl IntoElement>, agent: String, id: (&'static str, usize), cx: &App) -> Div {
+/// A row's time over its agent, or over its pull request's tag (the mockup's `.s-meta`), hidden
+/// while the row's buttons show.
+fn meta(
+    time: Option<impl IntoElement>,
+    agent: String,
+    id: (&'static str, usize),
+    pr: Option<RowPr>,
+    cx: &App,
+) -> Div {
     let agent = wai_settings::agent_label(&agent);
+    let second = match pr {
+        Some(pr) => pr_tag(&pr, id.1, cx).into_any_element(),
+        None => div()
+            .id(id)
+            .aria_label(agent.clone())
+            .test_support()
+            .max_w_full()
+            .truncate()
+            .child(agent)
+            .into_any_element(),
+    };
     v_flex()
         .flex_none()
         .items_end()
@@ -2697,15 +2717,36 @@ fn meta(time: Option<impl IntoElement>, agent: String, id: (&'static str, usize)
         .text_color(aurora::nevoa(cx))
         .group_hover(ROW_GROUP, |style| style.opacity(0.))
         .children(time)
-        .child(
-            div()
-                .id(id)
-                .aria_label(agent.clone())
-                .test_support()
-                .max_w_full()
-                .truncate()
-                .child(agent),
-        )
+        .child(second)
+}
+
+/// The pull-request icon and "#N" (the merge icon once merged), red, green or grey by its tone.
+/// The tone is in the id so a test can tell them apart.
+fn pr_tag(pr: &RowPr, ix: usize, cx: &App) -> impl IntoElement + use<> {
+    let (id, color) = match pr.tone {
+        Tone::Red => ("open-pr-red", aurora::erro(cx)),
+        Tone::Green => ("open-pr-green", aurora::ok(cx)),
+        Tone::Grey => ("open-pr-grey", aurora::nevoa(cx)),
+    };
+    let icon = match pr.merged_icon {
+        true => Lucide::GitMerge,
+        false => Lucide::GitPullRequest,
+    };
+    let said = match pr.merged_icon {
+        true => format!("{}, merged", pr.tag),
+        false => pr.tag.clone(),
+    };
+    h_flex()
+        .id((id, ix))
+        .aria_label(said)
+        .test_support()
+        .gap(px(2.))
+        .px(px(4.))
+        .rounded(px(4.))
+        .bg(color.opacity(0.12))
+        .text_color(color)
+        .child(Icon::new(icon).size(px(10.)).text_color(color))
+        .child(pr.tag.clone())
 }
 
 /// A hover chip's button: invisible until its row is hovered, or the keyboard focuses it.
@@ -4545,6 +4586,68 @@ pub(crate) mod tests {
         });
         cx.run_until_parked();
         assert_eq!(label(("open-agent", 0usize), cx).as_deref(), Some("Claude"));
+    }
+
+    /// Links session `ix` to a pull request #`number` after `edit`.
+    fn link_pr(
+        workspace: &Entity<Workspace>,
+        ix: usize,
+        number: u64,
+        edit: impl FnOnce(&mut wai_settings::PullRequest),
+        cx: &mut VisualTestContext,
+    ) {
+        let session = workspace.read_with(cx, |w, _| w.sessions[ix].clone());
+        let mut pr = wai_settings::PullRequest {
+            number,
+            ..Default::default()
+        };
+        edit(&mut pr);
+        session.update(cx, |s, cx| s.set_pr(Some(pr), cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn cpr_row_shows_the_pr_tag_in_place_of_the_agent(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(2, cx);
+        assert_eq!(label(("open-agent", 0usize), cx).as_deref(), Some("fake"));
+        link_pr(&workspace, 0, 42, |_| {}, cx);
+        assert_eq!(label(("open-pr-grey", 0usize), cx).as_deref(), Some("#42"));
+        assert_eq!(label(("open-agent", 0usize), cx), None, "in place of");
+        assert_eq!(
+            label(("open-agent", 1usize), cx).as_deref(),
+            Some("fake"),
+            "a session without one keeps the agent's name"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_row_tag_takes_its_tone(cx: &mut TestAppContext) {
+        use wai_settings::{Check, CheckStatus, PrState};
+        let (workspace, cx) = with_idle(4, cx);
+        let check = |status| Check {
+            name: "ci".into(),
+            status,
+            started: None,
+            finished: None,
+            link: String::new(),
+        };
+        link_pr(
+            &workspace,
+            0,
+            1,
+            |p| p.checks = vec![check(CheckStatus::Failed)],
+            cx,
+        );
+        link_pr(&workspace, 1, 2, |p| p.conflict = true, cx);
+        link_pr(&workspace, 2, 3, |p| p.state = PrState::Merged, cx);
+        link_pr(&workspace, 3, 4, |p| p.state = PrState::Closed, cx);
+        assert_eq!(label(("open-pr-red", 0usize), cx).as_deref(), Some("#1"));
+        assert_eq!(label(("open-pr-red", 1usize), cx).as_deref(), Some("#2"));
+        assert_eq!(
+            label(("open-pr-green", 2usize), cx).as_deref(),
+            Some("#3, merged")
+        );
+        assert_eq!(label(("open-pr-grey", 3usize), cx).as_deref(), Some("#4"));
     }
 
     fn row_outlined(ix: usize, cx: &mut VisualTestContext) -> bool {

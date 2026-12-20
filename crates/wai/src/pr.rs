@@ -558,7 +558,6 @@ pub(crate) fn parse_wake(text: &str) -> Option<WakeRow> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // ponytail: the sidebar row draws it in T37
 pub(crate) enum Tone {
     Red,
     Green,
@@ -567,7 +566,6 @@ pub(crate) enum Tone {
 
 /// What the session's row shows about its pull request.
 #[derive(Debug, Clone, PartialEq)]
-#[allow(dead_code)] // ponytail: the sidebar row draws it in T37
 pub(crate) struct RowPr {
     /// "#12", drawn after the pull-request icon in place of the agent's name.
     pub tag: String,
@@ -577,7 +575,6 @@ pub(crate) struct RowPr {
     pub subtitle: String,
 }
 
-#[allow(dead_code)] // ponytail: the sidebar row calls it in T37
 pub(crate) fn row(pr: &PullRequest) -> RowPr {
     let n = pr.number;
     let has = |s: CheckStatus| pr.checks.iter().any(|c| c.status == s);
