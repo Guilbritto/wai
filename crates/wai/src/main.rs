@@ -36,6 +36,7 @@ mod motion;
 mod notify;
 mod palette;
 mod path_field;
+mod pr;
 mod proc;
 mod review;
 mod search_view;

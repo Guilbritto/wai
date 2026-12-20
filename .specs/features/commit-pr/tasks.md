@@ -370,9 +370,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `pr::tests::cpr_parse_view_reads_state_checks_review_and_conflict`, `cpr_checks_line_running_counts_and_times`, `cpr_checks_line_lists_failed_then_others`, `cpr_checks_line_all_passed_or_none`, `cpr_checks_line_changes_requested_and_conflict` and `cpr_checks_line_merged_or_closed` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 74 `cpr_` tests pass (no silent deletions)
+- [x] `pr::tests::cpr_parse_view_reads_state_checks_review_and_conflict`, `cpr_checks_line_running_counts_and_times`, `cpr_checks_line_lists_failed_then_others`, `cpr_checks_line_all_passed_or_none`, `cpr_checks_line_changes_requested_and_conflict` and `cpr_checks_line_merged_or_closed` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 74 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
@@ -1378,7 +1378,7 @@ Proof: `grep -q "Source Control section" docs/design-system.md && grep -q "Split
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none. Execute runs as 6 sequential sub-agent batches (P1 · P2 · P3+P4 · P5 · P6+P7 · P8+P9); the user, away from the PC, asked to iterate to the end of all tasks (2026-12-20).
-**Dispatched:** batch 1 (Phase 1, T1-T7) from d87291a, 2026-12-20 - returned 946c637 (save_state writes `pr: None` and no hidden ids until T19/T29; unused Git functions carry `#[allow(dead_code)]` until Phase 5 wires them); batch 2 (Phase 2, T8-T12) from 946c637, 2026-12-20
+**Dispatched:** batch 1 (Phase 1, T1-T7) from d87291a, 2026-12-20 - returned 946c637 (save_state writes `pr: None` and no hidden ids until T19/T29; unused Git functions carry `#[allow(dead_code)]` until Phase 5 wires them); batch 2 (Phase 2, T8-T12) from 946c637, 2026-12-20 - returned 48f15c5 (menu notes the spec leaves open: "Add a remote named origin to publish" on both push chains, "On the default branch" on the PR chain; 10 MB is 10 MiB); batch 3 (Phases 3-4, T13-T20) from 48f15c5, 2026-12-20
 **Walked:** not yet
 
 ---
