@@ -1939,7 +1939,11 @@ impl Workspace {
             live_subagents(&s.model),
             cx,
         );
-        let active = self.panes[self.focused_pane].session() == Some(session);
+        // Review keeps the row of the session it reviews marked while it has the focus.
+        let active = match &self.panes[self.focused_pane] {
+            Pane::Review(review) => review.read(cx).session() == Some(session),
+            pane => pane.session() == Some(session),
+        };
         let outlined = cx
             .try_global::<OpenMenu>()
             .is_some_and(|m| m.row == Some(session.entity_id()));
@@ -2014,6 +2018,7 @@ impl Workspace {
                     .child(v_flex().flex_1().min_w_0().child(line_one).child(detail))
                     .child(meta)
                     .aria_label(title)
+                    .aria_selected(active)
                     .on_action(cx.listener(|this, _: &Escape, window, cx| {
                         this.end_rename(false, window, cx)
                     }))

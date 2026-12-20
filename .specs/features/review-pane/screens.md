@@ -10,6 +10,15 @@ Pictures: retaken at HEAD 41bde1d (round 2) with `/tmp/shot-review.sh`. Both com
 | `captures/r04-review-light.running.png` | `captures/r04-review-light.png` | diverges | 4 rows differ (globe, cut-off lower part, bottom bar, sidebar): environment/fixture, no pane defect |
 | `captures/r04-review-dark.running.png` | `captures/r04-review-dark.png` | diverges | 4 rows differ (same as light; palette matches the dark capture): environment/fixture, no pane defect |
 
+User decisions on the round-2 differences (2026-12-20), with the source/product pairs in spec.md "Differences from the source":
+- Globe button: user "1. wai" - kept.
+- Cut-off lower part: user "2. isso é indiferente, vai ficar com a altura do monitor" - accepted.
+- Bottom bar items: user "3. isso é irelevante, esses dados vem com uma extensão." - accepted.
+- Sidebar: user "4. mockup" - the fixture now builds the capture's grouped sidebar.
+- Tabs: user picked "Mockup (compactas)" - compact tabs, left-aligned, count in the muted regular weight.
+- Range highlight: user picked "wai (azul claro)" - kept.
+- `Add Comment`: user picked "wai (azul)" - kept.
+
 Round 2: footer wraps/fits, inspector closed, range highlight + open box and hover "+" now drawn. Remaining differs are environment (883 pt clamp) or fixture/build; no pane defects.
 
 ### `captures/r04-review-light.running.png`

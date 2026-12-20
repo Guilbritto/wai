@@ -11819,6 +11819,33 @@ pub(crate) mod tests {
     }
 
     #[gpui_kit::test]
+    fn rev_sidebar_keeps_the_reviewed_session_marked_while_review_has_focus(
+        cx: &mut TestAppContext,
+    ) {
+        let (workspace, cx) = review_sessions(2, cx);
+        for (ix, title) in ["Reviewed", "Other"].into_iter().enumerate() {
+            pane_session(&workspace, ix, cx).update(cx, |s, cx| s.rename(Some(title.into()), cx));
+        }
+        // The labels of the sidebar's marked session rows.
+        let marked = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                (0..2usize)
+                    .map(|ix| window.find(("open", ix)))
+                    .filter(|row| row.selected() == Some(true))
+                    .filter_map(|row| row.label().map(str::to_string))
+                    .collect::<Vec<_>>()
+            })
+        };
+        focus_at(&workspace, 0, cx);
+        toggle_review_pane(&workspace, cx);
+        assert_eq!(marked(cx), ["Reviewed"]);
+        focus_at(&workspace, 2, cx);
+        assert_eq!(pane_shape(&workspace, cx), "SSR");
+        assert_eq!(marked(cx), ["Reviewed"]);
+    }
+
+    #[gpui_kit::test]
     fn rev_review_falls_back_when_its_session_ends(cx: &mut TestAppContext) {
         let (workspace, cx) = review_sessions(2, cx);
         let (s0, s1) = (

@@ -944,6 +944,15 @@ Proof: run wai | workspace::tests::rev_discard_asks_with_the_count ... ok
 **C78** - One file over the 300 reads "1 more file not shown" (REV-78, AC 7)
 Proof: run wai | review::diff::tests::rev_layout_says_more_files_not_shown ... ok
 
+**C79** - With Review focused, the sidebar still marks the row of the session it shows (REV-79, AC 16)
+Proof: run wai | workspace::tests::rev_sidebar_keeps_the_reviewed_session_marked_while_review_has_focus ... ok
+
+**C80** - The three tabs are equally wide, end before the close button's column and start at the diff's left edge (REV-80, AC 24)
+Proof: run wai | review::tests::rev_tabs_are_as_wide_as_the_widest_and_sit_left ... ok
+
+**C81** - In a narrow Review the track ends inside the pane, the tabs stay equal and `Against main` can be clicked (REV-81, AC 25)
+Proof: run wai | review::tests::rev_tabs_shrink_into_a_narrow_review ... ok
+
 ---
 
 ## Handoff

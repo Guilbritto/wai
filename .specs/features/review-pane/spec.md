@@ -92,6 +92,7 @@ wai shows an agent's edits only inside the transcript, turn by turn, with no vie
 13. WHILE the session under review is working, waits on the user or is in error, the activity viewer SHALL show the session's own words (REV-13)
 14. WHEN the user hides "Review" in the toolbar's hide menu THEN the toolbar SHALL not show the Review button, and ⌘⌥R SHALL still toggle Review (REV-14)
 15. IF the last pane that is not the focused one is the editor's THEN Review SHALL take the last pane that is neither the focused one nor the editor's (REV-76)
+16. WHILE Review has the focus the sidebar SHALL mark the row of the session Review shows as the shown session, as in `captures/r04-review-light.png` (REV-79)
 
 **Independent Test**: With a fake-agent session open, press ⌘⌥R: Review opens to its right, the button is pressed; press ⌘⌥R again: it closes.
 
@@ -128,6 +129,8 @@ wai shows an agent's edits only inside the transcript, turn by turn, with no vie
 21. WHILE a Git run for Review is in progress, further refresh requests SHALL coalesce into one run after it (REV-35)
 22. WHILE a comment box is open the shown diff SHALL not change, and a refresh that came meanwhile SHALL apply when the box closes (REV-36)
 23. Review SHALL wrap a line longer than the pane's width (REV-37)
+24. The tabs SHALL sit on the left in a track only as wide as its three tabs, each tab as wide as the widest, its count in the regular weight and the muted colour, as in `captures/r04-review-light.png` (REV-80)
+25. WHILE the pane is narrower than the three tabs the track SHALL fill the pane's width, keep the tabs equal and cut their names with an ellipsis, so every tab stays inside the pane and can be clicked (REV-81)
 
 **Independent Test**: In a temporary repository with one commit on `main` and a branch: commit a change, edit a file, add an untracked file; Uncommitted lists two files, Against three, This Turn the fake agent's edit.
 
@@ -333,8 +336,11 @@ wai shows an agent's edits only inside the transcript, turn by turn, with no vie
 | REV-76 | P1: Open Review beside the session | Verification fix (F7) | Pending |
 | REV-77 | P1: Send all comments in one message | Verification fix (F9) | Pending |
 | REV-78 | P2: Large and unusual changes | Verification fix (F8) | Pending |
+| REV-79 | P1: Open Review beside the session | Screens fix (user 2026-12-20: "4. mockup") | Pending |
+| REV-80 | P1: Three diffs of the session | Screens fix (user 2026-12-20: "Mockup (compactas)") | Pending |
+| REV-81 | P1: Three diffs of the session | Follows REV-80 (compact tabs in a narrow pane) | Pending |
 
-**Coverage:** 78 total, 0 mapped to tasks, 78 unmapped ⚠️
+**Coverage:** 81 total, 0 mapped to tasks, 81 unmapped ⚠️
 
 ---
 
@@ -343,6 +349,11 @@ wai shows an agent's edits only inside the transcript, turn by turn, with no vie
 | Source shows | Product shows | Confirmed |
 | --- | --- | --- |
 | Review button in the toolbar capsule, which the locked Layout lists as terminal, search, inspector | The button, and `docs/design-system.md` lists it | y - AD-011 |
+| Toolbar capsule without a globe | wai's globe (browser) button stays between terminal and search | y - 2026-12-20 user: "1. wai" |
+| Window 982 pt tall, the diff's end and the space under it in view | Review fills whatever height the monitor gives the window | y - 2026-12-20 user: "2. isso é indiferente, vai ficar com a altura do monitor" |
+| Bottom bar with `MCP 4`, `Remote on`, `Week 38%` | Those items come from extensions; the picture shows the build's own bar | y - 2026-12-20 user: "3. isso é irelevante, esses dados vem com uma extensão." |
+| Range highlight teal | wai's light blue selection | y - 2026-12-20 user picked "wai (azul claro)" |
+| `Add Comment` a grey small button | wai's blue primary button | y - 2026-12-20 user picked "wai (azul)" |
 
 ## Sources
 
