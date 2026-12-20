@@ -813,9 +813,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `chat::render::tests::cpr_wake_message_draws_as_a_collapsed_event_row` and `cpr_event_row_expands_to_list_items` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 183 `cpr_` tests pass (no silent deletions)
+- [x] `chat::render::tests::cpr_wake_message_draws_as_a_collapsed_event_row` and `cpr_event_row_expands_to_list_items` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 183 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

@@ -408,6 +408,12 @@ impl ChatSession {
 
     fn render_row(&mut self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let muted = aurora::nevoa(cx);
+        // wai's wake of the agent for a pull request: an event row, not the user's bubble.
+        if let ChatItem::User { text } = &self.model.items[ix]
+            && let Some(row) = crate::pr::parse_wake(text)
+        {
+            return self.render_wake(ix, row, cx);
+        }
         match &self.model.items[ix] {
             // `.me`
             ChatItem::User { text } | ChatItem::Steered { text } => h_flex()
@@ -649,6 +655,62 @@ impl ChatSession {
                 .enumerate()
                 .map(|(k, d)| d.render(("diff", k).into(), &on_open, None, cx)),
         )
+    }
+
+    /// The event row of a wake (PR-25): a step line with the title and, in red, what it counts;
+    /// a click lists the failed checks, the passed ones and the comments (PR-26).
+    fn render_wake(&self, ix: usize, row: crate::pr::WakeRow, cx: &Context<Self>) -> AnyElement {
+        let open = self.open_steps.contains(&ix);
+        let title = format!(
+            "{}, wai woke {}",
+            row.title,
+            wai_settings::agent_label(&self.agent)
+        );
+        let line = step_line(cx)
+            .id(("wake", ix))
+            .child(
+                Icon::new(IconName::CircleX)
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(aurora::erro(cx)),
+            )
+            .child(step_title(&title, cx))
+            .children((!row.meta.is_empty()).then(|| {
+                div()
+                    .id(SharedString::from(format!("wake-meta-{}", row.meta)))
+                    .flex_none()
+                    .text_color(aurora::erro(cx))
+                    .child(row.meta.clone())
+                    .test_support()
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.open_steps.remove(&ix) {
+                    this.open_steps.insert(ix);
+                }
+                this.remeasure(ix..ix + 1, cx);
+                cx.notify();
+            }))
+            // Registers the id so tests can find and click it.
+            .test_support();
+        v_flex()
+            .id(("wake-row", ix))
+            .gap_1()
+            .child(line)
+            .when(open, |el| {
+                el.child(
+                    output_box(cx)
+                        .id(("wake-items", ix))
+                        .children(row.items.iter().map(|item| {
+                            div()
+                                .id(SharedString::from(format!("wake-item-{item}")))
+                                .child(item.clone())
+                                .test_support()
+                        }))
+                        .test_support(),
+                )
+            })
+            .test_support()
+            .into_any_element()
     }
 
     /// `.sub`: a subagent's card in the transcript, one line; a click opens its drawer. `None`
@@ -1220,5 +1282,95 @@ mod tests {
             "an unclosed backtick stays text"
         );
         assert_eq!(code_ranges(""), (String::new(), vec![]));
+    }
+
+    /// A session whose transcript holds the wake for two failed checks, five passed and a review;
+    /// the row's index.
+    fn with_wake(
+        workspace: &gpui_kit::Entity<crate::workspace::Workspace>,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) -> usize {
+        use crate::pr::{Item, Wake, wake_message};
+        use wai_settings::{Check, PullRequest};
+        let check = |name: &str, took: i64| Check {
+            name: name.into(),
+            started: Some(1000),
+            finished: Some(1000 + took),
+            ..Check::default()
+        };
+        let wake = Wake {
+            failed: vec![check("clippy", 72), check("test (windows-latest)", 400)],
+            passed: 5,
+            items: vec![Item {
+                id: "r1".into(),
+                author: "ana".into(),
+                body: "rename it\nand more".into(),
+                file: None,
+                line: None,
+                changes: false,
+            }],
+            ..Wake::default()
+        };
+        let pr = PullRequest {
+            number: 42,
+            url: "https://github.com/o/r/pull/42".into(),
+            ..PullRequest::default()
+        };
+        let text = wake_message(&wake, &pr);
+        let session = crate::workspace::tests::start_now(workspace, cx);
+        let ix = session.update(cx, |s, cx| {
+            let ix = s.update_model(cx, |m| m.push_user(&text));
+            s.sync_rows(Some(ix), cx);
+            ix
+        });
+        cx.run_until_parked();
+        ix
+    }
+
+    fn shows(id: impl Into<gpui_kit::ElementId>, cx: &mut gpui_kit::VisualTestContext) -> bool {
+        use gpui_kit::test::TestWindowExt as _;
+        let id = id.into();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn cpr_wake_message_draws_as_a_collapsed_event_row(cx: &mut gpui_kit::TestAppContext) {
+        use crate::workspace::tests::{fake_settings, open_at};
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open_at(cx, fake_settings(""), None);
+        let ix = with_wake(&workspace, cx);
+        assert!(shows(("wake", ix), cx), "an event row");
+        assert!(!shows(("user-message", ix), cx), "not the user's bubble");
+        assert!(
+            shows("wake-meta-2 failed", cx),
+            "red meta counts the checks"
+        );
+        assert!(!shows(("wake-items", ix), cx), "collapsed");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_event_row_expands_to_list_items(cx: &mut gpui_kit::TestAppContext) {
+        use crate::workspace::tests::{click, fake_settings, open_at};
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open_at(cx, fake_settings(""), None);
+        let ix = with_wake(&workspace, cx);
+        click(("wake", ix), cx);
+        assert!(shows(("wake-items", ix), cx), "expanded");
+        for item in [
+            "clippy (1m 12s)",
+            "test (windows-latest) (6m 40s)",
+            "5 other checks passed",
+            "ana: rename it",
+        ] {
+            assert!(shows(format!("wake-item-{item}"), cx), "{item}");
+        }
+        click(("wake", ix), cx);
+        assert!(
+            !shows(("wake-items", ix), cx),
+            "a second click collapses it"
+        );
     }
 }
