@@ -1,9 +1,9 @@
 # review-pane proofs
 
-**HEAD**: 9ba7abf
+**HEAD**: 58ca565
 **Tree**: clean
 **Shell**: /bin/sh
-**Result**: 78 pass, 2 fail
+**Result**: 81 pass, 2 fail
 
 | Check | Proof | Result |
 | --- | --- | --- |
@@ -85,6 +85,9 @@
 | C76 | `run wai / workspace::tests::rev_review_takes_an_empty_pane_then_a_new_one_then_the_last_unfocused ... ok` | pass |
 | C77 | `run wai / workspace::tests::rev_discard_asks_with_the_count ... ok` | pass |
 | C78 | `run wai / review::diff::tests::rev_layout_says_more_files_not_shown ... ok` | pass |
+| C79 | `run wai / workspace::tests::rev_sidebar_keeps_the_reviewed_session_marked_while_review_has_focus ... ok` | pass |
+| C80 | `run wai / review::tests::rev_tabs_are_as_wide_as_the_widest_and_sit_left ... ok` | pass |
+| C81 | `run wai / review::tests::rev_tabs_shrink_into_a_narrow_review ... ok` | pass |
 | Build | `cargo fmt --all --check` | pass |
 | Build | `CEF_PATH=$HOME/.local/share/cef cargo clippy --workspace --all-targets -- -D warnings` | pass |
 
@@ -93,20 +96,20 @@
 `Run wai` - exit 0
 
 ```
-test workspace::tests::rev_review_falls_back_when_its_session_ends ... ok
 test workspace::tests::rev_open_file_to_see_all_opens_the_editor ... ok
 test workspace::tests::rev_review_follows_the_focused_session ... ok
-test workspace::tests::rev_review_is_closed_after_relaunch ... ok
 test workspace::tests::rev_file_change_shows_within_two_seconds ... ok
+test workspace::tests::rev_review_is_closed_after_relaunch ... ok
+test workspace::tests::rev_sidebar_keeps_the_reviewed_session_marked_while_review_has_focus ... ok
 test workspace::tests::rev_turn_end_refreshes_review ... ok
-test workspace::tests::rev_review_takes_an_empty_pane_then_a_new_one_then_the_last_unfocused ... ok
 test workspace::tests::rev_git_internal_changes_do_not_refresh ... ok
+test workspace::tests::rev_review_takes_an_empty_pane_then_a_new_one_then_the_last_unfocused ... ok
 
-test result: ok. 125 passed; 0 failed; 0 ignored; 0 measured; 1126 filtered out; finished in 17.02s
+test result: ok. 128 passed; 0 failed; 0 ignored; 0 measured; 1126 filtered out; finished in 18.85s
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.40s
    Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/review-pane/crates/wai)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.76s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.35s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 
