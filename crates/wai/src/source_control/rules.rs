@@ -134,6 +134,127 @@ pub(crate) fn parse_status(
     status
 }
 
+/// One file row of a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub path: String,
+    pub name: String,
+    /// Relative to the repository's top level; empty at the top.
+    pub folder: String,
+    pub added: usize,
+    pub removed: usize,
+    pub letter: char,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GroupKind {
+    Conflicts,
+    Staged,
+    Changes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Group {
+    pub kind: GroupKind,
+    pub title: &'static str,
+    /// Every file of the group, past the cap too.
+    pub count: usize,
+    /// At most `GROUP_CAP` rows.
+    pub rows: Vec<Row>,
+    /// Files past the cap, shown as "<N> more files".
+    pub more: usize,
+    /// What an empty group reads.
+    pub empty: Option<&'static str>,
+}
+
+impl Group {
+    /// "<N> more files", when the group passes the cap.
+    pub fn more_label(&self) -> Option<String> {
+        (self.more > 0).then(|| format!("{} more files", self.more))
+    }
+}
+
+/// Conflicts (only when there are any), Staged and Changes, in that order.
+pub(crate) type Groups = Vec<Group>;
+
+pub(crate) const GROUP_CAP: usize = 300;
+
+fn row(file: &File, letter: char, (added, removed): (usize, usize)) -> Row {
+    let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+    Row {
+        path: file.path.clone(),
+        name: name.to_string(),
+        folder: folder.to_string(),
+        added,
+        removed,
+        letter,
+    }
+}
+
+pub(crate) fn groups(status: &Status) -> Groups {
+    let build = |kind, title, empty, rows: Vec<Row>| Group {
+        kind,
+        title,
+        count: rows.len(),
+        more: rows.len().saturating_sub(GROUP_CAP),
+        rows: rows.into_iter().take(GROUP_CAP).collect(),
+        empty,
+    };
+    let files = &status.files;
+    let conflicts: Vec<Row> = files
+        .iter()
+        .filter(|f| f.conflicted)
+        .map(|f| row(f, 'C', (0, 0)))
+        .collect();
+    let staged = files
+        .iter()
+        .filter_map(|f| f.staged.map(|l| row(f, l, f.staged_lines)))
+        .collect();
+    let changes = files
+        .iter()
+        .filter_map(|f| f.unstaged.map(|l| row(f, l, f.unstaged_lines)))
+        .collect();
+    let mut out = Vec::new();
+    if !conflicts.is_empty() {
+        out.push(build(GroupKind::Conflicts, "Conflicts", None, conflicts));
+    }
+    out.push(build(
+        GroupKind::Staged,
+        "Staged",
+        Some("Nothing staged"),
+        staged,
+    ));
+    out.push(build(
+        GroupKind::Changes,
+        "Changes",
+        Some("No changes"),
+        changes,
+    ));
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BranchLine {
+    pub label: String,
+    pub ahead: usize,
+    pub behind: usize,
+}
+
+pub(crate) fn branch_line(status: &Status) -> BranchLine {
+    let label = match &status.branch {
+        Some(branch) => branch.clone(),
+        None => format!(
+            "Detached at {}",
+            status.head.chars().take(7).collect::<String>()
+        ),
+    };
+    BranchLine {
+        label,
+        ahead: status.ahead,
+        behind: status.behind,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,5 +367,149 @@ mod tests {
         assert_eq!(s.files[0].unstaged_lines, (2, 0));
         assert_eq!(s.files[1].path, "n\u{e3}o existe.md");
         assert_eq!(s.files[1].unstaged_lines, (3, 0));
+    }
+
+    fn file(path: &str, staged: Option<char>, unstaged: Option<char>) -> File {
+        File {
+            path: path.into(),
+            staged,
+            unstaged,
+            ..File::default()
+        }
+    }
+
+    fn status_of(files: Vec<File>) -> Status {
+        Status {
+            files,
+            ..Status::default()
+        }
+    }
+
+    #[test]
+    fn cpr_groups_put_conflicts_above_staged() {
+        let both = File {
+            conflicted: true,
+            ..file("both.txt", None, None)
+        };
+        let g = groups(&status_of(vec![
+            file("a.rs", Some('M'), None),
+            file("b.rs", None, Some('M')),
+            both,
+        ]));
+        let titles: Vec<_> = g.iter().map(|g| g.title).collect();
+        assert_eq!(titles, ["Conflicts", "Staged", "Changes"]);
+        assert_eq!(g[0].rows[0].letter, 'C');
+        assert_eq!(g[0].rows[0].name, "both.txt");
+        let clean = groups(&status_of(vec![file("a.rs", Some('M'), None)]));
+        let titles: Vec<_> = clean.iter().map(|g| g.title).collect();
+        assert_eq!(
+            titles,
+            ["Staged", "Changes"],
+            "no Conflicts group without conflicts"
+        );
+    }
+
+    #[test]
+    fn cpr_groups_count_and_name_each_group() {
+        let g = groups(&status_of(vec![
+            file("a.rs", Some('M'), Some('M')),
+            file("b.rs", Some('A'), None),
+            file("c.rs", None, Some('U')),
+        ]));
+        assert_eq!((g[0].title, g[0].count), ("Staged", 2));
+        assert_eq!((g[1].title, g[1].count), ("Changes", 2));
+        let paths = |g: &Group| g.rows.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
+        assert_eq!(paths(&g[0]), ["a.rs", "b.rs"]);
+        assert_eq!(
+            paths(&g[1]),
+            ["a.rs", "c.rs"],
+            "a file with both is in both"
+        );
+    }
+
+    #[test]
+    fn cpr_empty_groups_read_nothing_staged_and_no_changes() {
+        let g = groups(&Status::default());
+        assert_eq!((g[0].count, g[0].empty), (0, Some("Nothing staged")));
+        assert_eq!((g[1].count, g[1].empty), (0, Some("No changes")));
+    }
+
+    #[test]
+    fn cpr_groups_cap_at_300_with_n_more_files() {
+        let files = (0..305)
+            .map(|i| file(&format!("f{i}.rs"), None, Some('M')))
+            .collect();
+        let g = groups(&status_of(files));
+        let changes = &g[1];
+        assert_eq!(changes.rows.len(), 300);
+        assert_eq!(changes.count, 305);
+        assert_eq!(changes.more_label().as_deref(), Some("5 more files"));
+        assert_eq!(changes.rows[299].path, "f299.rs");
+        let exact = groups(&status_of(
+            (0..300)
+                .map(|i| file(&format!("f{i}"), None, Some('M')))
+                .collect(),
+        ));
+        assert_eq!(exact[1].more_label(), None);
+    }
+
+    #[test]
+    fn cpr_rows_show_name_folder_counts_and_letter() {
+        let f = File {
+            staged_lines: (10, 2),
+            unstaged_lines: (4, 1),
+            ..file("src/ui/panel.rs", Some('M'), Some('D'))
+        };
+        let top = file("README.md", None, Some('U'));
+        let g = groups(&status_of(vec![f, top]));
+        assert_eq!(
+            g[0].rows[0],
+            Row {
+                path: "src/ui/panel.rs".into(),
+                name: "panel.rs".into(),
+                folder: "src/ui".into(),
+                added: 10,
+                removed: 2,
+                letter: 'M',
+            }
+        );
+        let changed = &g[1].rows[0];
+        assert_eq!(
+            (changed.added, changed.removed, changed.letter),
+            (4, 1, 'D')
+        );
+        let untracked = &g[1].rows[1];
+        assert_eq!(
+            (untracked.name.as_str(), untracked.folder.as_str()),
+            ("README.md", "")
+        );
+        assert_eq!(untracked.letter, 'U');
+    }
+
+    #[test]
+    fn cpr_branch_line_reads_branch_ahead_behind() {
+        let s = Status {
+            branch: Some("fix/updater-502".into()),
+            ahead: 2,
+            behind: 1,
+            ..Status::default()
+        };
+        assert_eq!(
+            branch_line(&s),
+            BranchLine {
+                label: "fix/updater-502".into(),
+                ahead: 2,
+                behind: 1
+            }
+        );
+    }
+
+    #[test]
+    fn cpr_branch_line_reads_detached_at_hash() {
+        let s = Status {
+            head: OID.into(),
+            ..Status::default()
+        };
+        assert_eq!(branch_line(&s).label, "Detached at 0123456");
     }
 }
