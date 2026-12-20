@@ -2,6 +2,7 @@
 //! panel right of the panes. It repaints from the sessions' notifications (a session notifies on
 //! each event), never on a timer.
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -361,11 +362,12 @@ impl Workspace {
                 .into_any_element();
         }
         let inspector = v_flex().id("inspector").size_full();
+        let spinning = self.agents.read(cx).spinning.clone();
+        let pull_request = session.and_then(|s| pull_request_section(s.read(cx), &spinning, cx));
         // A snoozed session shows its Snoozed section and nothing else.
         if let Some(snoozed) = snoozed {
             return inspector.child(snoozed.border_t_0()).into_any_element();
         }
-        let spinning = self.agents.read(cx).spinning.clone();
         let agents = match session {
             Some(s) => agents_section(
                 s.read(cx),
@@ -380,6 +382,7 @@ impl Workspace {
             .child(agents)
             .children(why.map(|c| c.flex_none()))
             .children(changes.map(|c| c.flex_none()))
+            .children(pull_request.map(|c| c.flex_none()))
             .into_any_element()
     }
 }
@@ -627,6 +630,161 @@ fn agents_section(
 /// Source Control: the session's repository, under the branch it is on.
 fn source_control_section(sc: &Entity<SourceControl>, cx: &App) -> Stateful<Div> {
     section("Source Control", sc.clone(), cx).id("inspector-source-control")
+}
+
+/// Pull Request: the session's PR under Source Control, with its checks and the buttons that open
+/// it. `None` until the session has a PR.
+fn pull_request_section(
+    s: &ChatSession,
+    spinning: &Entity<Spinning>,
+    cx: &App,
+) -> Option<Stateful<Div>> {
+    let pr = s.pr.as_ref()?;
+    // ponytail: the time reads as of the last repaint; the watch's reads repaint it every 2 min.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let line = crate::pr::checks_line(pr, now);
+    let title = format!("#{} {}", pr.number, pr.title);
+    let heading = h_flex()
+        .gap_2()
+        .items_start()
+        .child(
+            Icon::new(Lucide::GitPullRequest)
+                .size(px(14.))
+                .text_color(aurora::nevoa(cx)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .id("pr-title")
+                        .test_support()
+                        .aria_label(title.clone())
+                        .truncate()
+                        .text_size(fonts::ui(cx, 13.))
+                        .text_color(aurora::tinta(cx))
+                        .child(title),
+                )
+                .child({
+                    let branches = format!("{} into {}", pr.head, pr.base);
+                    div()
+                        .id("pr-branches")
+                        .test_support()
+                        .aria_label(branches.clone())
+                        .truncate()
+                        .text_size(fonts::ui(cx, 11.))
+                        .text_color(aurora::nevoa_2(cx))
+                        .child(branches)
+                }),
+        );
+    let row = |glyph: Option<Div>, text: String, figure: Option<String>, fig: &'static str| {
+        h_flex()
+            .gap_2()
+            .items_center()
+            .children(glyph)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(fonts::ui(cx, 13.))
+                    .text_color(aurora::tinta(cx))
+                    .child(text),
+            )
+            .children(figure.map(|f| {
+                div()
+                    .id(fig)
+                    .test_support()
+                    .aria_label(f.clone())
+                    .flex_none()
+                    .text_size(fonts::ui(cx, 12.))
+                    .text_color(aurora::nevoa(cx))
+                    .child(f)
+            }))
+    };
+    let mut rows = vec![heading.into_any_element()];
+    for failed in &line.failed {
+        let glyph = crate::sidebar::disc_glyph(aurora::erro(cx), Lucide::X, cx);
+        let said = format!("{}, failed, {}", failed.name, failed.duration);
+        rows.push(
+            row(
+                Some(glyph),
+                failed.name.clone(),
+                Some(failed.duration.clone()),
+                "pr-failed-time",
+            )
+            .id(SharedString::from(format!("pr-failed-{}", failed.name)))
+            .test_support()
+            .aria_label(said)
+            .into_any_element(),
+        );
+    }
+    if let Some(summary) = line.summary.clone() {
+        let glyph = if line.spinner || summary.ends_with("running") {
+            // Its own id: the spinners must not share a parent (`Spinning`).
+            Some(
+                div().flex_none().size(px(18.)).child(
+                    div()
+                        .id("pr-spinner")
+                        .test_support()
+                        .aria_label("Running")
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(spinning.clone()),
+                ),
+            )
+        } else if summary.ends_with("passed") {
+            Some(crate::sidebar::disc_glyph(
+                aurora::ok(cx),
+                Lucide::Check,
+                cx,
+            ))
+        } else {
+            None
+        };
+        rows.push(
+            row(glyph, summary.clone(), line.since.clone(), "pr-since")
+                .id("pr-checks")
+                .test_support()
+                .aria_label(summary)
+                .into_any_element(),
+        );
+    }
+    for note in [&line.review, &line.conflict].into_iter().flatten() {
+        rows.push(
+            div()
+                .text_size(fonts::ui(cx, 12.))
+                .text_color(aurora::brasa_text(cx))
+                .child(note.clone())
+                .into_any_element(),
+        );
+    }
+    let url = pr.url.clone();
+    rows.push(
+        h_flex()
+            .pt_1()
+            .child(
+                Button::new("pr-open")
+                    .small()
+                    .label("Open in Browser")
+                    .accessibility_label("Open in Browser")
+                    .on_click(move |_, _, cx| cx.open_url(&url)),
+            )
+            .into_any_element(),
+    );
+    Some(
+        section(
+            "Pull Request",
+            v_flex().id("pr-rows").gap_2().children(rows),
+            cx,
+        )
+        .id("inspector-pull-request"),
+    )
 }
 
 /// Proposed changes: the files this session edited, with their added and removed lines.
@@ -1266,6 +1424,106 @@ mod tests {
         assert!(
             !found("inspector-changes-rows", cx),
             "in place of Proposed changes"
+        );
+    }
+
+    /// A session in `repo` whose pull request is `pr`.
+    fn with_pr(
+        cx: &mut TestAppContext,
+        edit: impl FnOnce(&mut wai_settings::PullRequest),
+    ) -> (tempfile::TempDir, Entity<Workspace>, &mut VisualTestContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (workspace, session, _sc, cx) = in_repo(&repo, cx);
+        let mut pr = wai_settings::PullRequest {
+            number: 42,
+            url: "https://github.com/o/r/pull/42".into(),
+            title: "Retry update downloads on 502".into(),
+            head: "fix/updater-502".into(),
+            base: "main".into(),
+            watching: true,
+            ..Default::default()
+        };
+        edit(&mut pr);
+        workspace.update(cx, |w, cx| w.set_pr(&session, Some(pr), cx));
+        cx.run_until_parked();
+        (tmp, workspace, cx)
+    }
+
+    #[gpui_kit::test]
+    fn cpr_pull_request_section_under_source_control(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (workspace, session, _sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        assert!(!found("pr-title", cx), "no section without a pull request");
+        let pr = wai_settings::PullRequest {
+            number: 42,
+            title: "T".into(),
+            ..Default::default()
+        };
+        workspace.update(cx, |w, cx| w.set_pr(&session, Some(pr), cx));
+        cx.run_until_parked();
+        let top = |id: &'static str, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(id).bounds().top()
+            })
+        };
+        let (sc, pr) = (top("sc-branch", cx), top("pr-title", cx));
+        assert!(sc < pr, "{sc:?} {pr:?}");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_pull_request_section_shows_number_title_and_branches(cx: &mut TestAppContext) {
+        let (_tmp, _w, cx) = with_pr(cx, |_| {});
+        assert_eq!(
+            sc_label("pr-title", cx).as_deref(),
+            Some("#42 Retry update downloads on 502")
+        );
+        assert_eq!(
+            sc_label("pr-branches", cx).as_deref(),
+            Some("fix/updater-502 into main")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_checks_running_shows_spinner_and_time(cx: &mut TestAppContext) {
+        use wai_settings::{Check, CheckStatus};
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+            - 40;
+        let (_tmp, _w, cx) = with_pr(cx, |pr| {
+            pr.checks = (0..7)
+                .map(|n| Check {
+                    name: format!("c{n}"),
+                    status: CheckStatus::Running,
+                    started: Some(started),
+                    ..Default::default()
+                })
+                .collect();
+        });
+        assert_eq!(
+            sc_label("pr-checks", cx).as_deref(),
+            Some("7 checks running")
+        );
+        assert!(sc_found("pr-spinner", cx));
+        let since = sc_label("pr-since", cx).unwrap();
+        let secs: i64 = since.trim_end_matches('s').parse().unwrap_or(0);
+        assert!((40..55).contains(&secs), "{since}"); // 40 s, plus a slow runner's lag
+    }
+
+    #[gpui_kit::test]
+    fn cpr_open_in_browser_opens_the_url(cx: &mut TestAppContext) {
+        let (_tmp, _w, cx) = with_pr(cx, |_| {});
+        click("pr-open", cx);
+        assert_eq!(
+            cx.opened_url().as_deref(),
+            Some("https://github.com/o/r/pull/42")
         );
     }
 

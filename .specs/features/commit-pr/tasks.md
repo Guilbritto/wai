@@ -733,9 +733,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `agents_view::tests::cpr_pull_request_section_under_source_control`, `cpr_pull_request_section_shows_number_title_and_branches`, `cpr_checks_running_shows_spinner_and_time` and `cpr_open_in_browser_opens_the_url` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 167 `cpr_` tests pass (no silent deletions)
+- [x] `agents_view::tests::cpr_pull_request_section_under_source_control`, `cpr_pull_request_section_shows_number_title_and_branches`, `cpr_checks_running_shows_spinner_and_time` and `cpr_open_in_browser_opens_the_url` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 167 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
