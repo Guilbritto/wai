@@ -490,9 +490,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `hidden_ask::tests::cpr_hidden_ask_returns_the_agents_reply`, `cpr_hidden_ask_never_reaches_a_transcript_or_extensions`, `cpr_hidden_ask_refuses_permissions`, `cpr_hidden_ask_past_its_deadline_times_out` and `cpr_hidden_sessions_stay_out_of_history` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 110 `cpr_` tests pass (no silent deletions)
+- [x] `hidden_ask::tests::cpr_hidden_ask_returns_the_agents_reply`, `cpr_hidden_ask_never_reaches_a_transcript_or_extensions`, `cpr_hidden_ask_refuses_permissions`, `cpr_hidden_ask_past_its_deadline_times_out` and `cpr_hidden_sessions_stay_out_of_history` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 110 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

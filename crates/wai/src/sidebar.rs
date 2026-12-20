@@ -404,11 +404,15 @@ impl Workspace {
                         None => Default::default(),
                     };
                     let rows = sessions.into_iter().map(|s| (canonical(&s.cwd), s));
-                    (rows.collect(), found)
+                    (rows.collect::<Vec<_>>(), found)
                 })
                 .await;
             this.update(cx, |this, cx| {
-                this.history = rows;
+                let hidden = &this.hidden_sessions;
+                this.history = rows
+                    .into_iter()
+                    .filter(|(_, row)| !hidden.contains(&row.id))
+                    .collect();
                 this.elsewhere = elsewhere;
                 this.sync_drafts(cx);
                 // R14: the saved state keeps no titles, so an untitled open session takes its

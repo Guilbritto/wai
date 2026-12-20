@@ -416,6 +416,10 @@ pub struct Workspace {
     /// The sessions an extension opened in the background and the owner has not been shown: out
     /// of the sidebar, the topbar counts and notifications. Each maps to its opener.
     pub(crate) hidden: HashMap<EntityId, ExtId>,
+    /// The hidden asks in flight (a commit or pull request draft), by session id.
+    pub(crate) hidden_asks: HashMap<String, crate::hidden_ask::HiddenAsk>,
+    /// The sessions that answered a hidden ask, last 200: out of History, out of the transcript.
+    pub(crate) hidden_sessions: Vec<String>,
     /// The sessions an extension opened in the background, shown or not: their opener may hide
     /// them again (`sessions/hide`).
     // ponytail: not saved, so a session shown before a restart stays shown; save an `opened_by`
@@ -703,6 +707,11 @@ impl Workspace {
             focus_history: Vec::new(),
             panes_width: Default::default(),
             hidden: HashMap::new(),
+            hidden_asks: HashMap::new(),
+            hidden_sessions: remembered
+                .as_ref()
+                .map(|s| s.hidden_sessions.clone())
+                .unwrap_or_default(),
             opened: HashMap::new(),
             feed: Feed::default(),
             modes_seen: remembered
@@ -1418,8 +1427,7 @@ impl Workspace {
             hidden: self.hidden_items.clone(),
             long_context: self.long_context.clone(),
             rail_order: self.rail_order.clone(),
-            // ponytail: T19 keeps the hidden ask ids on Workspace and saves them here.
-            hidden_sessions: Vec::new(),
+            hidden_sessions: self.hidden_sessions.clone(),
         };
         // ponytail: a few hundred bytes on the UI thread; move to the background executor if
         // it ever shows in a frame.
@@ -1461,6 +1469,9 @@ impl Workspace {
     }
 
     fn route(&mut self, event: &RegistryEvent, cx: &mut Context<Self>) {
+        if self.route_hidden(event) {
+            return;
+        }
         match event {
             RegistryEvent::Session {
                 agent,

@@ -25,6 +25,7 @@ mod ext_sessions;
 mod extensions_view;
 mod files;
 mod git;
+mod hidden_ask;
 mod icon_theme;
 mod instance;
 mod layout;
