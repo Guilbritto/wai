@@ -955,8 +955,8 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] The six headings are in the doc, and neither "Activity capsule" nor `topbar-status` is
-- [ ] `**Build**` line passes
+- [x] The six headings are in the doc, and neither "Activity capsule" nor `topbar-status` is
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build
