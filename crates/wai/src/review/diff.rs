@@ -537,11 +537,6 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// The activity viewer's words while Review lists `n` files.
-pub(crate) fn status(n: usize) -> String {
-    format!("Reviewing {}", plural(n, "changed file", "changed files"))
-}
-
 /// The footer's count words.
 pub(crate) fn footer(n: usize) -> String {
     format!("{}, sent as one message", plural(n, "comment", "comments"))
@@ -670,12 +665,6 @@ mod tests {
             default: "main".into(),
             merge_base: merge_base.map(str::to_string),
         }
-    }
-
-    #[test]
-    fn rev_status_words_count_files() {
-        assert_eq!(status(3), "Reviewing 3 changed files");
-        assert_eq!(status(1), "Reviewing 1 changed file");
     }
 
     #[test]

@@ -7272,9 +7272,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// At 700 px, with a 60-character project name and 4 panes, the project name stays whole
-    /// (the status words are what truncate) and every action stays inside the window, clear of
-    /// the status.
+    /// At 700 px, with a 60-character project name and 4 panes, the title gives way and every
+    /// action stays inside the window, clear of the title.
     #[gpui_kit::test]
     fn top_bar_fits_narrow_window(cx: &mut TestAppContext) {
         let (workspace, cx) = open(cx, Settings::default());
@@ -7284,55 +7283,16 @@ pub(crate) mod tests {
             w.panes = (0..4).map(|_| Pane::Empty(None)).collect();
             cx.notify();
         });
-        let chip_width = |window, cx: &mut VisualTestContext| {
-            cx.simulate_resize(window);
-            cx.run_until_parked();
-            let chip = cx.debug_bounds("topbar-project").expect("project drawn");
-            chip.size.width
-        };
-        let wide = chip_width(size(px(1400.), px(900.)), cx);
-        let narrow = chip_width(size(px(700.), px(700.)), cx);
-
-        assert_eq!(
-            narrow, wide,
-            "the name stays whole: {narrow:?} at 700 px, {wide:?} at 1400 px"
-        );
+        cx.simulate_resize(size(px(700.), px(700.)));
+        cx.run_until_parked();
         assert!(crate::sidebar::tests::label("bottombar-version", cx).is_some());
-        let status = cx.debug_bounds("topbar-status").expect("status drawn");
+        let title = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("topbar-title").bounds()
+        });
         let actions = cx.debug_bounds("topbar-actions").expect("actions drawn");
         assert!(actions.right() <= px(700.), "{actions:?}");
-        assert!(status.right() < actions.left(), "{status:?} {actions:?}");
-    }
-
-    /// A turn's timer stays clear of the context and cost beside it while the status words give
-    /// way.
-    #[gpui_kit::test]
-    fn top_bar_timer_clears_the_usage(cx: &mut TestAppContext) {
-        cx.executor().allow_parking(); // the fake agent is a real process
-        let (workspace, cx) = open(cx, fake_settings("--ask-permission"));
-        let session = start_now(&workspace, cx);
-        cx.simulate_input("edit");
-        cx.simulate_keystrokes("enter");
-        wait_until(cx, "needs you", |cx| {
-            session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
-        });
-        session.update(cx, |s, _| {
-            s.model.usage = Some(crate::chat::UsageInfo {
-                used: 196_000,
-                size: 200_000,
-                cost_usd: Some(0.15),
-            })
-        });
-        for width in [1400., 1000., 800.] {
-            cx.simulate_resize(size(px(width), px(800.)));
-            cx.run_until_parked();
-            let timer = cx.debug_bounds("topbar-timer").expect("timer drawn");
-            let usage = cx.debug_bounds("topbar-usage").expect("usage drawn");
-            assert!(
-                timer.right() <= usage.left(),
-                "{width}: {timer:?} {usage:?}"
-            );
-        }
+        assert!(title.right() <= actions.left(), "{title:?} {actions:?}");
     }
 
     /// Presses at `from` and moves 1 px: on the macOS title bar, a window move. The test
@@ -7350,17 +7310,6 @@ pub(crate) mod tests {
             window.find("topbar-palette").bounds().center()
         });
         press_and_nudge(palette, cx);
-    }
-
-    /// The control: the rest of the bar still moves the window.
-    #[cfg(target_os = "macos")]
-    #[gpui_kit::test]
-    #[should_panic(expected = "not implemented")]
-    fn top_bar_project_moves_the_window(cx: &mut TestAppContext) {
-        let (_, cx) = open(cx, Settings::default());
-        cx.update(|window, cx| window.render_frame(cx));
-        let project = cx.debug_bounds("topbar-project").expect("project drawn");
-        press_and_nudge(project.center(), cx);
     }
 
     /// In full screen the traffic lights leave, and the rail's top row shrinks with them.

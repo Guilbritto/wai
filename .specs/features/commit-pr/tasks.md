@@ -934,10 +934,10 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `topbar::tests::cpr_toolbar_shows_title_then_buttons_only` passes
-- [ ] The rewritten `top_bar_fits_narrow_window` and `top_bar_fits_four_extension_items` pass; every removed test is named in the commit body
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 200 `cpr_` tests pass (no silent deletions)
+- [x] `topbar::tests::cpr_toolbar_shows_title_then_buttons_only` passes
+- [x] The rewritten `top_bar_fits_narrow_window` and `top_bar_fits_four_extension_items` pass; every removed test is named in the commit body
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 200 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

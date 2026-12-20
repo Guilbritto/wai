@@ -1,5 +1,4 @@
-//! The top bar: the focused session's title, a capsule with the project, branch and status, and
-//! the global actions. On macOS it is the title bar of the main panel; the rail holds the traffic
+//! The top bar: the focused session's title and the global actions. On macOS it is the title bar of the main panel; the rail holds the traffic
 //! lights.
 
 use gpui_kit::assets::IconName as Lucide;
@@ -18,9 +17,8 @@ use crate::appearance::fonts;
 use crate::aurora;
 use crate::bars::{TOP_ITEMS, drawn, ext_item, hide_entries, hide_menu};
 use crate::campo;
-use crate::chat::{ChatSession, TurnState};
-use crate::lifecycle::{self, Lifecycle};
-use crate::sidebar::{SidebarTab, detail, draft_title, session_title, words};
+use crate::chat::TurnState;
+use crate::sidebar::{SidebarTab, draft_title, session_title};
 use crate::workspace::{Pane, Workspace, folder_name};
 
 /// The title of the focused pane: its session's (a browser's session's), a draft's, else the
@@ -44,26 +42,6 @@ fn pane_title(pane: Option<&Pane>, project: &std::path::Path, cx: &App) -> Strin
         }
         _ => folder_name(project),
     }
-}
-
-/// The activity viewer's words for a session: its row's while Active, "Snoozed until ..." while
-/// Snoozed, "Marked as done" once Done. A session in the terminal says nothing.
-/// An idle Active session that Review lists `reviewing` files of reads as that instead.
-fn status_words(s: &ChatSession, reviewing: Option<usize>) -> Option<String> {
-    if s.in_terminal() {
-        return None;
-    }
-    Some(match s.model.lifecycle {
-        Lifecycle::Snoozed { until, .. } => lifecycle::topbar(until, crate::sidebar::now()),
-        Lifecycle::Active
-            if let Some(n) = reviewing.filter(|n| *n > 0)
-                && s.model.state == TurnState::Idle
-                && s.model.waiting.is_empty() =>
-        {
-            crate::review::diff::status(n)
-        }
-        _ => words(&detail(&s.model, s.changed_files().len())),
-    })
 }
 
 /// The toolbar's height: the main panel's 4 px inset above it and the cards' 4 px below make it
@@ -137,73 +115,6 @@ impl Workspace {
             }
             false => pane_title(pane, &self.project, cx),
         };
-        // A focused Review describes the session it shows.
-        let shown = (pane.and_then(Pane::session))
-            .or_else(|| match pane {
-                Some(Pane::Review(review)) => review.read(cx).session(),
-                _ => None,
-            })
-            .cloned();
-        let session = shown.as_ref().map(|s| s.read(cx));
-        let reviewing = (self.review())
-            .map(|r| r.read(cx))
-            .filter(|r| r.session() == shown.as_ref())
-            .and_then(|r| r.count());
-        let branch = session
-            .and_then(|s| s.head.as_ref())
-            .and_then(|head| head.branch.clone())
-            .or_else(|| self.project_branch.clone());
-        // The words, and the elapsed time muted after them (the mockup's `.msg` and `.figure`).
-        let state = session.and_then(|s| {
-            let said = status_words(s, reviewing)?;
-            let timer = s.turn_started().or(s.since).filter(|_| s.busy());
-            Some((
-                said,
-                timer.map(|at| crate::sidebar::clock_age(at.elapsed())),
-            ))
-        });
-        // What the pane header used to float over the transcript: the context and the cost.
-        let usage = session.and_then(|s| s.model.usage.as_ref()).map(|u| {
-            (
-                crate::chat::usage_label(u),
-                u.cost_usd.map(crate::chat::cost_label),
-            )
-        });
-        let working = matches!(session.map(|s| s.status()), Some(TurnState::Working));
-        let status = self
-            .shown("wai.status")
-            .then_some(state)
-            .flatten()
-            .map(|(said, figure)| {
-                // Its own width: the project name gives way, the timer never slides under the usage.
-                h_flex()
-                    .flex_grow(1.)
-                    .flex_shrink_1()
-                    .min_w_0()
-                    .h(px(34.))
-                    .px(px(8.))
-                    .gap(px(4.))
-                    .when(working, |el| el.child(self.spinning.clone()))
-                    .child(
-                        div()
-                            .id("topbar-status-text")
-                            .aria_label(said.clone())
-                            .test_support()
-                            .min_w_0()
-                            .truncate()
-                            .child(said),
-                    )
-                    .children(figure.map(|f| {
-                        div()
-                            .id("topbar-timer")
-                            .aria_label(f.clone())
-                            .test_support()
-                            .flex_none()
-                            .text_color(aurora::nevoa(cx))
-                            .debug_selector(|| "topbar-timer".into())
-                            .child(f)
-                    }))
-            });
         let items = self.bar_items(Bar::Top, cx);
         let drawn = (items.iter())
             .filter(|i| drawn(i, &self.hidden_items))
@@ -213,70 +124,6 @@ impl Workspace {
             .map(|(ix, item)| ext_item(item, true, ("topbar-item", ix), cx))
             .collect();
 
-        // The activity viewer (the mockup's `.activity`): project and branch, a rule, the status.
-        let project = h_flex()
-            .debug_selector(|| "topbar-project".into())
-            .flex_none()
-            .h(px(34.))
-            .px(px(8.))
-            .gap(px(4.))
-            .text_color(aurora::tinta(cx))
-            .child(
-                Icon::new(IconName::Folder)
-                    .with_size(px(14.))
-                    .text_color(aurora::nevoa(cx)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(folder_name(&self.project)),
-            )
-            .children(branch.map(|b| {
-                h_flex()
-                    .flex_none()
-                    .gap(px(4.))
-                    .child(
-                        Icon::new(IconName::ChevronRight)
-                            .with_size(px(11.))
-                            .text_color(aurora::nevoa(cx)),
-                    )
-                    .child(div().flex_none().child(b))
-            }));
-        let rule = status.is_some().then(|| {
-            div()
-                .flex_none()
-                .w(px(1.))
-                .h(px(18.))
-                .bg(aurora::borda_forte(cx))
-        });
-        let status_capsule = capsule(cx)
-            .w_full()
-            .px(px(4.))
-            .text_size(fonts::ui(cx, 13.))
-            .text_color(aurora::tinta(cx))
-            .debug_selector(|| "topbar-status".into())
-            .min_w_0()
-            .overflow_hidden()
-            .child(project)
-            .children(rule)
-            .children(status)
-            .children(usage.map(|(context, cost)| {
-                h_flex()
-                    .debug_selector(|| "topbar-usage".into())
-                    .flex_none()
-                    .gap(px(6.))
-                    .pr(px(8.))
-                    .text_color(aurora::nevoa(cx))
-                    .child(div().id("session-usage").child(context).test_support())
-                    .children(cost.map(|cost| {
-                        div()
-                            .id("session-cost")
-                            .aria_label(cost.clone())
-                            .child(cost)
-                            .test_support()
-                    }))
-            }));
         // Clipped: in a very narrow window the title gives way, not the actions.
         let left = h_flex()
             .flex_1()
@@ -393,7 +240,6 @@ impl Workspace {
                     .children(own_items)
             }));
         let mut own = vec![
-            ("wai.status", "Agent status"),
             ("wai.palette", "Command palette"),
             ("wai.terminal", "Terminal"),
             ("wai.review-toggle", "Review"),
@@ -421,13 +267,6 @@ impl Workspace {
             .pr_1()
             .items_center()
             .child(left)
-            .child(
-                div()
-                    .w(px(460.))
-                    .flex_shrink_1()
-                    .min_w_0()
-                    .child(status_capsule),
-            )
             .child(right)
             .test_support()
             .context_menu(move |menu, _, _| hide_menu(menu, &entries, &hidden, workspace.clone()));
@@ -467,8 +306,8 @@ mod tests {
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
     use crate::chat::TurnState;
-    use crate::lifecycle::{self, Lifecycle};
-    use crate::sidebar::tests::{label, pin_clock, with_sessions};
+    use crate::lifecycle::Lifecycle;
+    use crate::sidebar::tests::{label, with_sessions};
     use crate::workspace::Pane;
     use crate::workspace::Workspace;
     use crate::workspace::tests::{click, menu_item, toggle_review_pane, wait_until};
@@ -499,112 +338,6 @@ mod tests {
             s.set_lifecycle(lifecycle, cx);
         });
         cx.run_until_parked();
-    }
-
-    fn status(cx: &mut VisualTestContext) -> String {
-        label("topbar-status-text", cx).expect("the topbar draws a status")
-    }
-
-    #[gpui_kit::test]
-    fn inbox_topbar_reads_snoozed_until(cx: &mut TestAppContext) {
-        let (workspace, cx) = shown_session(cx);
-        let now = pin_clock(10, 0);
-        let moment = |days: i64, h: u32| {
-            let day = (now + chrono::Duration::days(days)).date_naive();
-            let t = day.and_hms_opt(h, 30, 0).unwrap();
-            t.and_local_timezone(chrono::Local).unwrap().timestamp()
-        };
-        for (until, said) in [
-            (moment(0, 15), "Snoozed until 15:30"),
-            (moment(1, 9), "Snoozed until tomorrow"),
-            (moment(3, 9), "Snoozed until Saturday"),
-        ] {
-            set(
-                &workspace,
-                Lifecycle::Snoozed { until, at: 0 },
-                TurnState::Idle,
-                cx,
-            );
-            assert_eq!(status(cx), said);
-        }
-    }
-
-    /// Every word of the ladder, read in the topbar as the row reads it.
-    #[gpui_kit::test]
-    fn inbox_topbar_reads_the_row_words(cx: &mut TestAppContext) {
-        use crate::sidebar::tests::{asking, request, row_words};
-
-        let (workspace, cx) = shown_session(cx);
-        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
-        let flags = |done: bool, plan: bool, cx: &mut VisualTestContext| {
-            session.update(cx, |s, _| {
-                s.model.waiting.clear();
-                s.model.done = done;
-                s.model.plan_written = plan;
-            });
-        };
-        let same = |said: &str, cx: &mut VisualTestContext| {
-            assert_eq!(status(cx), said);
-            assert_eq!(row_words(0, cx), said);
-        };
-        flags(false, false, cx);
-        set(&workspace, Lifecycle::Active, TurnState::Idle, cx);
-        same("Idle", cx);
-        session.update(cx, |s, _| {
-            s.model.on_permission(request("Run ls", false, None))
-        });
-        set(&workspace, Lifecycle::Active, TurnState::NeedsYou, cx);
-        same("Wants approval: Run ls", cx);
-        flags(false, false, cx);
-        session.update(cx, |s, _| s.model.on_question(asking("Which one?")));
-        set(&workspace, Lifecycle::Active, TurnState::NeedsYou, cx);
-        same("Asks: Which one?", cx);
-        flags(false, false, cx);
-        set(
-            &workspace,
-            Lifecycle::Active,
-            TurnState::Error("exit 1".into()),
-            cx,
-        );
-        same("Agent exited, restart to continue", cx);
-        set(&workspace, Lifecycle::Active, TurnState::Working, cx);
-        same("Thinking…", cx);
-        flags(true, true, cx);
-        set(&workspace, Lifecycle::Active, TurnState::Idle, cx);
-        same("Plan written", cx);
-        flags(true, false, cx);
-        set(&workspace, Lifecycle::Active, TurnState::Idle, cx);
-        same("Finished", cx);
-        set(&workspace, Lifecycle::Done, TurnState::Idle, cx);
-        same("Marked as done", cx);
-        let until = lifecycle::unix_now() + 3600;
-        set(
-            &workspace,
-            Lifecycle::Snoozed { until, at: 0 },
-            TurnState::Idle,
-            cx,
-        );
-        assert!(status(cx).starts_with("Snoozed until "), "{}", status(cx));
-        assert!(row_words(0, cx).starts_with("Until "));
-    }
-
-    /// The wait ends the status as the row's clock does: `1:12`, not `1m 12s`.
-    #[gpui_kit::test]
-    fn inbox_topbar_ends_the_status_with_the_wait_time(cx: &mut TestAppContext) {
-        let (workspace, cx) = shown_session(cx);
-        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
-        session.update(cx, |s, _| {
-            s.since = Some(std::time::Instant::now() - std::time::Duration::from_secs(72));
-        });
-        set(&workspace, Lifecycle::Active, TurnState::NeedsYou, cx);
-        assert_eq!(label("topbar-timer", cx).as_deref(), Some("1:12"));
-    }
-
-    #[gpui_kit::test]
-    fn inbox_topbar_reads_marked_as_done(cx: &mut TestAppContext) {
-        let (workspace, cx) = shown_session(cx);
-        set(&workspace, Lifecycle::Done, TurnState::Idle, cx);
-        assert_eq!(status(cx), "Marked as done");
     }
 
     use gpui_kit::test::TestWindowExt as _;
@@ -697,47 +430,6 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn rev_status_reads_reviewing_n_changed_files(
-        cx: &mut TestAppContext,
-        one: &mut TestAppContext,
-    ) {
-        let (workspace, cx) = shown_session(cx);
-        reviewing_files(3, &workspace, cx);
-        assert_eq!(status(cx), "Reviewing 3 changed files");
-        let (workspace, cx) = shown_session(one);
-        reviewing_files(1, &workspace, cx);
-        assert_eq!(status(cx), "Reviewing 1 changed file");
-    }
-
-    #[gpui_kit::test]
-    fn rev_status_keeps_the_sessions_words_while_busy(cx: &mut TestAppContext) {
-        use crate::sidebar::tests::{request, row_words};
-
-        let (workspace, cx) = shown_session(cx);
-        reviewing_files(2, &workspace, cx);
-        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
-        assert_eq!(status(cx), "Reviewing 2 changed files");
-        set(&workspace, Lifecycle::Active, TurnState::Working, cx);
-        assert_eq!(status(cx), row_words(0, cx));
-        assert!(!status(cx).starts_with("Reviewing"));
-        session.update(cx, |s, _| {
-            s.model.on_permission(request("Run ls", false, None))
-        });
-        set(&workspace, Lifecycle::Active, TurnState::NeedsYou, cx);
-        assert_eq!(status(cx), "Wants approval: Run ls");
-        session.update(cx, |s, _| s.model.waiting.clear());
-        set(
-            &workspace,
-            Lifecycle::Active,
-            TurnState::Error("exit 1".into()),
-            cx,
-        );
-        assert_eq!(status(cx), "Agent exited, restart to continue");
-        set(&workspace, Lifecycle::Active, TurnState::Idle, cx);
-        assert_eq!(status(cx), "Reviewing 2 changed files");
-    }
-
-    #[gpui_kit::test]
     fn rev_review_focused_toolbar_describes_the_reviewed_session(cx: &mut TestAppContext) {
         let (workspace, cx) = shown_session(cx);
         reviewing_files(2, &workspace, cx);
@@ -752,6 +444,45 @@ mod tests {
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_pane(review, window, cx)));
         cx.run_until_parked();
         assert_eq!(label("topbar-title", cx).as_deref(), Some(title.as_str()));
-        assert_eq!(status(cx), "Reviewing 2 changed files");
+    }
+
+    /// SC-66: the toolbar is the title, then the buttons; the activity viewer is gone.
+    #[gpui_kit::test]
+    fn cpr_toolbar_shows_title_then_buttons_only(cx: &mut TestAppContext) {
+        let (workspace, cx) = shown_session(cx);
+        set(&workspace, Lifecycle::Active, TurnState::Working, cx);
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        session.update(cx, |s, _| {
+            s.model.usage = Some(crate::chat::UsageInfo {
+                used: 1000,
+                size: 200_000,
+                cost_usd: Some(0.42),
+            });
+        });
+        cx.run_until_parked();
+        let x = |id: &'static str, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(id).bounds().center().x
+            })
+        };
+        let (title, search, terminal) = (
+            x("topbar-title", cx),
+            x("topbar-palette", cx),
+            x("topbar-terminal", cx),
+        );
+        assert!(title < terminal && title < search, "title first");
+        for gone in [
+            "topbar-status",
+            "topbar-status-text",
+            "topbar-timer",
+            "topbar-usage",
+            "topbar-project",
+            "session-usage",
+            "session-cost",
+        ] {
+            assert_eq!(label(gone, cx), None, "{gone}");
+            assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+        }
     }
 }

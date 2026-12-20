@@ -2233,10 +2233,14 @@ pub(crate) mod tests {
             label(("topbar-item", 3usize), cx).is_some()
         });
         assert!(label(("topbar-item", 4usize), cx).is_none());
-        let status = cx.debug_bounds("topbar-status").expect("status drawn");
+        let title = cx.update(|window, cx| {
+            use gpui_kit::test::TestWindowExt as _;
+            window.render_frame(cx);
+            window.find("topbar-title").bounds()
+        });
         let actions = cx.debug_bounds("topbar-actions").expect("actions drawn");
         assert!(actions.right() <= px(900.), "{actions:?}");
-        assert!(status.right() < actions.left(), "{status:?} {actions:?}");
+        assert!(title.right() <= actions.left(), "{title:?} {actions:?}");
     }
 
     /// A click reaches the extension; hiding the item in the bar's menu removes it, and a

@@ -26,5 +26,4 @@ pub use model::ToolItem;
 #[cfg(test)]
 pub use model::UsageInfo;
 pub use model::{ChatItem, ChatModel, NoticeKind, TurnState, signed_out};
-pub(crate) use render::{cost_label, usage_label};
 pub use view::{ChatEvent, ChatSession};

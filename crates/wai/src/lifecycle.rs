@@ -112,15 +112,6 @@ pub fn banner(until: i64, now: DateTime<Local>) -> String {
     format!("Snoozed until {} at {}.", day_ahead(t, now), clock(t))
 }
 
-/// The topbar status: "Snoozed until 16:20" today, "Snoozed until tomorrow" otherwise.
-pub fn topbar(until: i64, now: DateTime<Local>) -> String {
-    let t = local(until, now);
-    match day_ahead(t, now).as_str() {
-        "today" => format!("Snoozed until {}", clock(t)),
-        day => format!("Snoozed until {day}"),
-    }
-}
-
 /// When it was snoozed, for the inspector: "Today, 16:20".
 pub fn snoozed_on(at: i64, now: DateTime<Local>) -> String {
     let t = local(at, now);
@@ -262,23 +253,6 @@ mod tests {
         assert_eq!(
             banner(at(17, 9, 0).timestamp(), now),
             "Snoozed until tomorrow at 9:00."
-        );
-    }
-
-    #[test]
-    fn topbar_reads_time_today_or_day() {
-        let now = at(16, 10, 0);
-        assert_eq!(
-            topbar(at(16, 16, 20).timestamp(), now),
-            "Snoozed until 16:20"
-        );
-        assert_eq!(
-            topbar(at(17, 9, 0).timestamp(), now),
-            "Snoozed until tomorrow"
-        );
-        assert_eq!(
-            topbar(at(18, 9, 0).timestamp(), now),
-            "Snoozed until Friday"
         );
     }
 
