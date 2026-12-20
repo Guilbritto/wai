@@ -1,12 +1,11 @@
 //! Installs the Claude Code plugins an extension requires, with the user's `claude` CLI, after
 //! the user pressed Install. Argv only, no shell, never `-y`.
 
-use std::io::Read as _;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::proc;
 use wai_ext::RequiredPlugin;
 use wai_ext::panel::clamp;
 
@@ -44,9 +43,6 @@ fn command(claude: &Path, cwd: &Path) -> Command {
 }
 
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
-/// Longest wait for the captured text once `claude` has exited.
-const CAPTURE_WAIT: Duration = Duration::from_secs(2);
-const CAPTURE_BYTES: u64 = 64 * 1024;
 
 /// The ids `claude plugin list --json` shows; empty on any failure or hang.
 pub fn installed(claude: &Path, cwd: &Path) -> Vec<String> {
@@ -64,50 +60,14 @@ pub fn installed(claude: &Path, cwd: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Sends what the pipe holds (at most 64 KiB) when it closes. The receiver waits a bounded time:
-/// a grandchild may keep the pipe open after `claude` exits.
-fn capture(pipe: Option<impl std::io::Read + Send + 'static>) -> mpsc::Receiver<String> {
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(pipe) = pipe {
-            // A read error leaves what came so far.
-            pipe.take(CAPTURE_BYTES).read_to_end(&mut bytes).ok();
-        }
-        tx.send(String::from_utf8_lossy(&bytes).into_owned()).ok();
-    });
-    rx
-}
-
 /// Runs `cmd` with both outputs captured; kills it at `timeout`.
-pub(crate) fn run(
-    mut cmd: Command,
-    timeout: Duration,
-) -> Result<(ExitStatus, String, String), String> {
-    let mut child = cmd
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not run claude: {e}"))?;
-    let (stdout, stderr) = (capture(child.stdout.take()), capture(child.stderr.take()));
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                child.kill().ok();
-                child.wait().ok();
-                return Err(format!("no answer in {} minutes", timeout.as_secs() / 60));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(e) => {
-                child.kill().ok();
-                return Err(e.to_string());
-            }
-        }
-    };
-    let text = |rx: mpsc::Receiver<String>| rx.recv_timeout(CAPTURE_WAIT).unwrap_or_default();
-    Ok((status, text(stdout), text(stderr)))
+pub(crate) fn run(cmd: Command, timeout: Duration) -> Result<(ExitStatus, String, String), String> {
+    let out = proc::run(cmd, timeout, None).map_err(|e| match e {
+        proc::RunError::Spawn(e) => format!("could not run claude: {e}"),
+        proc::RunError::TimedOut => format!("no answer in {} minutes", timeout.as_secs() / 60),
+    })?;
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    Ok((out.status, text(out.stdout), text(out.stderr)))
 }
 
 /// Blocking: run it on a background thread.
@@ -142,6 +102,7 @@ pub fn install(
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
+    use std::time::Instant;
 
     use super::*;
 

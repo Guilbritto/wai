@@ -129,10 +129,10 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `proc::tests::cpr_run_feeds_stdin_and_captures_output`, `cpr_run_kills_a_child_past_its_deadline` (a `sleep 30` child stopped at 200 ms) and `cpr_timed_out_reads_the_seconds` (120 s gives "Timed out after 120s", 60 s gives "Timed out after 60s") pass
-- [ ] The existing `claude_plugins::tests::` and `marketplace::github::` tests pass unchanged
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_ claude_plugins marketplace::github`
-- [ ] Test count: 3 `cpr_` tests pass (no silent deletions)
+- [x] `proc::tests::cpr_run_feeds_stdin_and_captures_output`, `cpr_run_kills_a_child_past_its_deadline` (a `sleep 30` child stopped at 200 ms) and `cpr_timed_out_reads_the_seconds` (120 s gives "Timed out after 120s", 60 s gives "Timed out after 60s") pass
+- [x] The existing `claude_plugins::tests::` and `marketplace::github::` tests pass unchanged
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_ claude_plugins marketplace::github`
+- [x] Test count: 3 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
@@ -1378,7 +1378,7 @@ Proof: `grep -q "Source Control section" docs/design-system.md && grep -q "Split
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none. Execute runs as 6 sequential sub-agent batches (P1 · P2 · P3+P4 · P5 · P6+P7 · P8+P9); the user, away from the PC, asked to iterate to the end of all tasks (2026-12-20).
-**Dispatched:** none
+**Dispatched:** batch 1 (Phase 1, T1-T7) from d87291a, 2026-12-20
 **Walked:** not yet
 
 ---
