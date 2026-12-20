@@ -6,6 +6,11 @@
 // with Phases 5-8's wiring.
 #![allow(dead_code)]
 
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+use crate::proc;
 use serde_json::Value;
 use wai_settings::{Check, CheckStatus, PrReview, PrState, PullRequest};
 
@@ -602,6 +607,158 @@ pub(crate) fn row(pr: &PullRequest) -> RowPr {
         merged_icon: pr.state == PrState::Merged,
         subtitle,
     }
+}
+
+/// Creating the pull request: the title and body come from the agent or from `gh` itself.
+const CREATE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Reading it over the network.
+const READ_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The pull request a session is linked to.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Link {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+}
+
+/// Runs `gh` in `root` with no prompt and no terminal; the error is the first line it printed.
+/// Blocking: run it on a background thread.
+fn gh_run(
+    gh: &Path,
+    root: &Path,
+    args: &[&str],
+    timeout: Duration,
+    stdin: Option<&[u8]>,
+) -> Result<String, String> {
+    let mut cmd = Command::new(gh);
+    cmd.current_dir(root)
+        .args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    // wai has no console on Windows: without this every gh call flashes one.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // CREATE_NO_WINDOW
+    let out = proc::run(cmd, timeout, stdin).map_err(|e| match e {
+        proc::RunError::Spawn(e) => format!("Could not run gh: {e}"),
+        proc::RunError::TimedOut => proc::timed_out(timeout),
+    })?;
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    if out.status.success() {
+        return Ok(text(&out.stdout));
+    }
+    let first = |bytes: &[u8]| {
+        text(bytes)
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.trim().to_string())
+    };
+    Err(first(&out.stderr)
+        .or_else(|| first(&out.stdout))
+        .unwrap_or_else(|| out.status.to_string()))
+}
+
+/// The pull request of the branch checked out in `root`.
+fn current(gh: &Path, root: &Path) -> Result<Link, String> {
+    let json = gh_run(
+        gh,
+        root,
+        &["pr", "view", "--json", "number,url,title"],
+        READ_TIMEOUT,
+        None,
+    )?;
+    let v: Value = serde_json::from_str(&json).map_err(|e| format!("gh pr view: {e}"))?;
+    Ok(Link {
+        number: v.get("number").and_then(Value::as_u64).unwrap_or_default(),
+        url: text(&v, "url"),
+        title: text(&v, "title"),
+    })
+}
+
+/// Creates a ready pull request into `base`; without `text` `gh` fills title and body from the
+/// commits. A branch that already has one links that one.
+pub(crate) fn create(
+    gh: &Path,
+    root: &Path,
+    base: &str,
+    text: Option<(&str, &str)>,
+) -> Result<Link, String> {
+    let made = match text {
+        Some((title, body)) => gh_run(
+            gh,
+            root,
+            &[
+                "pr",
+                "create",
+                "--base",
+                base,
+                "--title",
+                title,
+                "--body-file",
+                "-",
+            ],
+            CREATE_TIMEOUT,
+            Some(body.as_bytes()),
+        ),
+        None => gh_run(
+            gh,
+            root,
+            &["pr", "create", "--base", base, "--fill"],
+            CREATE_TIMEOUT,
+            None,
+        ),
+    };
+    match made {
+        Ok(out) => {
+            let url = out.lines().rev().find(|l| !l.trim().is_empty());
+            let url = url.map(str::trim).unwrap_or_default();
+            let number = url.rsplit('/').next().and_then(|n| n.parse().ok());
+            Ok(Link {
+                number: number.ok_or("gh did not print the pull request's address")?,
+                url: url.to_string(),
+                title: text.map(|(t, _)| t.to_string()).unwrap_or_default(),
+            })
+        }
+        Err(e) if e.contains("already exists") => current(gh, root),
+        Err(e) => Err(e),
+    }
+}
+
+const VIEW_FIELDS: &str = "number,url,title,state,headRefName,baseRefName,headRefOid,mergeable,reviewDecision,statusCheckRollup,reviews,comments";
+
+/// One read of pull request `number`: its view and its line comments.
+pub(crate) fn read(gh: &Path, root: &Path, number: u64) -> Result<Read, String> {
+    let n = number.to_string();
+    let view = gh_run(
+        gh,
+        root,
+        &["pr", "view", &n, "--json", VIEW_FIELDS],
+        READ_TIMEOUT,
+        None,
+    )?;
+    let lines = gh_run(
+        gh,
+        root,
+        &[
+            "api",
+            &format!("repos/{{owner}}/{{repo}}/pulls/{n}/comments"),
+        ],
+        READ_TIMEOUT,
+        None,
+    )?;
+    parse_view(&view, &lines)
+}
+
+/// The login `gh` is signed in as.
+pub(crate) fn me(gh: &Path, root: &Path) -> Result<String, String> {
+    let out = gh_run(
+        gh,
+        root,
+        &["api", "user", "--jq", ".login"],
+        READ_TIMEOUT,
+        None,
+    )?;
+    Ok(out.trim().to_string())
 }
 
 #[cfg(test)]
@@ -1323,5 +1480,188 @@ mod tests {
         p.conflict = true;
         assert_eq!(row(&p).subtitle, "Until checks finish on #12");
         assert_eq!(row(&p).tone, Tone::Red);
+    }
+
+    /// A fake `gh` in `dir`: it answers from `<key>.out`, `<key>.err` and `<key>.code` files the
+    /// test writes with `answer` (key `pr_create`, `pr_view`, `api_user` or `api`), and logs each
+    /// call's arguments, `GH_PROMPT_DISABLED` and the size of its stdin; the last stdin is kept
+    /// in `stdin`.
+    #[cfg(unix)]
+    pub(crate) fn fake_gh(dir: &Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = dir.join("gh");
+        let script = format!(
+            "#!/bin/sh\nd='{d}'\nbody=$(cat)\necho \"$* [$GH_PROMPT_DISABLED] stdin=${{#body}}\" >> \"$d/log\"\n\
+             printf %s \"$body\" > \"$d/stdin\"\n\
+             case \"$1 $2\" in \"pr create\") k=pr_create;; \"pr view\") k=pr_view;; \"api user\") k=api_user;; *) k=api;; esac\n\
+             [ -f \"$d/$k.err\" ] && cat \"$d/$k.err\" >&2\n[ -f \"$d/$k.out\" ] && cat \"$d/$k.out\"\n\
+             [ -f \"$d/$k.code\" ] && exit $(cat \"$d/$k.code\")\nexit 0\n",
+            d = dir.display()
+        );
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// What the fake `gh` prints for `key`, and its exit code.
+    #[cfg(unix)]
+    pub(crate) fn answer(dir: &Path, key: &str, out: &str, err: &str, code: i32) {
+        std::fs::write(dir.join(format!("{key}.out")), out).unwrap();
+        std::fs::write(dir.join(format!("{key}.err")), err).unwrap();
+        std::fs::write(dir.join(format!("{key}.code")), code.to_string()).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn gh_log(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("log")).unwrap_or_default()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cpr_create_passes_base_title_and_body_ready() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gh = fake_gh(tmp.path());
+        answer(
+            tmp.path(),
+            "pr_create",
+            "https://github.com/o/r/pull/42\n",
+            "",
+            0,
+        );
+        let link = create(
+            &gh,
+            tmp.path(),
+            "main",
+            Some(("Retry the updater", "It retries.\nThree times.")),
+        )
+        .unwrap();
+        assert_eq!(
+            link,
+            Link {
+                number: 42,
+                url: "https://github.com/o/r/pull/42".into(),
+                title: "Retry the updater".into()
+            }
+        );
+        let log = gh_log(tmp.path());
+        assert_eq!(
+            log.lines().next(),
+            Some("pr create --base main --title Retry the updater --body-file - [1] stdin=24")
+        );
+        assert!(!log.contains("--draft"));
+        let body = std::fs::read_to_string(tmp.path().join("stdin")).unwrap();
+        assert_eq!(body, "It retries.\nThree times.");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cpr_create_without_text_uses_fill() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gh = fake_gh(tmp.path());
+        answer(
+            tmp.path(),
+            "pr_create",
+            "Creating pull request\nhttps://github.com/o/r/pull/8\n",
+            "",
+            0,
+        );
+        let link = create(&gh, tmp.path(), "develop", None).unwrap();
+        assert_eq!((link.number, link.title.as_str()), (8, ""));
+        assert_eq!(
+            gh_log(tmp.path()).trim(),
+            "pr create --base develop --fill [1] stdin=0"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cpr_create_links_an_existing_pr() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gh = fake_gh(tmp.path());
+        let err = "a pull request for branch \"feat/x\" into branch \"main\" already exists:\nhttps://github.com/o/r/pull/7\n";
+        answer(tmp.path(), "pr_create", "", err, 1);
+        answer(
+            tmp.path(),
+            "pr_view",
+            r#"{"number":7,"url":"https://github.com/o/r/pull/7","title":"Existing"}"#,
+            "",
+            0,
+        );
+        let link = create(&gh, tmp.path(), "main", Some(("New", "body"))).unwrap();
+        assert_eq!(
+            link,
+            Link {
+                number: 7,
+                url: "https://github.com/o/r/pull/7".into(),
+                title: "Existing".into()
+            }
+        );
+        assert!(gh_log(tmp.path()).contains("pr view --json number,url,title"));
+        // Any other failure reports its first line and links nothing.
+        answer(
+            tmp.path(),
+            "pr_create",
+            "",
+            "\nGraphQL: no commits between main and feat/x\nmore\n",
+            1,
+        );
+        let err = create(&gh, tmp.path(), "main", None).unwrap_err();
+        assert_eq!(err, "GraphQL: no commits between main and feat/x");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cpr_read_combines_view_and_review_comments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gh = fake_gh(tmp.path());
+        answer(
+            tmp.path(),
+            "pr_view",
+            &view(json!({"state": "MERGED"})),
+            "",
+            0,
+        );
+        answer(
+            tmp.path(),
+            "api",
+            r#"[{"id":77,"user":{"login":"eve"},"body":"rename","path":"src/a.rs","line":9}]"#,
+            "",
+            0,
+        );
+        let got = super::read(&gh, tmp.path(), 12).unwrap();
+        assert_eq!((got.number, got.state), (12, PrState::Merged));
+        assert_eq!(got.items.len(), 1);
+        assert_eq!(got.items[0].file.as_deref(), Some("src/a.rs"));
+        let log = gh_log(tmp.path());
+        let calls: Vec<_> = log.lines().collect();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[0].starts_with("pr view 12 --json number,url,title,state,"));
+        assert!(calls[1].starts_with("api repos/{owner}/{repo}/pulls/12/comments "));
+        // A failing half fails the read with its first line.
+        answer(tmp.path(), "api", "", "HTTP 502: bad gateway\n", 1);
+        assert_eq!(read_err(&gh, tmp.path()), "HTTP 502: bad gateway");
+        answer(tmp.path(), "api_user", "ana\n", "", 0);
+        assert_eq!(me(&gh, tmp.path()).unwrap(), "ana");
+    }
+
+    #[cfg(unix)]
+    fn read_err(gh: &Path, dir: &Path) -> String {
+        super::read(gh, dir, 12).unwrap_err()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cpr_gh_runs_without_a_prompt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gh = fake_gh(tmp.path());
+        answer(tmp.path(), "api_user", "ana\n", "", 0);
+        answer(tmp.path(), "pr_view", &view(json!({})), "", 0);
+        answer(tmp.path(), "api", "[]", "", 0);
+        me(&gh, tmp.path()).unwrap();
+        super::read(&gh, tmp.path(), 12).unwrap();
+        let log = gh_log(tmp.path());
+        assert_eq!(log.lines().count(), 3);
+        // GH_PROMPT_DISABLED=1 and an empty stdin on every call.
+        assert!(log.lines().all(|l| l.ends_with("[1] stdin=0")), "{log}");
     }
 }

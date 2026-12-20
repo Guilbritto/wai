@@ -470,9 +470,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `pr::tests::cpr_create_passes_base_title_and_body_ready`, `cpr_create_without_text_uses_fill`, `cpr_create_links_an_existing_pr`, `cpr_read_combines_view_and_review_comments` and `cpr_gh_runs_without_a_prompt` (`GH_PROMPT_DISABLED=1`, null stdin) pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 105 `cpr_` tests pass (no silent deletions)
+- [x] `pr::tests::cpr_create_passes_base_title_and_body_ready`, `cpr_create_without_text_uses_fill`, `cpr_create_links_an_existing_pr`, `cpr_read_combines_view_and_review_comments` and `cpr_gh_runs_without_a_prompt` (`GH_PROMPT_DISABLED=1`, null stdin) pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 105 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: quick
