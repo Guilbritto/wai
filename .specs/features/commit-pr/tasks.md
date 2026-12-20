@@ -450,9 +450,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `pr::tests::cpr_row_tag_reads_hash_number`, `cpr_row_tag_red_on_failed_conflict_or_changes_requested`, `cpr_row_tag_green_with_merge_icon_when_merged`, `cpr_row_subtitle_picks_the_first_that_applies`, `cpr_row_subtitle_merged_and_closed` and `cpr_row_subtitle_until_checks_finish` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`, then the `**Build**` line (end of Phase 3)
-- [ ] Test count: 100 `cpr_` tests pass (no silent deletions)
+- [x] `pr::tests::cpr_row_tag_reads_hash_number`, `cpr_row_tag_red_on_failed_conflict_or_changes_requested`, `cpr_row_tag_green_with_merge_icon_when_merged`, `cpr_row_subtitle_picks_the_first_that_applies`, `cpr_row_subtitle_merged_and_closed` and `cpr_row_subtitle_until_checks_finish` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`, then the `**Build**` line (end of Phase 3)
+- [x] Test count: 100 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: build

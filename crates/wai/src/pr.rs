@@ -553,6 +553,57 @@ pub(crate) fn parse_wake(text: &str) -> Option<WakeRow> {
     Some(WakeRow { title, meta, items })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    Red,
+    Green,
+    Grey,
+}
+
+/// What the session's row shows about its pull request.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowPr {
+    /// "#12", drawn after the pull-request icon in place of the agent's name.
+    pub tag: String,
+    pub tone: Tone,
+    /// The merge icon replaces the pull-request icon.
+    pub merged_icon: bool,
+    pub subtitle: String,
+}
+
+pub(crate) fn row(pr: &PullRequest) -> RowPr {
+    let n = pr.number;
+    let has = |s: CheckStatus| pr.checks.iter().any(|c| c.status == s);
+    let changes = matches!(pr.review, PrReview::ChangesRequested { .. });
+    let (tone, subtitle) = match pr.state {
+        PrState::Merged => (Tone::Green, format!("Merged in #{n}")),
+        PrState::Closed => (Tone::Grey, format!("Closed #{n}")),
+        PrState::Open => {
+            let red = pr.conflict || has(CheckStatus::Failed) || changes;
+            let subtitle = if pr.until_checks {
+                format!("Until checks finish on #{n}")
+            } else if pr.conflict {
+                format!("Conflict on #{n}")
+            } else if has(CheckStatus::Failed) {
+                format!("Checks failed on #{n}")
+            } else if changes {
+                format!("Changes requested on #{n}")
+            } else if has(CheckStatus::Running) {
+                format!("Checks running on #{n}")
+            } else {
+                "Waiting on review".to_string()
+            };
+            (if red { Tone::Red } else { Tone::Grey }, subtitle)
+        }
+    };
+    RowPr {
+        tag: format!("#{n}"),
+        tone,
+        merged_icon: pr.state == PrState::Merged,
+        subtitle,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -1190,5 +1241,87 @@ mod tests {
         assert_eq!(parse_wake("wai: hello there"), None);
         assert_eq!(parse_wake("Checks failed on #12"), None);
         assert_eq!(parse_wake(""), None);
+    }
+
+    fn open_pr(checks: Vec<Check>) -> PullRequest {
+        PullRequest {
+            number: 12,
+            checks,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn cpr_row_tag_reads_hash_number() {
+        let shown = row(&open_pr(Vec::new()));
+        assert_eq!(shown.tag, "#12");
+        assert_eq!(shown.tone, Tone::Grey);
+        assert!(!shown.merged_icon);
+    }
+
+    #[test]
+    fn cpr_row_tag_red_on_failed_conflict_or_changes_requested() {
+        let failed_check = open_pr(vec![failed("build")]);
+        assert_eq!(row(&failed_check).tone, Tone::Red);
+        let mut conflict = open_pr(Vec::new());
+        conflict.conflict = true;
+        assert_eq!(row(&conflict).tone, Tone::Red);
+        let mut changes = open_pr(Vec::new());
+        changes.review = PrReview::ChangesRequested { by: "ana".into() };
+        assert_eq!(row(&changes).tone, Tone::Red);
+        let running = open_pr(vec![c("a", CheckStatus::Running, Some(1), None)]);
+        assert_eq!(row(&running).tone, Tone::Grey);
+    }
+
+    #[test]
+    fn cpr_row_tag_green_with_merge_icon_when_merged() {
+        let mut p = open_pr(vec![failed("build")]);
+        p.state = PrState::Merged;
+        let shown = row(&p);
+        assert_eq!((shown.tone, shown.merged_icon), (Tone::Green, true));
+        assert_eq!(shown.tag, "#12");
+        p.state = PrState::Closed;
+        let shown = row(&p);
+        assert_eq!((shown.tone, shown.merged_icon), (Tone::Grey, false));
+    }
+
+    #[test]
+    fn cpr_row_subtitle_picks_the_first_that_applies() {
+        let mut p = open_pr(vec![
+            failed("build"),
+            c("a", CheckStatus::Running, Some(1), None),
+        ]);
+        p.conflict = true;
+        p.review = PrReview::ChangesRequested { by: "ana".into() };
+        assert_eq!(row(&p).subtitle, "Conflict on #12");
+        p.conflict = false;
+        assert_eq!(row(&p).subtitle, "Checks failed on #12");
+        p.checks = vec![c("a", CheckStatus::Running, Some(1), None)];
+        assert_eq!(row(&p).subtitle, "Changes requested on #12");
+        p.review = PrReview::None;
+        assert_eq!(row(&p).subtitle, "Checks running on #12");
+        p.checks = vec![c("a", CheckStatus::Passed, Some(1), Some(2))];
+        assert_eq!(row(&p).subtitle, "Waiting on review");
+        p.checks.clear();
+        assert_eq!(row(&p).subtitle, "Waiting on review");
+    }
+
+    #[test]
+    fn cpr_row_subtitle_merged_and_closed() {
+        let mut p = open_pr(Vec::new());
+        p.state = PrState::Merged;
+        assert_eq!(row(&p).subtitle, "Merged in #12");
+        p.state = PrState::Closed;
+        assert_eq!(row(&p).subtitle, "Closed #12");
+    }
+
+    #[test]
+    fn cpr_row_subtitle_until_checks_finish() {
+        let mut p = open_pr(vec![c("a", CheckStatus::Running, Some(1), None)]);
+        p.until_checks = true;
+        assert_eq!(row(&p).subtitle, "Until checks finish on #12");
+        p.conflict = true;
+        assert_eq!(row(&p).subtitle, "Until checks finish on #12");
+        assert_eq!(row(&p).tone, Tone::Red);
     }
 }
