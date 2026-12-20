@@ -290,9 +290,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `source_control::rules::tests::cpr_primary_running_action_disables_with_its_label`, `cpr_primary_conflicts_read_resolve_conflicts_first`, `cpr_primary_staged_with_message_commits`, `cpr_primary_staged_without_message_asks_for_one`, `cpr_primary_unstaged_only_stages_all`, `cpr_primary_behind_pulls`, `cpr_primary_ahead_with_upstream_pushes`, `cpr_primary_ahead_without_upstream_publishes`, `cpr_primary_pushed_branch_creates_pr`, `cpr_primary_gh_missing_disables_create_pr`, `cpr_primary_creating_pr_reads_creating_pr`, `cpr_primary_watched_pr_reads_watching` and `cpr_primary_otherwise_nothing_to_commit` pass, each asserting label, hint and enabled
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 53 `cpr_` tests pass (no silent deletions)
+- [x] `source_control::rules::tests::cpr_primary_running_action_disables_with_its_label`, `cpr_primary_conflicts_read_resolve_conflicts_first`, `cpr_primary_staged_with_message_commits`, `cpr_primary_staged_without_message_asks_for_one`, `cpr_primary_unstaged_only_stages_all`, `cpr_primary_behind_pulls`, `cpr_primary_ahead_with_upstream_pushes`, `cpr_primary_ahead_without_upstream_publishes`, `cpr_primary_pushed_branch_creates_pr`, `cpr_primary_gh_missing_disables_create_pr`, `cpr_primary_creating_pr_reads_creating_pr`, `cpr_primary_watched_pr_reads_watching` and `cpr_primary_otherwise_nothing_to_commit` pass, each asserting label, hint and enabled
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 53 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

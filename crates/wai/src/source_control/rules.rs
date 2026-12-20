@@ -255,6 +255,154 @@ pub(crate) fn branch_line(status: &Status) -> BranchLine {
     }
 }
 
+/// What the button and the menu need beyond the repository's status.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Facts {
+    pub status: Status,
+    /// The message box's text.
+    pub message: String,
+    /// The label of the Git action that is running.
+    pub running: Option<String>,
+    pub creating_pr: bool,
+    pub gh_installed: bool,
+    pub default_branch: String,
+    pub pr: Option<wai_settings::PullRequest>,
+}
+
+impl Facts {
+    fn has_message(&self) -> bool {
+        !self.message.trim().is_empty()
+    }
+
+    fn staged(&self) -> bool {
+        self.status.files.iter().any(|f| f.staged.is_some())
+    }
+
+    fn conflicted(&self) -> bool {
+        self.status.files.iter().any(|f| f.conflicted)
+    }
+
+    /// Staged files and a message: what every Commit item needs.
+    fn can_commit(&self) -> bool {
+        self.staged() && self.has_message()
+    }
+
+    fn on_default_branch(&self) -> bool {
+        self.status.branch.as_deref() == Some(self.default_branch.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Action {
+    None,
+    Commit,
+    StageAll,
+    Pull,
+    Push,
+    Publish,
+    CreatePr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Primary {
+    pub label: String,
+    pub hint: String,
+    pub enabled: bool,
+    pub action: Action,
+    /// The button shows a spinner before its label.
+    pub spinner: bool,
+}
+
+const NO_ORIGIN: &str = "Add a remote named origin to publish";
+
+/// The primary button: the first rule that applies.
+pub(crate) fn primary(facts: &Facts) -> Primary {
+    let st = &facts.status;
+    let button = |label: &str, hint: &str, enabled, action| Primary {
+        label: label.to_string(),
+        hint: hint.to_string(),
+        enabled,
+        action,
+        spinner: false,
+    };
+    if let Some(label) = &facts.running {
+        return Primary {
+            spinner: true,
+            ..button(label, "", false, Action::None)
+        };
+    }
+    if facts.creating_pr {
+        return Primary {
+            spinner: true,
+            ..button("Creating PR\u{2026}", "", false, Action::None)
+        };
+    }
+    if facts.conflicted() {
+        return button("Commit", "Resolve conflicts first", false, Action::None);
+    }
+    if facts.staged() {
+        return if facts.has_message() {
+            button("Commit", "Commit the staged files", true, Action::Commit)
+        } else {
+            button(
+                "Commit",
+                "Write or draft a message first",
+                false,
+                Action::None,
+            )
+        };
+    }
+    if !st.files.is_empty() {
+        return button("Stage All", "Stage every change", true, Action::StageAll);
+    }
+    if st.behind > 0 {
+        let label = format!("Pull {}", st.behind);
+        return button(&label, "Pull from origin", true, Action::Pull);
+    }
+    if st.ahead > 0 {
+        return if st.upstream.is_some() {
+            let label = format!("Push {}", st.ahead);
+            button(&label, "Push to origin", true, Action::Push)
+        } else {
+            let label = format!("Publish Branch {}", st.ahead);
+            if st.has_origin {
+                button(
+                    &label,
+                    "Push and set origin as upstream",
+                    true,
+                    Action::Publish,
+                )
+            } else {
+                button(&label, NO_ORIGIN, false, Action::None)
+            }
+        };
+    }
+    if st.upstream.is_some()
+        && st.branch.is_some()
+        && !facts.on_default_branch()
+        && facts.pr.is_none()
+    {
+        return if facts.gh_installed {
+            let hint = format!("Open a pull request into {} with gh", facts.default_branch);
+            button("Create PR", &hint, true, Action::CreatePr)
+        } else {
+            button(
+                "Create PR",
+                "Install gh to create a pull request",
+                false,
+                Action::None,
+            )
+        };
+    }
+    match &facts.pr {
+        Some(pr) if pr.watching => {
+            let hint = format!("Nothing to commit. wai is watching #{}", pr.number);
+            button("Commit", &hint, false, Action::None)
+        }
+        _ => button("Commit", "Nothing to commit", false, Action::None),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -511,5 +659,203 @@ mod tests {
             ..Status::default()
         };
         assert_eq!(branch_line(&s).label, "Detached at 0123456");
+    }
+
+    fn facts(files: Vec<File>) -> Facts {
+        Facts {
+            status: Status {
+                branch: Some("feat/x".into()),
+                upstream: Some("origin/feat/x".into()),
+                has_origin: true,
+                files,
+                ..Status::default()
+            },
+            gh_installed: true,
+            default_branch: "main".into(),
+            ..Facts::default()
+        }
+    }
+
+    fn staged_file() -> File {
+        file("a.rs", Some('M'), None)
+    }
+
+    fn shows(p: &Primary, label: &str, hint: &str, enabled: bool) {
+        assert_eq!(
+            (p.label.as_str(), p.hint.as_str(), p.enabled),
+            (label, hint, enabled)
+        );
+    }
+
+    #[test]
+    fn cpr_primary_running_action_disables_with_its_label() {
+        let f = Facts {
+            running: Some("Pushing".into()),
+            message: "m".into(),
+            ..facts(vec![staged_file()])
+        };
+        let p = primary(&f);
+        assert_eq!(
+            (p.label.as_str(), p.enabled, p.spinner),
+            ("Pushing", false, true)
+        );
+        assert_eq!(p.action, Action::None);
+    }
+
+    #[test]
+    fn cpr_primary_conflicts_read_resolve_conflicts_first() {
+        let conflict = File {
+            conflicted: true,
+            ..file("c.rs", None, None)
+        };
+        let f = Facts {
+            message: "m".into(),
+            ..facts(vec![conflict, staged_file()])
+        };
+        shows(&primary(&f), "Commit", "Resolve conflicts first", false);
+    }
+
+    #[test]
+    fn cpr_primary_staged_with_message_commits() {
+        let f = Facts {
+            message: "fix: it".into(),
+            ..facts(vec![staged_file()])
+        };
+        let p = primary(&f);
+        shows(&p, "Commit", "Commit the staged files", true);
+        assert_eq!(p.action, Action::Commit);
+    }
+
+    #[test]
+    fn cpr_primary_staged_without_message_asks_for_one() {
+        let blank = Facts {
+            message: "  \n".into(),
+            ..facts(vec![staged_file()])
+        };
+        shows(
+            &primary(&blank),
+            "Commit",
+            "Write or draft a message first",
+            false,
+        );
+        shows(
+            &primary(&facts(vec![staged_file()])),
+            "Commit",
+            "Write or draft a message first",
+            false,
+        );
+    }
+
+    #[test]
+    fn cpr_primary_unstaged_only_stages_all() {
+        let p = primary(&facts(vec![file("b.rs", None, Some('U'))]));
+        shows(&p, "Stage All", "Stage every change", true);
+        assert_eq!(p.action, Action::StageAll);
+    }
+
+    #[test]
+    fn cpr_primary_behind_pulls() {
+        let mut f = facts(vec![]);
+        f.status.behind = 3;
+        f.status.ahead = 1;
+        let p = primary(&f);
+        shows(&p, "Pull 3", "Pull from origin", true);
+        assert_eq!(p.action, Action::Pull);
+    }
+
+    #[test]
+    fn cpr_primary_ahead_with_upstream_pushes() {
+        let mut f = facts(vec![]);
+        f.status.ahead = 2;
+        let p = primary(&f);
+        shows(&p, "Push 2", "Push to origin", true);
+        assert_eq!(p.action, Action::Push);
+    }
+
+    #[test]
+    fn cpr_primary_ahead_without_upstream_publishes() {
+        let mut f = facts(vec![]);
+        f.status.upstream = None;
+        f.status.ahead = 4;
+        let p = primary(&f);
+        shows(
+            &p,
+            "Publish Branch 4",
+            "Push and set origin as upstream",
+            true,
+        );
+        assert_eq!(p.action, Action::Publish);
+    }
+
+    #[test]
+    fn cpr_primary_pushed_branch_creates_pr() {
+        let p = primary(&facts(vec![]));
+        shows(
+            &p,
+            "Create PR",
+            "Open a pull request into main with gh",
+            true,
+        );
+        assert_eq!(p.action, Action::CreatePr);
+    }
+
+    #[test]
+    fn cpr_primary_gh_missing_disables_create_pr() {
+        let f = Facts {
+            gh_installed: false,
+            ..facts(vec![])
+        };
+        shows(
+            &primary(&f),
+            "Create PR",
+            "Install gh to create a pull request",
+            false,
+        );
+    }
+
+    #[test]
+    fn cpr_primary_creating_pr_reads_creating_pr() {
+        let f = Facts {
+            creating_pr: true,
+            ..facts(vec![])
+        };
+        let p = primary(&f);
+        assert_eq!(
+            (p.label.as_str(), p.enabled, p.spinner),
+            ("Creating PR\u{2026}", false, true)
+        );
+    }
+
+    #[test]
+    fn cpr_primary_watched_pr_reads_watching() {
+        let f = Facts {
+            pr: Some(wai_settings::PullRequest {
+                number: 41,
+                watching: true,
+                ..Default::default()
+            }),
+            ..facts(vec![])
+        };
+        shows(
+            &primary(&f),
+            "Commit",
+            "Nothing to commit. wai is watching #41",
+            false,
+        );
+    }
+
+    #[test]
+    fn cpr_primary_otherwise_nothing_to_commit() {
+        let on_default = Facts {
+            status: Status {
+                branch: Some("main".into()),
+                ..facts(vec![]).status
+            },
+            ..facts(vec![])
+        };
+        shows(&primary(&on_default), "Commit", "Nothing to commit", false);
+        let mut unpublished = facts(vec![]);
+        unpublished.status.upstream = None;
+        shows(&primary(&unpublished), "Commit", "Nothing to commit", false);
     }
 }
