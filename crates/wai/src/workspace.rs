@@ -402,7 +402,7 @@ pub struct Workspace {
     load_notices: Vec<String>,
     /// The enabled extensions' theme files, as the last `appearance::apply` got them.
     theme_files: Vec<(String, PathBuf)>,
-    window: AnyWindowHandle,
+    pub(crate) window: AnyWindowHandle,
     /// The last run's sessions `restore` could not reopen (their agent is not in the settings, or
     /// its command waits for an answer): saved again, for a launch that can.
     unrestored: Vec<OpenSession>,
@@ -1710,6 +1710,7 @@ impl Workspace {
                     return this.open_file(path.clone(), Some(*line), window, cx);
                 }
                 ChatEvent::TurnEnded(_) => {
+                    this.send_held(session, window, cx);
                     if let Some(sc) = session.read(cx).source_control.clone() {
                         sc.update(cx, |sc, cx| sc.refresh(cx));
                     }

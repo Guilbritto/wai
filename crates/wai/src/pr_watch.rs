@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use gpui_kit::{Context, Entity, EntityId};
+use gpui_kit::{Context, Entity, EntityId, Window};
 use wai_settings::{PrState, PullRequest};
 
 use crate::chat::ChatSession;
@@ -111,9 +111,48 @@ impl Workspace {
                 }
                 Err(e) => crate::pr::step_failed(&record, &e),
             };
-            self.set_pr(session, Some(step.record), cx);
+            let mut next = step.record;
+            if let Some(wake) = &step.wake {
+                next.held = Some(crate::pr::wake_message(wake, &next));
+            }
+            if step.snooze_ended || step.wake.is_some() {
+                self.wake(session, cx);
+            }
+            self.set_pr(session, Some(next), cx);
         }
+        let session = session.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(window) = this.read_with(cx, |this, _| this.window) else {
+                return;
+            };
+            window
+                .update(cx, |_, window, cx| {
+                    this.update(cx, |this, cx| this.send_held(&session, window, cx))
+                })
+                .ok();
+        })
+        .detach();
         self.read_next(cx);
+    }
+
+    /// Sends the wake the record holds as soon as the session can take a prompt (idle; an
+    /// unloaded one loads first). Until then it stays held: the next turn end or read tries again.
+    pub(crate) fn send_held(
+        &mut self,
+        session: &Entity<ChatSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let idle = session.read(cx).model.state == crate::chat::TurnState::Idle;
+        let held = (idle && self.sessions.contains(session))
+            .then(|| session.read(cx).pr.clone())
+            .flatten();
+        let Some(mut pr) = held else { return };
+        let Some(text) = pr.held.clone() else { return };
+        if session.update(cx, |s, cx| s.prompt_text(&text, window, cx)) {
+            pr.held = None;
+            self.set_pr(session, Some(pr), cx);
+        }
     }
 
     /// Links `pr` to the session whose Source Control is `sc`: the inspector shows it, the watch
@@ -367,5 +406,180 @@ mod tests {
         });
         advance(cx, 130);
         assert_eq!(reads(&dir), 0, "an archived session is not read");
+    }
+
+    /// The fake `gh` now answers with `test` failed on head "abc".
+    #[cfg(unix)]
+    fn failing(dir: &std::path::Path) {
+        let view = r#"{"number":12,"url":"https://github.com/o/r/pull/12","title":"Retry","state":"OPEN","headRefName":"feat/x","baseRefName":"main","headRefOid":"abc","mergeable":"MERGEABLE","reviewDecision":"","statusCheckRollup":[{"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-20T10:00:00Z","completedAt":"2026-12-20T10:01:00Z","detailsUrl":"https://x/t"}],"reviews":[],"comments":[]}"#;
+        crate::pr::tests::answer(dir, "pr_view", view, "", 0);
+    }
+
+    #[cfg(unix)]
+    fn at_head() -> PullRequest {
+        PullRequest {
+            head_sha: "abc".into(),
+            ..watched()
+        }
+    }
+
+    /// The prompts the session shows as the user's that are wai's wake messages.
+    #[cfg(unix)]
+    fn wakes(
+        session: &gpui_kit::Entity<crate::chat::ChatSession>,
+        cx: &gpui_kit::VisualTestContext,
+    ) -> usize {
+        session.read_with(cx, |s, _| {
+            (s.model.items.iter())
+                .filter(|i| matches!(i, crate::chat::ChatItem::User { text } if text.contains("Checks failed on #12")))
+                .count()
+        })
+    }
+
+    /// Waits for the fake agent, a real process, to take the prompt.
+    #[cfg(unix)]
+    fn wait_wakes(
+        session: &gpui_kit::Entity<crate::chat::ChatSession>,
+        n: usize,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) {
+        crate::workspace::tests::wait_until(cx, "the wake", |cx| wakes(session, cx) >= n);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_failed_check_wakes_the_agent_once(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, state) = (tmp.path().join("gh"), state_of(1, tmp.path()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workspace, sessions, cx) = watching(1, &dir, &state, cx);
+        failing(&dir);
+        workspace.update(cx, |w, cx| w.set_pr(&sessions[0], Some(at_head()), cx));
+        advance(cx, 10);
+        wait_wakes(&sessions[0], 1, cx);
+        advance(cx, 130);
+        advance(cx, 130);
+        assert_eq!(reads(&dir), 3, "read again");
+        assert_eq!(wakes(&sessions[0], cx), 1, "the same failure wakes once");
+        let pr = sessions[0].read_with(cx, |s, _| s.pr.clone().unwrap());
+        assert_eq!(pr.held, None);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_wake_waits_for_the_turn_to_end(cx: &mut TestAppContext) {
+        use crate::chat::TurnState;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, state) = (tmp.path().join("gh"), state_of(1, tmp.path()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workspace, sessions, cx) = watching(1, &dir, &state, cx);
+        failing(&dir);
+        crate::workspace::tests::wait_until(cx, "the load", |cx| {
+            sessions[0].read_with(cx, |s, _| !s.unloaded && s.can_send_comments())
+        });
+        sessions[0].update(cx, |s, _| s.model.state = TurnState::Working);
+        workspace.update(cx, |w, cx| w.set_pr(&sessions[0], Some(at_head()), cx));
+        advance(cx, 10);
+        let pr = sessions[0].read_with(cx, |s, _| s.pr.clone().unwrap());
+        assert!(pr.held.is_some_and(|h| h.contains("Checks failed on #12")));
+        assert_eq!(wakes(&sessions[0], cx), 0, "not during the turn");
+        sessions[0].update(cx, |s, cx| {
+            s.handle_turn_ended(&wai_agent::StopReason::EndTurn, cx)
+        });
+        wait_wakes(&sessions[0], 1, cx);
+        let pr = sessions[0].read_with(cx, |s, _| s.pr.clone().unwrap());
+        assert_eq!(pr.held, None, "sent at the turn end");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_wake_loads_an_unloaded_session(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, state) = (tmp.path().join("gh"), state_of(1, tmp.path()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workspace, sessions, cx) = watching(1, &dir, &state, cx);
+        failing(&dir);
+        sessions[0].update(cx, |s, _| s.unloaded = true);
+        workspace.update(cx, |w, cx| w.set_pr(&sessions[0], Some(at_head()), cx));
+        advance(cx, 10);
+        wait_wakes(&sessions[0], 1, cx);
+        assert!(sessions[0].read_with(cx, |s, _| !s.unloaded), "it loaded");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_archived_session_with_a_held_wake_sends_nothing(cx: &mut TestAppContext) {
+        use crate::chat::TurnState;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, state) = (tmp.path().join("gh"), state_of(1, tmp.path()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workspace, sessions, cx) = watching(1, &dir, &state, cx);
+        failing(&dir);
+        crate::workspace::tests::wait_until(cx, "the load", |cx| {
+            sessions[0].read_with(cx, |s, _| !s.unloaded && s.can_send_comments())
+        });
+        sessions[0].update(cx, |s, _| s.model.state = TurnState::Working);
+        workspace.update(cx, |w, cx| w.set_pr(&sessions[0], Some(at_head()), cx));
+        advance(cx, 10);
+        assert!(sessions[0].read_with(cx, |s, _| s.pr.as_ref().unwrap().held.is_some()));
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.end_session(&sessions[0], window, cx))
+        });
+        sessions[0].update(cx, |s, cx| {
+            s.handle_turn_ended(&wai_agent::StopReason::EndTurn, cx)
+        });
+        advance(cx, 130);
+        assert_eq!(
+            wakes(&sessions[0], cx),
+            0,
+            "nothing goes to an archived session"
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_wake_returns_snoozed_or_done_to_active(cx: &mut TestAppContext) {
+        use crate::lifecycle::Lifecycle;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, state) = (tmp.path().join("gh"), state_of(2, tmp.path()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workspace, sessions, cx) = watching(2, &dir, &state, cx);
+        failing(&dir);
+        let far = crate::lifecycle::unix_now() + 86_400;
+        let sleeps = [Lifecycle::Snoozed { until: far, at: 0 }, Lifecycle::Done];
+        for (s, l) in sessions.iter().zip(sleeps) {
+            s.update(cx, |s, cx| s.set_lifecycle(l, cx));
+            workspace.update(cx, |w, cx| w.set_pr(s, Some(at_head()), cx));
+        }
+        advance(cx, 10);
+        advance(cx, 10);
+        for s in &sessions {
+            wait_wakes(s, 1, cx);
+            let l = s.read_with(cx, |s, _| s.model.lifecycle);
+            assert_eq!(l, Lifecycle::Active);
+        }
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_missed_items_wake_at_the_first_read_after_relaunch(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, path) = (tmp.path().join("gh"), tmp.path().join("state.json"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut one = saved("fake", "id0", 0);
+        one.pr = Some(at_head());
+        AppState {
+            open_sessions: vec![one],
+            ..AppState::default()
+        }
+        .save(&path)
+        .unwrap();
+        // While wai was closed the check failed.
+        let (_workspace, sessions, cx) = watching(1, &dir, &path, cx);
+        failing(&dir);
+        assert_eq!(wakes(&sessions[0], cx), 0);
+        advance(cx, 10);
+        wait_wakes(&sessions[0], 1, cx);
+        assert_eq!(reads(&dir), 1, "at the first read");
     }
 }

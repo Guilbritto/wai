@@ -793,9 +793,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `pr_watch::tests::cpr_failed_check_wakes_the_agent_once`, `cpr_wake_waits_for_the_turn_to_end`, `cpr_wake_loads_an_unloaded_session`, `cpr_archived_session_with_a_held_wake_sends_nothing`, `cpr_wake_returns_snoozed_or_done_to_active` and `cpr_missed_items_wake_at_the_first_read_after_relaunch` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 181 `cpr_` tests pass (no silent deletions)
+- [x] `pr_watch::tests::cpr_failed_check_wakes_the_agent_once`, `cpr_wake_waits_for_the_turn_to_end`, `cpr_wake_loads_an_unloaded_session`, `cpr_archived_session_with_a_held_wake_sends_nothing`, `cpr_wake_returns_snoozed_or_done_to_active` and `cpr_missed_items_wake_at_the_first_read_after_relaunch` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 181 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
