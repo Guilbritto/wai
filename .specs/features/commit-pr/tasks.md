@@ -430,9 +430,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `pr::tests::cpr_wake_message_holds_number_url_items_and_instruction`, `cpr_wake_message_cuts_comments_at_500_and_10_items`, `cpr_wake_message_parses_back_into_the_event_row`, `cpr_event_row_title_picks_checks_then_conflict_then_review` and `cpr_ordinary_text_is_not_an_event_row` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 94 `cpr_` tests pass (no silent deletions)
+- [x] `pr::tests::cpr_wake_message_holds_number_url_items_and_instruction`, `cpr_wake_message_cuts_comments_at_500_and_10_items`, `cpr_wake_message_parses_back_into_the_event_row`, `cpr_event_row_title_picks_checks_then_conflict_then_review` and `cpr_ordinary_text_is_not_an_event_row` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 94 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

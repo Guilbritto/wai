@@ -429,6 +429,130 @@ pub(crate) fn restart(record: &PullRequest) -> PullRequest {
     }
 }
 
+const COMMENT_CHARS: usize = 500;
+const TITLES: [&str; 3] = ["Checks failed on #", "Conflict on #", "New review on #"];
+const WAKE_ITEMS: usize = 10;
+const INSTRUCTION: &str = "Fix only what this branch caused. If no change is needed, answer instead of changing code. Do not commit or push.";
+
+fn cut(text: &str) -> String {
+    let text = text.trim();
+    match text.char_indices().nth(COMMENT_CHARS) {
+        Some((i, _)) => format!("{}…", &text[..i]),
+        None => text.to_string(),
+    }
+}
+
+/// The message that wakes the agent: the first line `wai: <what happened>` marks it for the
+/// transcript, which draws it as the event row (see `parse_wake`).
+pub(crate) fn wake_message(wake: &Wake, pr: &PullRequest) -> String {
+    let n = pr.number;
+    let mut events = Vec::new();
+    if !wake.failed.is_empty() {
+        events.push(format!("Checks failed on #{n}"));
+    }
+    if wake.conflict {
+        events.push(format!("Conflict on #{n}"));
+    }
+    if !wake.items.is_empty() {
+        events.push(format!("New review on #{n}"));
+    }
+    let mut out = format!(
+        "wai: {}\nPull request #{n}: {}\n",
+        events.join(", "),
+        pr.url
+    );
+    if !wake.failed.is_empty() {
+        out.push_str("\nFailed checks:\n");
+        for c in &wake.failed {
+            match took(c).as_str() {
+                "" => out.push_str(&format!("- {}\n", c.name)),
+                d => out.push_str(&format!("- {} ({d})\n", c.name)),
+            }
+        }
+        if wake.passed > 0 {
+            out.push_str(&format!("{} other checks passed\n", wake.passed));
+        }
+    }
+    if wake.conflict {
+        out.push_str(&format!(
+            "\nConflict: {} conflicts with {base}. Bring {base} into this branch and resolve the conflict.\n",
+            pr.head,
+            base = pr.base
+        ));
+    }
+    if !wake.items.is_empty() {
+        out.push_str("\nReviews and comments:\n");
+        for i in wake.items.iter().take(WAKE_ITEMS) {
+            let place = match (&i.file, i.line) {
+                (Some(f), Some(l)) => format!(" ({f}:{l})"),
+                (Some(f), None) => format!(" ({f})"),
+                _ => String::new(),
+            };
+            let kind = if i.changes { " requested changes" } else { "" };
+            let body = cut(&i.body).replace('\n', "\n  ");
+            out.push_str(&format!("- {}{kind}{place}: {body}\n", i.author));
+        }
+        if wake.items.len() > WAKE_ITEMS {
+            out.push_str(&format!("Read the rest with `gh pr view {n} --comments`\n"));
+        }
+    }
+    out.push_str(&format!("\n{INSTRUCTION}"));
+    out
+}
+
+/// The transcript's event row for a wake message.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WakeRow {
+    /// "Checks failed on #12", "Conflict on #12" or "New review on #12".
+    pub title: String,
+    /// "<K> failed", "<K> new" or nothing.
+    pub meta: String,
+    /// Each failed check with its duration, "<N> other checks passed", each comment's author and
+    /// first line.
+    pub items: Vec<String>,
+}
+
+/// `Some` when `text` is a wake message; the first of checks, conflict, review gives the title.
+pub(crate) fn parse_wake(text: &str) -> Option<WakeRow> {
+    let mut lines = text.lines();
+    let first = lines.next()?.strip_prefix("wai: ")?;
+    let parts: Vec<&str> = first.split(", ").collect();
+    let title = TITLES
+        .iter()
+        .find_map(|p| {
+            (parts.iter()).find(|part| {
+                part.strip_prefix(p)
+                    .is_some_and(|n| n.parse::<u64>().is_ok())
+            })
+        })?
+        .to_string();
+    let (mut section, mut items, mut failed, mut new) = ("", Vec::new(), 0, 0);
+    for line in lines {
+        match line {
+            "Failed checks:" | "Reviews and comments:" => section = line,
+            "" => section = "",
+            _ if line.starts_with("- ") && section == "Failed checks:" => {
+                failed += 1;
+                items.push(line[2..].to_string());
+            }
+            _ if line.starts_with("- ") && section == "Reviews and comments:" => {
+                new += 1;
+                items.push(line[2..].to_string());
+            }
+            _ if section == "Failed checks:" && line.ends_with(" other checks passed") => {
+                items.push(line.to_string());
+            }
+            _ => {}
+        }
+    }
+    let meta = match title.split(' ').next() {
+        Some("Checks") => format!("{failed} failed"),
+        Some("New") => format!("{new} new"),
+        _ => String::new(),
+    };
+    Some(WakeRow { title, meta, items })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -944,5 +1068,127 @@ mod tests {
         let out = step(&record, &r, "me");
         assert_eq!(out.wake, None);
         assert_eq!(step(&out.record, &r, "me").wake, None);
+    }
+
+    fn wake_pr() -> PullRequest {
+        PullRequest {
+            number: 12,
+            url: "https://github.com/o/r/pull/12".into(),
+            head: "feat/retry".into(),
+            base: "main".into(),
+            ..Default::default()
+        }
+    }
+
+    fn full_wake() -> Wake {
+        let mut ana = item("review:1", "ana", "Rename this\nand that");
+        ana.changes = true;
+        let mut bob = item("line:2", "bob", "typo");
+        (bob.file, bob.line) = (Some("src/a.rs".into()), Some(9));
+        Wake {
+            failed: vec![
+                c("build", CheckStatus::Failed, Some(100), Some(287)),
+                c("lint", CheckStatus::Failed, None, None),
+            ],
+            passed: 3,
+            conflict: true,
+            items: vec![ana, bob],
+        }
+    }
+
+    #[test]
+    fn cpr_wake_message_holds_number_url_items_and_instruction() {
+        let msg = wake_message(&full_wake(), &wake_pr());
+        assert_eq!(
+            msg.lines().next(),
+            Some("wai: Checks failed on #12, Conflict on #12, New review on #12")
+        );
+        assert!(msg.contains("https://github.com/o/r/pull/12"));
+        assert!(msg.contains("- build (3m 7s)\n- lint\n3 other checks passed"));
+        assert!(msg.contains("feat/retry conflicts with main. Bring main into this branch"));
+        assert!(msg.contains("- ana requested changes: Rename this\n  and that"));
+        assert!(msg.contains("- bob (src/a.rs:9): typo"));
+        assert!(msg.contains("Fix only what this branch caused"));
+        assert!(msg.contains("answer instead"));
+        assert!(msg.ends_with("Do not commit or push."));
+    }
+
+    #[test]
+    fn cpr_wake_message_cuts_comments_at_500_and_10_items() {
+        let long = "x".repeat(600);
+        let wake = Wake {
+            items: (0..12)
+                .map(|i| item(&format!("c:{i}"), "ana", &long))
+                .collect(),
+            ..Default::default()
+        };
+        let msg = wake_message(&wake, &wake_pr());
+        let cut = format!("{}…", "x".repeat(500));
+        assert_eq!(msg.matches(&cut).count(), 10);
+        assert!(!msg.contains(&"x".repeat(501)));
+        assert_eq!(msg.matches("\n- ana").count(), 10);
+        assert!(msg.contains("Read the rest with `gh pr view 12 --comments`"));
+        let few = Wake {
+            items: vec![item("c:1", "ana", "short")],
+            ..Default::default()
+        };
+        assert!(!wake_message(&few, &wake_pr()).contains("Read the rest"));
+    }
+
+    #[test]
+    fn cpr_wake_message_parses_back_into_the_event_row() {
+        let row = parse_wake(&wake_message(&full_wake(), &wake_pr())).unwrap();
+        assert_eq!(row.title, "Checks failed on #12");
+        assert_eq!(row.meta, "2 failed");
+        assert_eq!(
+            row.items,
+            [
+                "build (3m 7s)",
+                "lint",
+                "3 other checks passed",
+                "ana requested changes: Rename this",
+                "bob (src/a.rs:9): typo",
+            ]
+        );
+    }
+
+    #[test]
+    fn cpr_event_row_title_picks_checks_then_conflict_then_review() {
+        let pr = wake_pr();
+        let both = Wake {
+            conflict: true,
+            items: vec![item("c:1", "ana", "hm"), item("c:2", "bob", "hm")],
+            ..Default::default()
+        };
+        let row = parse_wake(&wake_message(&both, &pr)).unwrap();
+        assert_eq!(
+            (row.title.as_str(), row.meta.as_str()),
+            ("Conflict on #12", "")
+        );
+        let review = Wake {
+            items: vec![item("c:1", "ana", "hm"), item("c:2", "bob", "hm")],
+            ..Default::default()
+        };
+        let row = parse_wake(&wake_message(&review, &pr)).unwrap();
+        assert_eq!(
+            (row.title.as_str(), row.meta.as_str()),
+            ("New review on #12", "2 new")
+        );
+        let checks = Wake {
+            failed: vec![c("build", CheckStatus::Failed, None, None)],
+            ..Default::default()
+        };
+        assert_eq!(
+            parse_wake(&wake_message(&checks, &pr)).unwrap().title,
+            "Checks failed on #12"
+        );
+    }
+
+    #[test]
+    fn cpr_ordinary_text_is_not_an_event_row() {
+        assert_eq!(parse_wake("Please fix the build"), None);
+        assert_eq!(parse_wake("wai: hello there"), None);
+        assert_eq!(parse_wake("Checks failed on #12"), None);
+        assert_eq!(parse_wake(""), None);
     }
 }
