@@ -150,9 +150,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `tests::cpr_open_session_keeps_its_pr` (a PR with checks, a review, a held wake and its baseline survives a JSON round trip) and `tests::cpr_state_without_pr_or_hidden_sessions_loads` (an older file loads with none; `None` and an empty list are not written) pass
-- [ ] Gate check passes: `cargo test -p wai-settings -- cpr_` and `CEF_PATH=$HOME/.local/share/cef cargo build -p wai`
-- [ ] Test count: 2 `cpr_` tests pass in `wai-settings` (no silent deletions)
+- [x] `tests::cpr_open_session_keeps_its_pr` (a PR with checks, a review, a held wake and its baseline survives a JSON round trip) and `tests::cpr_state_without_pr_or_hidden_sessions_loads` (an older file loads with none; `None` and an empty list are not written) pass
+- [x] Gate check passes: `cargo test -p wai-settings -- cpr_` and `CEF_PATH=$HOME/.local/share/cef cargo build -p wai`
+- [x] Test count: 2 `cpr_` tests pass in `wai-settings` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

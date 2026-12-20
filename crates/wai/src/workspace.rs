@@ -1376,6 +1376,8 @@ impl Workspace {
                     _ => None,
                 },
                 review_comments: s.review_comments.clone(),
+                // ponytail: T29 saves the session's PR here.
+                pr: None,
             }
         });
         let unrestored = self.unrestored.iter().cloned();
@@ -1416,6 +1418,8 @@ impl Workspace {
             hidden: self.hidden_items.clone(),
             long_context: self.long_context.clone(),
             rail_order: self.rail_order.clone(),
+            // ponytail: T19 keeps the hidden ask ids on Workspace and saves them here.
+            hidden_sessions: Vec::new(),
         };
         // ponytail: a few hundred bytes on the UI thread; move to the background executor if
         // it ever shows in a frame.
@@ -7459,6 +7463,7 @@ pub(crate) mod tests {
             snoozed_until: None,
             snoozed_at: None,
             review_comments: Vec::new(),
+            pr: None,
         }
     }
 
@@ -7503,6 +7508,7 @@ pub(crate) mod tests {
                 snoozed_until: None,
                 snoozed_at: None,
                 review_comments: Vec::new(),
+                pr: None,
             }]
         );
         assert_eq!(state.project, Some(canonical(&std::env::temp_dir())));

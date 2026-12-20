@@ -641,6 +641,9 @@ pub struct AppState {
     // ponytail: ids of deleted sessions stay in the set; prune when it shows up in state size.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub long_context: BTreeSet<String>,
+    /// Ids of the sessions that answered a hidden ask (a commit or pull request draft), last 200.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_sessions: Vec<String>,
 }
 
 /// A named group of open sessions.
@@ -711,6 +714,77 @@ pub struct OpenSession {
     /// Comments written in Review, not yet sent to the agent.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub review_comments: Vec<ReviewComment>,
+    /// The pull request opened from this session, and its watch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PullRequest>,
+}
+
+/// The pull request a session opened, as last read from `gh`, and the state of its watch.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PullRequest {
+    pub number: u64,
+    pub url: String,
+    pub title: String,
+    pub head: String,
+    pub base: String,
+    pub state: PrState,
+    pub checks: Vec<Check>,
+    pub review: PrReview,
+    pub conflict: bool,
+    pub watching: bool,
+    /// Why the watch stopped by itself: its last error, or "Stopped after 10 wakes from comments alone".
+    pub stopped: Option<String>,
+    pub head_sha: String,
+    /// "<head sha>/<check name>" already woken for.
+    pub seen_failed: Vec<String>,
+    /// Review and comment ids already seen.
+    pub seen_items: Vec<String>,
+    pub comment_wakes: u32,
+    pub failures: u32,
+    /// The first read has been taken: later reads may wake.
+    pub baselined: bool,
+    /// Snoozed until the checks finish.
+    pub until_checks: bool,
+    /// A wake message waiting for the turn to end.
+    pub held: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PrState {
+    #[default]
+    Open,
+    Merged,
+    Closed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CheckStatus {
+    #[default]
+    Running,
+    Passed,
+    Failed,
+}
+
+/// One check run on the pull request's head; times are Unix seconds.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Check {
+    pub name: String,
+    pub status: CheckStatus,
+    pub started: Option<i64>,
+    pub finished: Option<i64>,
+    pub link: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PrReview {
+    #[default]
+    None,
+    Approved,
+    ChangesRequested {
+        by: String,
+    },
 }
 
 /// A comment on lines of a file in Review.
@@ -749,6 +823,7 @@ impl Default for AppState {
             hidden: BTreeSet::new(),
             rail_order: Vec::new(),
             long_context: BTreeSet::new(),
+            hidden_sessions: Vec::new(),
         }
     }
 }
@@ -1284,6 +1359,7 @@ mod tests {
             snoozed_until: None,
             snoozed_at: None,
             review_comments: Vec::new(),
+            pr: None,
         };
         let state = AppState {
             open_sessions: vec![
@@ -1351,6 +1427,7 @@ mod tests {
                     comment("src/a.rs", 3, 3, "rename this"),
                     comment("src/b.rs", 58, 60, "say \"why\"\nthen fix"),
                 ],
+                pr: None,
             }],
             ..AppState::default()
         };
@@ -1368,6 +1445,84 @@ mod tests {
         assert!(state.open_sessions[0].review_comments.is_empty());
         let json = serde_json::to_string(&state.open_sessions[0]).unwrap();
         assert!(!json.contains("review_comments"), "{json}");
+    }
+
+    #[test]
+    fn cpr_open_session_keeps_its_pr() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("state.json");
+        let pr = PullRequest {
+            number: 42,
+            url: "https://github.com/o/r/pull/42".into(),
+            title: "Add the thing".into(),
+            head: "feat/x".into(),
+            base: "main".into(),
+            state: PrState::Open,
+            checks: vec![
+                Check {
+                    name: "build".into(),
+                    status: CheckStatus::Failed,
+                    started: Some(100),
+                    finished: Some(160),
+                    link: "https://ci/1".into(),
+                },
+                Check {
+                    name: "lint".into(),
+                    status: CheckStatus::Running,
+                    started: Some(110),
+                    finished: None,
+                    link: String::new(),
+                },
+            ],
+            review: PrReview::ChangesRequested { by: "ana".into() },
+            conflict: true,
+            watching: true,
+            stopped: Some("boom".into()),
+            head_sha: "abc123".into(),
+            seen_failed: vec!["abc123/build".into()],
+            seen_items: vec!["r1".into(), "c2".into()],
+            comment_wakes: 3,
+            failures: 2,
+            baselined: true,
+            until_checks: true,
+            held: Some("wai: checks failed".into()),
+        };
+        let state = AppState {
+            open_sessions: vec![OpenSession {
+                agent: "a".into(),
+                session_id: "s".into(),
+                cwd: "/x".into(),
+                pane: 0,
+                name: None,
+                hidden_by: None,
+                terminal: false,
+                title: None,
+                done: false,
+                snoozed_until: None,
+                snoozed_at: None,
+                review_comments: Vec::new(),
+                pr: Some(pr.clone()),
+            }],
+            hidden_sessions: vec!["h1".into()],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let back = AppState::load(&path);
+        assert_eq!(back, state);
+        assert_eq!(back.open_sessions[0].pr, Some(pr));
+    }
+
+    #[test]
+    fn cpr_state_without_pr_or_hidden_sessions_loads() {
+        let old =
+            r#"{"open_sessions": [{"agent": "a", "session_id": "s", "cwd": "/x", "pane": 0}]}"#;
+        let state: AppState = serde_json::from_str(old).unwrap();
+        assert_eq!(state.open_sessions[0].pr, None);
+        assert!(state.hidden_sessions.is_empty());
+        let json = serde_json::to_string(&state.open_sessions[0]).unwrap();
+        assert!(!json.contains("\"pr\""), "{json}");
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(!json.contains("hidden_sessions"), "{json}");
     }
 
     #[test]
@@ -1389,6 +1544,7 @@ mod tests {
                 snoozed_until: None,
                 snoozed_at: None,
                 review_comments: Vec::new(),
+                pr: None,
             }],
             terminal_visible: true,
             sidebar_width: 300.0,
@@ -1437,6 +1593,7 @@ mod tests {
             hidden: ["wai.files".to_string()].into(),
             rail_order: vec!["wai.search".to_string()],
             long_context: BTreeSet::new(),
+            hidden_sessions: Vec::new(),
         };
         state.save(&path).unwrap();
         assert_eq!(AppState::load(&path), state);
