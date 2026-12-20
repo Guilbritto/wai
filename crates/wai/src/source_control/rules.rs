@@ -495,6 +495,42 @@ pub(crate) fn menu(facts: &Facts) -> Vec<MenuGroup> {
     ]
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Dialog {
+    pub title: String,
+    pub body: String,
+    pub confirm: &'static str,
+}
+
+/// The confirmation before discarding `files`: one tracked file, one untracked file, or all.
+pub(crate) fn discard_dialog(files: &[File]) -> Dialog {
+    if let [file] = files {
+        let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+        return if file.unstaged == Some('U') {
+            Dialog {
+                title: format!("Delete \"{name}\"?"),
+                body: "This will permanently delete this file. This cannot be undone.".into(),
+                confirm: "Delete",
+            }
+        } else {
+            Dialog {
+                title: format!("Discard changes to \"{name}\"?"),
+                body: "This will revert the unstaged changes to this file. This cannot be undone."
+                    .into(),
+                confirm: "Discard",
+            }
+        };
+    }
+    Dialog {
+        title: "Discard all unstaged changes?".into(),
+        body: format!(
+            "This will revert unstaged changes and permanently delete any untracked files among these {} files. This cannot be undone.",
+            files.len()
+        ),
+        confirm: "Discard All",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1060,5 +1096,43 @@ mod tests {
         assert!(!find(&m, "Commit, Push & Create PR").enabled);
         assert!(find(&m, "Commit & Push").enabled);
         assert!(find(&m, "Commit").enabled);
+    }
+
+    fn tracked(path: &str) -> File {
+        file(path, None, Some('M'))
+    }
+
+    #[test]
+    fn cpr_discard_dialog_for_a_tracked_file() {
+        let d = discard_dialog(&[tracked("src/panel.rs")]);
+        assert_eq!(d.title, "Discard changes to \"panel.rs\"?");
+        assert_eq!(
+            d.body,
+            "This will revert the unstaged changes to this file. This cannot be undone."
+        );
+        assert_eq!(d.confirm, "Discard");
+    }
+
+    #[test]
+    fn cpr_discard_dialog_for_an_untracked_file() {
+        let d = discard_dialog(&[file("notes/todo.md", None, Some('U'))]);
+        assert_eq!(d.title, "Delete \"todo.md\"?");
+        assert_eq!(
+            d.body,
+            "This will permanently delete this file. This cannot be undone."
+        );
+        assert_eq!(d.confirm, "Delete");
+    }
+
+    #[test]
+    fn cpr_discard_all_dialog_counts_files() {
+        let files = [tracked("a"), tracked("b"), file("c", None, Some('U'))];
+        let d = discard_dialog(&files);
+        assert_eq!(d.title, "Discard all unstaged changes?");
+        assert_eq!(
+            d.body,
+            "This will revert unstaged changes and permanently delete any untracked files among these 3 files. This cannot be undone."
+        );
+        assert_eq!(d.confirm, "Discard All");
     }
 }

@@ -330,9 +330,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `source_control::rules::tests::cpr_discard_dialog_for_a_tracked_file`, `cpr_discard_dialog_for_an_untracked_file` and `cpr_discard_all_dialog_counts_files` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 63 `cpr_` tests pass (no silent deletions)
+- [x] `source_control::rules::tests::cpr_discard_dialog_for_a_tracked_file`, `cpr_discard_dialog_for_an_untracked_file` and `cpr_discard_all_dialog_counts_files` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 63 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
