@@ -1320,7 +1320,9 @@ fn review_repo() -> PathBuf {
     wai_settings::canonical(&dir)
 }
 
-/// `WAI_SHOT_REVIEW`: six resumed fake sessions; "Theme import from Zed" is shown with its
+/// `WAI_SHOT_REVIEW`: thirteen resumed fake sessions spread over the sidebar's sections as in the
+/// capture (Needs You, Active, Snoozed, Done, a draft, a group and a work area); "Theme import
+/// from Zed" is shown with its
 /// folder a throwaway repository (`review_repo`), Review open on Uncommitted with two saved
 /// comments, the box open under lines 63 and 64 with text, and the pointer on an added line of
 /// `mod.rs` (13 when the fold leaves it in view). The inspector is closed, as in the capture.
@@ -1328,8 +1330,9 @@ fn review_repo() -> PathBuf {
 #[cfg(feature = "screenshot")]
 async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), cx: &mut AsyncApp) {
     use crate::chat::{ChatItem, TurnState};
+    use crate::lifecycle::{self, Lifecycle, Preset};
     use gpui_kit::test::TestWindowExt as _;
-    const COUNT: usize = 6;
+    const COUNT: usize = 13;
     // The OS keeps a window inside the screen: ask again for the size the capture needs.
     if let Some((w, h)) = (std::env::var("WAI_SHOT_SIZE").ok()).and_then(|s| {
         let (w, h) = s.split_once('x')?;
@@ -1372,20 +1375,124 @@ async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), 
         "Updater retries on 502",
         "Routines: weekly digest",
         "Terminal tab reorder",
+        "Bump GPUI to 0.4",
+        "Remote QR pairing",
+        "Tag the release",
+        "Publish the notes",
+        "Changelog format",
+        "Move the update check",
+        "Import the theme",
     ];
     let edit = |path: &str, new: &str| wai_agent::FileDiff {
         path: path.into(),
         old_text: Some(String::new()),
         new_text: new.into(),
     };
+    let tool = |id: &str, status, diffs| {
+        ChatItem::Tool(crate::chat::ToolItem {
+            id: id.into(),
+            title: "Edit".into(),
+            kind: "edit".into(),
+            status,
+            text: String::new(),
+            diffs,
+            locations: Vec::new(),
+            first_sight: Vec::new(),
+            expanded: false,
+            subagent: None,
+        })
+    };
+    let ago = |secs: u64| std::time::Instant::now().checked_sub(Duration::from_secs(secs));
+    let tomorrow = lifecycle::preset_until(Preset::Tomorrow, chrono::Local::now())
+        .map_or(lifecycle::unix_now() + 86400, |t| t.timestamp());
     let sessions: Vec<_> = workspace.read_with(cx, |w, _| w.sessions.clone());
-    for (session, title) in sessions.iter().zip(titles) {
+    for (ix, (session, title)) in sessions.iter().zip(titles).enumerate() {
         let theme = title.starts_with("Theme");
         let head = crate::git::head(&repo);
         session.update(cx, |s, cx| {
             s.rename(Some(title.into()), cx);
             s.agent = "claude".into();
             s.model.state = TurnState::Idle;
+            s.since = ago(
+                [42, 72, 8 * 60, 41 * 60, 3 * 3600, 5 * 60, 86400, 3 * 86400][ix.min(7)],
+            );
+            match ix {
+                // Needs You: "Wants to edit 2 files".
+                0 => {
+                    s.model.state = TurnState::NeedsYou;
+                    s.model.items.push(tool(
+                        "t0",
+                        wai_agent::ToolStatus::InProgress,
+                        vec![edit("ext_host/mod.rs", "a\n"), edit("ext_host/tests.rs", "b\n")],
+                    ));
+                    s.model.on_permission(wai_agent::PermissionRequest {
+                        id: 1,
+                        session: s.id.clone(),
+                        tool_call_id: "t0".into(),
+                        title: "Edit".into(),
+                        diff: Some(edit("ext_host/mod.rs", "a\n")),
+                        options: Vec::new(),
+                        subagent: None,
+                    });
+                }
+                // Needs You: "Explore asks: which changelog format to follow".
+                1 => {
+                    s.model.state = TurnState::NeedsYou;
+                    s.model.subagents.push(crate::chat::Subagent {
+                        id: "explore".into(),
+                        title: "Explore".into(),
+                        kind: Some("Explore".into()),
+                        state: wai_agent::SubagentState::NeedsYou,
+                        used: None,
+                        started: ago(72).unwrap_or_else(std::time::Instant::now),
+                        ended: None,
+                        turn: 0,
+                        said: Vec::new(),
+                        plan: Vec::new(),
+                        can_stop: false,
+                    });
+                    s.model.on_question(wai_agent::QuestionRequest {
+                        id: 2,
+                        session: s.id.clone(),
+                        message: "which changelog format to follow".into(),
+                        fields: Vec::new(),
+                        subagent: Some("explore".into()),
+                    });
+                }
+                2 => s.model.done = true,
+                // "Finished, 3 files changed": a completed turn's diffs under an Edits block.
+                3 => {
+                    use crate::chat::EditedFile;
+                    s.model.done = true;
+                    let files = ["update.rs", "net.rs", "retry.rs"];
+                    s.model.items = vec![ChatItem::User {
+                        text: "Retry the updater on a 502.".into(),
+                    }];
+                    let diffs = files.iter().map(|f| edit(f, "changed\n")).collect();
+                    s.model.items.push(tool("t3", wai_agent::ToolStatus::Completed, diffs));
+                    s.model.items.push(ChatItem::Edits {
+                        turn: 0,
+                        files: (files.iter().enumerate())
+                            .map(|(step, path)| EditedFile {
+                                path: (*path).into(),
+                                steps: vec![step],
+                                reverted: 0,
+                                failed: None,
+                            })
+                            .collect(),
+                    });
+                }
+                5 => s.model.plan_written = true,
+                6 => s.set_lifecycle(
+                    Lifecycle::Snoozed {
+                        until: tomorrow,
+                        at: lifecycle::unix_now(),
+                    },
+                    cx,
+                ),
+                7 => s.set_lifecycle(Lifecycle::Done, cx),
+                _ => {}
+            }
             if theme {
                 s.cwd = repo.clone();
                 s.set_home(head, cx);
@@ -1411,6 +1518,20 @@ async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), 
                         expanded: false,
                         subagent: None,
                     }),
+                    // "Finished, 2 files changed" in the sidebar and "Edited 2 files" here.
+                    ChatItem::Edits {
+                        turn: 0,
+                        files: ["crates/wai/src/theme/zed.rs", "crates/wai/src/theme/mod.rs"]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(step, path)| crate::chat::EditedFile {
+                                path: path.into(),
+                                steps: vec![step],
+                                reverted: 0,
+                                failed: None,
+                            })
+                            .collect(),
+                    },
                     ChatItem::Agent {
                         text: "Added `ZedTheme::from_json` and mapped 41 of its syntax keys to ours. Two keys have no match yet, so they fall back to the default palette.".into(),
                     },
@@ -1420,6 +1541,37 @@ async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), 
             cx.notify();
         });
     }
+    let ids: Vec<String> = sessions
+        .iter()
+        .map(|s| s.read_with(cx, |s, _| s.id.clone()))
+        .collect();
+    workspace.update(cx, |w, cx| {
+        w.groups = vec![wai_settings::SessionGroup {
+            name: "Release 0.34".into(),
+            collapsed: true,
+            sessions: ids[8..12].to_vec(),
+            color: 0,
+        }];
+        w.work_areas = vec![wai_settings::WorkArea {
+            name: "theme-import".into(),
+            collapsed: true,
+            panes: vec![ids[12].clone()],
+            focused: 0,
+        }];
+        cx.notify();
+    });
+    window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.open_draft(
+                    "claude".into(),
+                    Some("Split bottom bar items".into()),
+                    window,
+                    cx,
+                )
+            })
+        })
+        .ok();
     let theme = sessions[2].clone();
     let comment = |path: &str, start, end, text: &str| wai_settings::ReviewComment {
         path: path.into(),
