@@ -551,10 +551,10 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `agents_view::tests::cpr_source_control_sits_under_agents_and_why`, `cpr_outside_git_shows_proposed_changes`, `cpr_branch_line_has_the_ahead_behind_tooltip`, `cpr_rows_show_icon_name_folder_counts_letter`, `cpr_group_headings_show_name_and_count`, `cpr_empty_groups_read_their_words` and `cpr_more_than_300_files_reads_n_more` pass
-- [ ] The existing `agents_view::tests::` pass unchanged
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 121 `cpr_` tests pass (no silent deletions)
+- [x] `agents_view::tests::cpr_source_control_sits_under_agents_and_why`, `cpr_outside_git_shows_proposed_changes`, `cpr_branch_line_has_the_ahead_behind_tooltip`, `cpr_rows_show_icon_name_folder_counts_letter`, `cpr_group_headings_show_name_and_count`, `cpr_empty_groups_read_their_words` and `cpr_more_than_300_files_reads_n_more` pass
+- [x] The existing `agents_view::tests::` pass unchanged
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 121 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

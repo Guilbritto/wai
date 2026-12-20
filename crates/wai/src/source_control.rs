@@ -2,6 +2,7 @@
 // ponytail: Phase 1-4 build the parts before the section uses them; remove with the section's wiring.
 #![allow(dead_code)]
 pub(crate) mod rules;
+mod view;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -127,7 +128,7 @@ pub(crate) fn first_line(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Duration;
 
     use gpui_kit::gpui::{Entity, TestAppContext, VisualTestContext};
@@ -148,10 +149,25 @@ mod tests {
         Entity<SourceControl>,
         &'a mut VisualTestContext,
     ) {
+        in_repo_with("", repo, cx)
+    }
+
+    /// `in_repo` with the fake agent run with `flag`.
+    pub(crate) fn in_repo_with<'a>(
+        flag: &str,
+        repo: &std::path::Path,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        Entity<ChatSession>,
+        Entity<SourceControl>,
+        &'a mut VisualTestContext,
+    ) {
         cx.executor().allow_parking(); // the fake agent is a real process
-        let (workspace, cx, dir) = fake_live(cx, "");
+        let (workspace, cx, dir) = fake_live(cx, flag);
         std::mem::forget(dir); // the settings file outlives the test, as the window does
         workspace.update(cx, |w, _| w.agents_right = true); // the inspector is open
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
         let repo = repo.to_path_buf();
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.set_project(repo, window, cx)));
         let session = start_now(&workspace, cx);

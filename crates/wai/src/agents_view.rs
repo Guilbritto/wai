@@ -15,6 +15,7 @@ use crate::lifecycle::{self, Lifecycle};
 use crate::sidebar::{
     Detail, SidebarTab, Spinning, clock_age, detail, panel_title, short_age, words,
 };
+use crate::source_control::SourceControl;
 use crate::workspace::{Dragged, DraggedSession, Pane, Workspace};
 
 /// A card was clicked: show this session in the focused pane.
@@ -319,7 +320,11 @@ impl Workspace {
             .flatten();
         let snoozed = session.and_then(|s| snoozed_section(s.read(cx), cx));
         let why = session.and_then(|s| why_section(s.read(cx), cx));
-        let changes = session.and_then(|s| changes_section(s.read(cx), cx));
+        // Source Control replaces Proposed changes in a repository.
+        let changes = session.and_then(|s| match &s.read(cx).source_control {
+            Some(sc) => Some(source_control_section(sc, cx)),
+            None => changes_section(s.read(cx), cx),
+        });
         // On the right it is an inspector section (13 px heading); in the sidebar, the panel's
         // own title.
         let heading = match self.agents_right {
@@ -619,6 +624,11 @@ fn agents_section(
         .child(v_flex().gap_2().px_4().pb_4().children(rows))
 }
 
+/// Source Control: the session's repository, under the branch it is on.
+fn source_control_section(sc: &Entity<SourceControl>, cx: &App) -> Stateful<Div> {
+    section("Source Control", sc.clone(), cx).id("inspector-source-control")
+}
+
 /// Proposed changes: the files this session edited, with their added and removed lines.
 fn changes_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
     let files = s.changed_files();
@@ -667,7 +677,13 @@ fn changes_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
                     .child(div().text_color(aurora::erro(cx)).child(format!("-{del}"))),
             )
     });
-    Some(section("Proposed changes", v_flex().gap_2().children(rows), cx).id("inspector-changes"))
+    let body = v_flex()
+        .id("inspector-changes-rows")
+        .test_support()
+        .aria_label("Proposed changes")
+        .gap_2()
+        .children(rows);
+    Some(section("Proposed changes", body, cx).id("inspector-changes"))
 }
 
 pub(crate) fn plan_row(entry: &PlanEntry, cx: &App) -> impl IntoElement {
@@ -1201,5 +1217,159 @@ mod tests {
         ] {
             assert!(!found(gone, cx) && !found((gone, 0usize), cx), "{gone}");
         }
+    }
+
+    /// A repository with `src/new.rs` staged, `src/lib.rs` modified and `notes.md` untracked.
+    fn dirty_repo(dir: &std::path::Path) -> std::path::PathBuf {
+        use crate::git::tests::{git, repo_with};
+        let repo = repo_with(dir, &[]);
+        std::fs::create_dir(repo.join("src")).unwrap();
+        std::fs::write(repo.join("src/lib.rs"), "one\ntwo\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "lib"]);
+        std::fs::write(repo.join("src/new.rs"), "a\nb\nc\n").unwrap();
+        git(&repo, &["add", "src/new.rs"]);
+        std::fs::write(repo.join("src/lib.rs"), "one\nthree\n").unwrap();
+        std::fs::write(repo.join("notes.md"), "x\n").unwrap();
+        repo
+    }
+
+    fn sc_label(id: &str, cx: &mut VisualTestContext) -> Option<String> {
+        crate::sidebar::tests::label(gpui_kit::SharedString::from(id.to_string()), cx)
+    }
+
+    #[gpui_kit::test]
+    fn cpr_source_control_sits_under_agents_and_why(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo_with;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, session, _sc, cx) = in_repo_with("--ask-question", &repo, cx);
+        cx.simulate_input("ask");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "the question", |cx| {
+            session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
+        });
+        wait_until(cx, "the why section", |cx| found("inspector-why-text", cx));
+        let top = |id: &'static str, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(id).bounds().top()
+            })
+        };
+        let (agents, why, sc) = (
+            top("agents-move", cx),
+            top("inspector-why-text", cx),
+            top("sc-branch", cx),
+        );
+        assert!(agents < why && why < sc, "{agents:?} {why:?} {sc:?}");
+        assert!(
+            !found("inspector-changes-rows", cx),
+            "in place of Proposed changes"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_outside_git_shows_proposed_changes(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("note.txt");
+        let flag = format!("--steps 1 --edit {}", wai_agent::quote(&file));
+        let (workspace, cx) = open_inspector(cx, &flag);
+        let session = start_now(&workspace, cx);
+        cx.simulate_input("go");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "the permission card", |cx| {
+            session.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
+        });
+        click("perm-allow_once", cx);
+        wait_until(cx, "the proposed changes", |cx| {
+            found("inspector-changes-rows", cx)
+        });
+        assert!(!found("sc-branch", cx));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_branch_line_has_the_ahead_behind_tooltip(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        assert_eq!(sc_label("sc-branch", cx).as_deref(), Some("main"));
+        let tip = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let sync = window.find("sc-sync");
+            sync.description().map(|d| d.to_string())
+        });
+        assert_eq!(tip.as_deref(), Some("Commits ahead and behind origin"));
+        assert_eq!(
+            sc_label("sc-sync", cx).as_deref(),
+            Some("2 ahead, 0 behind")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_rows_show_icon_name_folder_counts_letter(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        let row = |group: &str, path: &str, part: &str, cx: &mut VisualTestContext| {
+            sc_label(&format!("sc-row-{group}-{path}-{part}"), cx)
+        };
+        for (group, path, name, folder, counts, letter) in [
+            ("Staged", "src/new.rs", "new.rs", Some("src"), "+3 -0", "A"),
+            ("Changes", "src/lib.rs", "lib.rs", Some("src"), "+1 -1", "M"),
+            ("Changes", "notes.md", "notes.md", None, "+1 -0", "U"),
+        ] {
+            assert!(row(group, path, "icon", cx).is_some(), "{path} icon");
+            assert_eq!(row(group, path, "name", cx).as_deref(), Some(name));
+            assert_eq!(row(group, path, "folder", cx).as_deref(), folder);
+            assert_eq!(row(group, path, "counts", cx).as_deref(), Some(counts));
+            assert_eq!(row(group, path, "letter", cx).as_deref(), Some(letter));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn cpr_group_headings_show_name_and_count(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        for (group, count) in [("Staged", "1"), ("Changes", "2")] {
+            let name = sc_label(&format!("sc-group-{group}-name"), cx);
+            assert_eq!(name.as_deref(), Some(group));
+            let n = sc_label(&format!("sc-group-{group}-count"), cx);
+            assert_eq!(n.as_deref(), Some(count));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn cpr_empty_groups_read_their_words(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::git::tests::repo_with(&tmp.path().join("repo"), &[]);
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        let staged = sc_label("sc-group-Staged-empty", cx);
+        assert_eq!(staged.as_deref(), Some("Nothing staged"));
+        let changes = sc_label("sc-group-Changes-empty", cx);
+        assert_eq!(changes.as_deref(), Some("No changes"));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_more_than_300_files_reads_n_more(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::git::tests::repo_with(&tmp.path().join("repo"), &[]);
+        for n in 0..305 {
+            std::fs::write(repo.join(format!("f{n:03}.txt")), "x").unwrap();
+        }
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        let more = sc_label("sc-group-Changes-more", cx);
+        assert_eq!(more.as_deref(), Some("5 more files"));
+        assert!(sc_label("sc-row-Changes-f299.txt-name", cx).is_some());
+        assert!(sc_label("sc-row-Changes-f300.txt-name", cx).is_none());
+        assert_eq!(
+            sc_label("sc-group-Changes-count", cx).as_deref(),
+            Some("305")
+        );
     }
 }
