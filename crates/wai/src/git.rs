@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::review::diff::{BIG_FILE, Body, Listing, MAX_FILES, added_file, parse};
+use crate::source_control::rules::{Status, parse_status};
 
 pub(crate) const SUBMODULE_HINT: &str = "Pick the submodule's folder to work in a worktree";
 
@@ -562,6 +563,70 @@ pub(crate) fn clone(url: &str, parent: &Path) -> Result<PathBuf, String> {
         return Err(format!("{} already exists", dest.display()));
     }
     run(parent, &["clone", "--", url, &dest.to_string_lossy()]).map(|_| dest)
+}
+
+/// Lines in a file Git does not track; a binary or a file over `BIG_FILE` counts none.
+fn count_lines(path: &Path) -> usize {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return 0;
+    };
+    if meta.len() > BIG_FILE {
+        return 0;
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return 0;
+    };
+    if bytes.contains(&0) {
+        return 0;
+    }
+    let breaks = bytes.iter().filter(|b| **b == b'\n').count();
+    breaks + usize::from(bytes.last().is_some_and(|b| *b != b'\n'))
+}
+
+/// The state of the repository around `dir`, whole, whichever folder `dir` is in it. Never
+/// writes the index: Source Control reads often, and a write would wake the project watcher.
+/// Blocking: background executor.
+#[allow(dead_code)] // ponytail: Source Control's refresh calls it (Phase 5).
+pub(crate) fn status(dir: &Path) -> Result<Status, String> {
+    let top = review_run(dir, &["rev-parse", "--show-toplevel"])?;
+    let root = wai_settings::try_canonical(Path::new(&top)).map_err(|e| e.to_string())?;
+    let read = |args: &[&str]| -> Result<String, String> {
+        Ok(String::from_utf8_lossy(&review_out(&root, args)?).into_owned())
+    };
+    let porcelain = read(&[
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "-z",
+        "-uall",
+    ])?;
+    // `diff-files`, not `diff`: `git diff` rewrites the index to refresh it, even without locks.
+    let unstaged = read(&["diff-files", "--numstat", "-z"])?;
+    let staged = read(&["--no-optional-locks", "diff", "--cached", "--numstat", "-z"])?;
+    let untracked: Vec<(String, usize)> = porcelain
+        .split('\0')
+        .filter_map(|r| r.strip_prefix("? "))
+        .map(|p| (p.to_string(), count_lines(&root.join(p))))
+        .collect();
+    let mut status = parse_status(&porcelain, &unstaged, &staged, &untracked);
+    if has_head(&root) {
+        // Commits no remote branch holds: `HEAD` is unpushed when there are any.
+        let unpushed: usize = review_run(
+            &root,
+            &["rev-list", "--count", "HEAD", "--not", "--remotes"],
+        )?
+        .parse()
+        .unwrap_or(0);
+        if status.upstream.is_none() {
+            status.ahead = unpushed;
+        }
+        let parents = review_run(&root, &["rev-list", "--parents", "-n", "1", "HEAD"])?;
+        // `HEAD`'s own hash and one parent: not a root commit and not a merge.
+        status.undoable = unpushed > 0 && parents.split(' ').count() == 2;
+    }
+    status.has_origin = review_run(&root, &["remote", "get-url", "origin"]).is_ok();
+    Ok(status)
 }
 
 #[cfg(test)]
@@ -1264,5 +1329,139 @@ pub(crate) mod tests {
         let h = head(&sub).unwrap();
         assert_eq!(h.branch, None);
         assert_eq!(h.folder, sub);
+    }
+
+    fn file_of<'a>(s: &'a Status, path: &str) -> &'a crate::source_control::rules::File {
+        s.files.iter().find(|f| f.path == path).unwrap()
+    }
+
+    #[test]
+    fn cpr_status_lists_staged_unstaged_and_untracked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join(".gitignore"), "ignored.log\n").unwrap();
+        git(&root, &["add", ".gitignore"]);
+        commit_all(&root, 9, "ignore");
+        std::fs::write(root.join("a.txt"), "a\nstaged\n").unwrap();
+        git(&root, &["add", "a.txt"]);
+        std::fs::write(root.join("a.txt"), "a\nstaged\nunstaged\nmore\n").unwrap();
+        std::fs::write(root.join("new.txt"), "x\ny\n").unwrap();
+        std::fs::write(root.join("ignored.log"), "noise").unwrap();
+        let s = status(&root).unwrap();
+        assert_eq!(s.branch.as_deref(), Some("main"));
+        let a = file_of(&s, "a.txt");
+        assert_eq!((a.staged, a.unstaged), (Some('M'), Some('M')));
+        assert_eq!(a.staged_lines, (2, 1));
+        assert_eq!(a.unstaged_lines, (2, 0));
+        let new = file_of(&s, "new.txt");
+        assert_eq!((new.staged, new.unstaged), (None, Some('U')));
+        assert_eq!(new.unstaged_lines, (2, 0));
+        assert!(!s.files.iter().any(|f| f.path == "ignored.log"));
+        assert_eq!(s.files.len(), 2);
+    }
+
+    #[test]
+    fn cpr_status_from_a_subfolder_lists_the_whole_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+        std::fs::write(root.join("sub/deep/in.txt"), "1\n").unwrap();
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        let s = status(&root.join("sub/deep")).unwrap();
+        let paths: Vec<&str> = s.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["a.txt", "sub/deep/in.txt"]);
+        assert_eq!(file_of(&s, "sub/deep/in.txt").unstaged_lines, (1, 0));
+    }
+
+    #[test]
+    fn cpr_status_counts_ahead_without_an_upstream() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &["feat", "feat2"]);
+        let s = status(&root).unwrap();
+        assert_eq!(s.upstream, None);
+        assert_eq!(s.ahead, 3);
+        assert!(!s.has_origin);
+        git(&root, &["remote", "add", "origin", "/nowhere"]);
+        assert!(status(&root).unwrap().has_origin);
+    }
+
+    #[test]
+    fn cpr_status_reads_a_detached_head() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        git(&root, &["checkout", "--detach"]);
+        let s = status(&root).unwrap();
+        assert_eq!(s.branch, None);
+        assert_eq!(s.head, git(&root, &["rev-parse", "HEAD"]));
+    }
+
+    #[test]
+    fn cpr_status_lists_conflicted_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        git(&root, &["checkout", "-b", "other"]);
+        std::fs::write(root.join("a.txt"), "other").unwrap();
+        commit_all(&root, 5, "other");
+        git(&root, &["checkout", "main"]);
+        std::fs::write(root.join("a.txt"), "main").unwrap();
+        commit_all(&root, 6, "main");
+        let merge = command(&root)
+            .args([
+                "-c",
+                "user.name=wai",
+                "-c",
+                "user.email=wai@example.invalid",
+            ])
+            .args(["merge", "other"])
+            .output()
+            .unwrap();
+        assert!(!merge.status.success());
+        let s = status(&root).unwrap();
+        assert_eq!(s.files.len(), 1);
+        let a = file_of(&s, "a.txt");
+        assert!(a.conflicted && a.staged.is_none() && a.unstaged.is_none());
+    }
+
+    #[test]
+    fn cpr_status_leaves_the_index_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        // Same content, new mtime: a plain `git status` would refresh and rewrite the index.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(root.join("a.txt"), "a").unwrap();
+        let index = root.join(".git/index");
+        let before = std::fs::metadata(&index).unwrap().modified().unwrap();
+        let bytes = std::fs::read(&index).unwrap();
+        status(&root).unwrap();
+        assert_eq!(
+            std::fs::metadata(&index).unwrap().modified().unwrap(),
+            before
+        );
+        assert_eq!(std::fs::read(&index).unwrap(), bytes);
+    }
+
+    #[test]
+    fn cpr_status_says_whether_head_can_be_undone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &["feat"]);
+        assert!(
+            status(&root).unwrap().undoable,
+            "an unpushed commit with a parent"
+        );
+        // Pushed: a remote branch holds it.
+        git(&root, &["update-ref", "refs/remotes/origin/feat", "HEAD"]);
+        assert!(!status(&root).unwrap().undoable);
+        git(&root, &["update-ref", "-d", "refs/remotes/origin/feat"]);
+        // A merge commit.
+        git(&root, &["checkout", "-b", "side", "main"]);
+        std::fs::write(root.join("side.txt"), "s").unwrap();
+        commit_all(&root, 7, "side");
+        git(&root, &["checkout", "feat"]);
+        git(&root, &["merge", "--no-ff", "-m", "merge", "side"]);
+        assert!(!status(&root).unwrap().undoable, "a merge");
+        // A root commit.
+        let tmp2 = tempfile::tempdir().unwrap();
+        let first = repo_with(tmp2.path(), &[]);
+        assert!(!status(&first).unwrap().undoable, "no parent");
     }
 }

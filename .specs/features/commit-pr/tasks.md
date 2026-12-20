@@ -190,9 +190,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `git::tests::cpr_status_lists_staged_unstaged_and_untracked` (a file with both changes is in both, an ignored file in neither), `cpr_status_from_a_subfolder_lists_the_whole_repository`, `cpr_status_counts_ahead_without_an_upstream`, `cpr_status_reads_a_detached_head`, `cpr_status_lists_conflicted_files`, `cpr_status_leaves_the_index_untouched` (the index's modified time does not change) and `cpr_status_says_whether_head_can_be_undone` (pushed, root and merge heads say no) pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 16 `cpr_` tests pass (no silent deletions)
+- [x] `git::tests::cpr_status_lists_staged_unstaged_and_untracked` (a file with both changes is in both, an ignored file in neither), `cpr_status_from_a_subfolder_lists_the_whole_repository`, `cpr_status_counts_ahead_without_an_upstream`, `cpr_status_reads_a_detached_head`, `cpr_status_lists_conflicted_files`, `cpr_status_leaves_the_index_untouched` (the index's modified time does not change) and `cpr_status_says_whether_head_can_be_undone` (pushed, root and merge heads say no) pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 16 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: quick
