@@ -531,6 +531,39 @@ pub(crate) fn discard_dialog(files: &[File]) -> Dialog {
     }
 }
 
+/// The patch is cut at this many characters.
+const PATCH_CHARS: usize = 200_000;
+/// A patch over this many bytes is left out: the file list only.
+const PATCH_BYTES: usize = 10 * 1024 * 1024;
+
+/// The first line marks a request wai makes on the agent's behalf, apart from the chat.
+pub(crate) const DRAFT_MARK: &str = "wai draft:";
+
+pub(crate) fn draft_prompt(branch: &str, name_status: &str, patch: &str) -> String {
+    let mut out = format!(
+        "{DRAFT_MARK}\nWrite a single git commit message for the staged changes below. First line: imperative mood, at most 72 characters, no trailing period. Then a blank line and a short body when the change needs one. Reply with the message only.\n\nBranch: {branch}\n\nChanged files:\n{name_status}\n"
+    );
+    if patch.len() <= PATCH_BYTES {
+        out.push_str("\nPatch:\n");
+        out.extend(patch.chars().take(PATCH_CHARS));
+        out.push('\n');
+    }
+    out
+}
+
+pub(crate) fn pr_prompt(base: &str, log: &str) -> String {
+    format!(
+        "{DRAFT_MARK}\nWrite a pull request title and body for the commits below, which merge into {base}. First line: the title, at most 72 characters, no trailing period. Then a blank line and the body in Markdown. Reply with the text only.\n\nCommits since {base}:\n{log}\n"
+    )
+}
+
+/// The title (first line) and the body (after the blank line) of the agent's reply.
+pub(crate) fn pr_text(reply: &str) -> Option<(String, String)> {
+    let (title, body) = reply.trim().split_once('\n').unwrap_or((reply.trim(), ""));
+    let title = title.trim();
+    (!title.is_empty()).then(|| (title.to_string(), body.trim().to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1073,10 +1106,7 @@ mod tests {
         );
         let push = &menu(&f)[1].items[0];
         assert_eq!((push.label, push.enabled), ("Push", false));
-        assert_eq!(
-            push.note.as_deref(),
-            Some("Add a remote named origin to publish")
-        );
+        assert_eq!(push.note, Some("Add a remote named origin to publish"));
     }
 
     #[test]
@@ -1134,5 +1164,56 @@ mod tests {
             "This will revert unstaged changes and permanently delete any untracked files among these 3 files. This cannot be undone."
         );
         assert_eq!(d.confirm, "Discard All");
+    }
+
+    #[test]
+    fn cpr_draft_prompt_holds_branch_files_and_patch() {
+        let p = draft_prompt("fix/x", "M\tsrc/a.rs\n", "+let a = 1;\n");
+        assert_eq!(p.lines().next(), Some("wai draft:"));
+        assert!(p.contains(
+            "Write a single git commit message for the staged changes below. First line: imperative mood, at most 72 characters, no trailing period. Then a blank line and a short body when the change needs one. Reply with the message only."
+        ));
+        assert!(p.contains("fix/x"));
+        assert!(p.contains("M\tsrc/a.rs"));
+        assert!(p.contains("+let a = 1;"));
+    }
+
+    #[test]
+    fn cpr_draft_prompt_cuts_the_patch_at_200000_characters() {
+        let patch = "\u{e9}".repeat(200_001);
+        let p = draft_prompt("b", "M\ta", &patch);
+        assert_eq!(p.matches('\u{e9}').count(), 200_000);
+    }
+
+    #[test]
+    fn cpr_draft_prompt_over_10_mb_lists_files_only() {
+        let patch = "x".repeat(10 * 1024 * 1024 + 1);
+        let p = draft_prompt("b", "M\tbig.bin", &patch);
+        assert!(p.contains("M\tbig.bin"));
+        assert!(!p.contains("xxxx"));
+        assert!(p.len() < 2_000);
+    }
+
+    #[test]
+    fn cpr_pr_prompt_lists_commits_since_base() {
+        let p = pr_prompt("main", "abc1234 feat: one\ndef5678 fix: two");
+        assert_eq!(p.lines().next(), Some("wai draft:"));
+        assert!(p.contains("main"));
+        assert!(p.contains("abc1234 feat: one\ndef5678 fix: two"));
+        assert!(p.contains("First line: the title"));
+        assert!(p.contains("a blank line and the body"));
+    }
+
+    #[test]
+    fn cpr_pr_text_reads_title_and_body() {
+        let (title, body) =
+            pr_text("Retry the updater\n\nIt retries three times.\nThen it fails.\n").unwrap();
+        assert_eq!(title, "Retry the updater");
+        assert_eq!(body, "It retries three times.\nThen it fails.");
+        assert_eq!(
+            pr_text("Only a title"),
+            Some(("Only a title".into(), String::new()))
+        );
+        assert_eq!(pr_text("  \n "), None);
     }
 }

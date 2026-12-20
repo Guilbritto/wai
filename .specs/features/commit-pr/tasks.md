@@ -350,9 +350,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `source_control::rules::tests::cpr_draft_prompt_holds_branch_files_and_patch`, `cpr_draft_prompt_cuts_the_patch_at_200000_characters`, `cpr_draft_prompt_over_10_mb_lists_files_only`, `cpr_pr_prompt_lists_commits_since_base` and `cpr_pr_text_reads_title_and_body` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`, then the `**Build**` line (end of Phase 2)
-- [ ] Test count: 68 `cpr_` tests pass (no silent deletions)
+- [x] `source_control::rules::tests::cpr_draft_prompt_holds_branch_files_and_patch`, `cpr_draft_prompt_cuts_the_patch_at_200000_characters`, `cpr_draft_prompt_over_10_mb_lists_files_only`, `cpr_pr_prompt_lists_commits_since_base` and `cpr_pr_text_reads_title_and_body` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`, then the `**Build**` line (end of Phase 2)
+- [x] Test count: 68 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: build
