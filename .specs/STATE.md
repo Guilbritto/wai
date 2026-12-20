@@ -90,4 +90,44 @@
 - **Decision**: the toolbar's right capsule holds terminal, search, Review and the inspector toggle; the Review button (git-compare icon, ⌘⌥R) is pressed while Review is open. `docs/design-system.md` Layout lists it.
 - **Rationale**: Asked "The mockup adds a Review button (⌘⌥R) to the toolbar's right capsule, between Search and Inspector. Today docs/design-system.md says that capsule only holds terminal, search and inspector. Should I add the button and update the doc?", the user chose "Adicionar, como no mockup (Recomendado)".
 
+### AD-012: Commit happens in an Orca-style Source Control section, not the R-03 mockup's Commit sheet
+
+- **Status**: active (AD-012)
+- **Date**: 2026-12-20
+- **Feature**: commit-pr
+- **Decision**: the inspector carries a Source Control section modelled on Orca's: Staged and Changes lists with stage and unstage per file, a message box with a ✨ button that drafts the message, and one primary button that follows the state (Stage, Commit, Push, Create PR) with a menu for the other actions. The R-03 mockup's "Commit…" button and its Commit sheet are not built; the Pull Request and Watching sections follow r03-pr.
+- **Rationale**: Asked "R-03 (commit/push/PR): onde e como o commit acontece? O mockup r03 que você aprovou no roadmap desenha um botão "Commit…" no Inspector que abre uma janela (…). O Orca usa um painel Source Control fixo na lateral direita (…)", the user picked "Painel como o Orca (Recomendado)".
+
+### AD-013: The toolbar loses its activity viewer
+
+- **Status**: active (AD-013)
+- **Date**: 2026-12-20
+- **Feature**: commit-pr
+- **Decision**: the toolbar no longer draws the activity viewer (project, branch, a rule and the session's status words, `crates/wai/src/topbar.rs:216`). The title stays on the left and the toolbar buttons on the right. Project and branch remain in the composer's pills and the status in the session's sidebar row. This supersedes the redesign C `.activity` element and R-04's "Reviewing N changed files" in that viewer; the roadmap mockups drop it too.
+- **Rationale**: Shown the R-03 Source Control mockup, the user said: "Eu solicitei a remoção [screenshot of the pill: wai > fix/updater-502 | Finished, 3 files changed 41m] isso só ocupa espaço e não ajuda em nada."
+
+### AD-014: The inspector keeps Agents on top and puts Source Control in place of Proposed changes
+
+- **Status**: active (AD-014)
+- **Date**: 2026-12-20
+- **Feature**: commit-pr
+- **Decision**: for a session in a Git repository the inspector draws Agents (with its move and collapse buttons), Why It Needs You, Source Control, then the Pull Request sections. Source Control replaces Proposed changes; outside Git, Proposed changes stays. The R-03 captures draw Source Control as the first section and no Agents section.
+- **Rationale**: Asked "R-03: no mockup, o inspector mostra só 'Source Control' (e 'Pull Request'). Hoje o inspector do wai sempre abre com a seção 'Agents' (subagentes, botões mover/recolher), depois 'Why It Needs You' e 'Proposed changes'. Como fica a ordem?", the user picked "Agents em cima (Recomendado)".
+
+### AD-015: A watched PR shows the Watching section, with the PR's buttons in it
+
+- **Status**: active (AD-015)
+- **Date**: 2026-12-20
+- **Feature**: commit-pr
+- **Decision**: while a session's PR is watched, the inspector draws Watching under Pull Request (Checks "Every 2 min", Wakes "Failed checks, reviews", Stops "Merge, close or archive"), with Stop Watching and Open in Browser in it, as `r03-pr` draws. `r03-source-control-pr` has no Watching section and puts the two buttons under the checks.
+- **Rationale**: Asked "R-03: os dois mockups divergem sobre a PR. O r03-pr mostra 'Pull Request' e uma seção 'Watching' (...) com os botões. O r03-source-control (...) só mostra 'Pull Request' com Stop Watching e Open in Browser logo abaixo dos checks. Qual vale?", with "1. Com Watching (recomendo)" and "2. Sem Watching", the user answered "1".
+
+### AD-016: wai asks an agent a hidden question through a closed ACP session on that agent
+
+- **Status**: active (AD-016)
+- **Date**: 2026-12-20
+- **Feature**: commit-pr
+- **Decision**: drafts (commit message, PR title and body) and any later hidden question open a new ACP session on the asking session's agent, prompt it, collect its text, and close it. Its id is kept in the state file and left out of History; its events never reach a transcript or extensions. No agent-specific command line (`claude -p`) is used.
+- **Rationale**: Asked to choose between "1. Sessão escondida do próprio agente da sessão, pelo ACP (recomendo)" and "2. Linha de comando do agente, como o Orca faz (`claude -p`)", the user answered "1".
+
 ## Handoff
