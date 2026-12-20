@@ -2,8 +2,9 @@
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::Textarea;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -14,7 +15,7 @@ use crate::aurora;
 use crate::files::file_mark;
 
 impl Render for SourceControl {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(status) = &self.status else {
             return div().id("sc-loading").into_any_element();
         };
@@ -56,8 +57,87 @@ impl Render for SourceControl {
             .into_iter()
             .map(|group| group_view(group, cx))
             .collect::<Vec<_>>();
-        v_flex().child(branch).children(groups).into_any_element()
+        let message = message_view(self, window, cx);
+        let hint = hint_view(self, cx);
+        v_flex()
+            .child(branch)
+            .child(message)
+            .child(hint)
+            .children(groups)
+            .into_any_element()
     }
+}
+
+/// The message box with the sparkles button at its top right corner.
+fn message_view(
+    sc: &mut SourceControl,
+    window: &mut Window,
+    cx: &mut Context<SourceControl>,
+) -> impl IntoElement + use<> {
+    let input = sc.message(window, cx);
+    let agent = wai_settings::agent_label(&sc.agent);
+    let staged = sc.has_staged();
+    let tip = match staged {
+        true => format!("Draft with {agent}"),
+        false => "Stage changes to draft a message".to_string(),
+    };
+    let draft = Button::new("sc-draft")
+        .ghost()
+        .xsmall()
+        .icon(Lucide::Sparkles)
+        .tooltip(tip.clone())
+        .accessibility_label(tip)
+        .disabled(!staged || sc.drafting)
+        .on_click(cx.listener(|this, _, window, cx| this.draft(window, cx)));
+    div()
+        .relative()
+        .child(
+            div()
+                .id("sc-message")
+                .test_support()
+                .aria_label("Commit message")
+                .min_h(px(56.))
+                .max_h(px(168.))
+                .overflow_hidden()
+                .py_2()
+                .pl_2()
+                .pr(px(28.))
+                .rounded(px(10.))
+                .bg(aurora::noite_2(cx))
+                .border_1()
+                .border_color(aurora::borda(cx))
+                .text_size(fonts::ui(cx, 12.))
+                .child(
+                    Textarea::new(&input)
+                        .appearance(false)
+                        .aria_label("Commit message"),
+                ),
+        )
+        .child(div().absolute().top(px(4.)).right(px(4.)).child(draft))
+}
+
+/// The line under the box: what the draft is doing, or why it failed.
+fn hint_view(sc: &SourceControl, cx: &mut Context<SourceControl>) -> impl IntoElement + use<> {
+    let (text, ink) = match (sc.drafting, sc.draft_error) {
+        (true, _) => (
+            format!(
+                "{} is drafting from the staged diff\u{2026}",
+                wai_settings::agent_label(&sc.agent)
+            ),
+            aurora::nevoa(cx),
+        ),
+        (_, Some(e)) => (e.to_string(), aurora::erro(cx)),
+        _ => (String::new(), aurora::nevoa(cx)),
+    };
+    div()
+        .id("sc-hint")
+        .test_support()
+        .aria_label(text.clone())
+        .mt_1()
+        .min_h(px(14.))
+        .text_size(fonts::ui(cx, 11.))
+        .text_color(ink)
+        .child(text)
 }
 
 fn group_view(group: Group, cx: &mut Context<SourceControl>) -> Stateful<Div> {

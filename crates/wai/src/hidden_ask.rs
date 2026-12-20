@@ -22,7 +22,6 @@ pub(crate) struct HiddenAsk {
 impl Workspace {
     /// Asks `agent` `prompt` in `cwd`; the reply is its text. The deadline covers starting the
     /// session too. Permissions and questions are refused (`unrouted`).
-    #[allow(dead_code)] // ponytail: Phases 5-8 wire the commit and pull request drafts.
     pub(crate) fn ask_hidden(
         &mut self,
         agent: &str,

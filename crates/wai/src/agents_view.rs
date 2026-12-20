@@ -1742,4 +1742,157 @@ mod tests {
         assert!(repo.join("notes.md").exists());
         assert_eq!(sc_dialog(cx), (None, None), "the dialog is closed");
     }
+
+    /// The message box's text.
+    fn sc_message(
+        sc: &Entity<crate::source_control::SourceControl>,
+        cx: &mut VisualTestContext,
+    ) -> String {
+        let input = sc.read_with(cx, |sc, _| sc.message.clone().expect("the box is drawn"));
+        input.read_with(cx, |i, _| i.value().to_string())
+    }
+
+    fn sc_set_message(
+        sc: &Entity<crate::source_control::SourceControl>,
+        text: &str,
+        cx: &mut VisualTestContext,
+    ) {
+        let input = sc.read_with(cx, |sc, _| sc.message.clone().expect("the box is drawn"));
+        let text = text.to_string();
+        cx.update(|window, cx| input.update(cx, |i, cx| i.set_value(text, window, cx)));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_message_box_has_placeholder_and_sparkles(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        let placeholder = sc.read_with(cx, |sc, cx| {
+            sc.message
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .presentation()
+                .placeholder()
+                .to_string()
+        });
+        assert_eq!(placeholder, "Message");
+        assert_eq!(sc_label("sc-draft", cx).as_deref(), Some("Draft with fake"));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_sparkles_disabled_without_staged_files(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        crate::git::tests::git(&repo, &["reset", "-q"]);
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        assert_eq!(
+            sc_label("sc-draft", cx).as_deref(),
+            Some("Stage changes to draft a message")
+        );
+        assert_eq!(
+            cx.update(|window, _| window.find("sc-draft").disabled()),
+            Some(true)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_draft_shows_the_hint_and_stays_out_of_the_transcript(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo_with;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let flags = "--reply 'feat: x' --chunk-delay-ms 600000";
+        let (workspace, session, _sc, cx) = in_repo_with(flags, &repo, cx);
+        let before = session.read_with(cx, |s, _| s.model.items.len());
+        sc_press("sc-draft", cx);
+        wait_until(cx, "the drafting hint", |cx| {
+            sc_label("sc-hint", cx).as_deref()
+                == Some("fake is drafting from the staged diff\u{2026}")
+        });
+        workspace.read_with(cx, |w, _| {
+            assert_eq!(w.sessions.len(), 1, "no session for the draft")
+        });
+        assert_eq!(session.read_with(cx, |s, _| s.model.items.len()), before);
+    }
+
+    #[gpui_kit::test]
+    fn cpr_draft_replaces_the_text(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo_with;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, sc, cx) = in_repo_with("--reply 'feat: add new.rs'", &repo, cx);
+        cx.run_until_parked();
+        sc_set_message(&sc, "old text", cx);
+        sc_press("sc-draft", cx);
+        wait_until(cx, "the draft", |cx| {
+            sc_message(&sc, cx) == "feat: add new.rs"
+        });
+        assert_eq!(sc_label("sc-hint", cx).as_deref(), Some(""));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_failed_draft_keeps_the_text(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        sc_set_message(&sc, "mine", cx);
+        sc.update(cx, |sc, _| sc.agent = "nobody".into()); // no such agent: the ask fails
+        sc_press("sc-draft", cx);
+        wait_until(cx, "the failure", |cx| {
+            sc_label("sc-hint", cx).as_deref() == Some("Failed to draft the commit message")
+        });
+        assert_eq!(sc_message(&sc, cx), "mine");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_draft_past_60s_reads_timed_out(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo_with;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let flags = "--reply 'a b c d' --chunk-delay-ms 600000";
+        let (workspace, _s, sc, cx) = in_repo_with(flags, &repo, cx);
+        cx.run_until_parked();
+        sc_set_message(&sc, "mine", cx);
+        sc_press("sc-draft", cx);
+        wait_until(cx, "the ask to start", |cx| {
+            workspace.read_with(cx, |w, _| !w.hidden_asks.is_empty())
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(61));
+        wait_until(cx, "the timeout", |cx| {
+            sc_label("sc-hint", cx).as_deref() == Some("Drafting timed out after 60s")
+        });
+        assert_eq!(sc_message(&sc, cx), "mine");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_message_box_grows_to_168px_then_scrolls(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        let height = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                f32::from(window.find("sc-message").bounds().size.height)
+            })
+        };
+        let empty = height(cx);
+        assert!(empty >= 56.0, "{empty}");
+        sc_set_message(&sc, &"line\n".repeat(4), cx);
+        let some = height(cx);
+        assert!(some > empty, "{some} > {empty}");
+        sc_set_message(&sc, &"line\n".repeat(60), cx);
+        let many = height(cx);
+        assert!(many <= 168.0, "{many}");
+        assert!(many > 150.0, "grew to the cap: {many}");
+        sc_set_message(&sc, &"line\n".repeat(120), cx);
+        assert_eq!(height(cx), many, "past the cap it scrolls");
+    }
 }

@@ -613,9 +613,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `agents_view::tests::cpr_message_box_has_placeholder_and_sparkles`, `cpr_sparkles_disabled_without_staged_files`, `cpr_draft_shows_the_hint_and_stays_out_of_the_transcript`, `cpr_draft_replaces_the_text`, `cpr_failed_draft_keeps_the_text`, `cpr_draft_past_60s_reads_timed_out` and `cpr_message_box_grows_to_168px_then_scrolls` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 141 `cpr_` tests pass (no silent deletions)
+- [x] `agents_view::tests::cpr_message_box_has_placeholder_and_sparkles`, `cpr_sparkles_disabled_without_staged_files`, `cpr_draft_shows_the_hint_and_stays_out_of_the_transcript`, `cpr_draft_replaces_the_text`, `cpr_failed_draft_keeps_the_text`, `cpr_draft_past_60s_reads_timed_out` and `cpr_message_box_grows_to_168px_then_scrolls` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 141 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

@@ -973,9 +973,11 @@ impl ChatSession {
         {
             let root = h.root.clone();
             let owner = self.owner.clone();
+            let agent = self.agent.clone();
             let sc = cx.new(|_| {
                 let mut sc = crate::source_control::SourceControl::new(root);
                 sc.owner = owner;
+                sc.agent = agent;
                 sc
             });
             sc.update(cx, |sc, cx| sc.refresh(cx));

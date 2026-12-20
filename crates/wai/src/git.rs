@@ -664,6 +664,14 @@ pub(crate) fn discard(root: &Path, tracked: &[String], untracked: &[String]) -> 
     on_paths(root, &["clean", "-f"], untracked)
 }
 
+/// The staged changes as a draft prompt reads them: the files with their status letters, and
+/// the patch. Blocking: background executor.
+pub(crate) fn staged_diff(root: &Path) -> Result<(String, String), String> {
+    let names = review_run(root, &["diff", "--cached", "--name-status"])?;
+    let patch = review_run(root, &["diff", "--cached", "--no-color"])?;
+    Ok((names, patch))
+}
+
 /// Longest a commit may take: its hooks may run a build.
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(600);
 

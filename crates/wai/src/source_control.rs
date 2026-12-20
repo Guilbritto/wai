@@ -7,13 +7,20 @@ mod view;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, Task, WeakEntity};
+use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::{AppContext as _, Context, Entity, Subscription, Task, WeakEntity, Window};
 
 use crate::git;
 use rules::Status;
 
 /// Quiet time after a trigger before Git runs, so a burst of file events is one run.
 const SETTLE: Duration = Duration::from_millis(300);
+
+/// A draft is stopped after this long.
+const DRAFT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Rows the message box grows to; 168 px with the box's padding.
+const MESSAGE_ROWS: usize = 7;
 
 /// One session's repository: its last status and the runs that keep it current. Runs coalesce
 /// as Review's do: one at a time, one more queued behind it.
@@ -24,6 +31,15 @@ pub(crate) struct SourceControl {
     pub(crate) error: Option<String>,
     /// The workspace that holds the session: a row opens Review through it.
     pub(crate) owner: Option<WeakEntity<crate::workspace::Workspace>>,
+    /// The agent of the session, which drafts the message.
+    pub(crate) agent: String,
+    /// The message box, made at the first render.
+    pub(crate) message: Option<Entity<TextareaState>>,
+    typing: Option<Subscription>,
+    pub(crate) drafting: bool,
+    /// What the last failed draft says, until the next draft.
+    pub(crate) draft_error: Option<&'static str>,
+    draft_task: Option<Task<()>>,
     running: bool,
     pending: bool,
     settling: Option<Task<()>>,
@@ -40,6 +56,12 @@ impl SourceControl {
             status: None,
             error: None,
             owner: None,
+            agent: String::new(),
+            message: None,
+            typing: None,
+            drafting: false,
+            draft_error: None,
+            draft_task: None,
             running: false,
             pending: false,
             settling: None,
@@ -97,6 +119,95 @@ impl SourceControl {
             })
             .ok();
         }));
+    }
+
+    /// The message box: made here at the first render, which has the window.
+    pub(crate) fn message(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
+        if let Some(input) = &self.message {
+            return input.clone();
+        }
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, MESSAGE_ROWS)
+                .placeholder("Message")
+        });
+        self.typing = Some(
+            cx.subscribe_in(&input, window, |_, _, event: &InputEvent, _, cx| {
+                if let InputEvent::Change = event {
+                    cx.notify();
+                }
+            }),
+        );
+        self.message = Some(input.clone());
+        input
+    }
+
+    /// Whether files are staged: a draft has something to read.
+    pub(crate) fn has_staged(&self) -> bool {
+        self.status
+            .as_ref()
+            .is_some_and(|s| s.files.iter().any(|f| f.staged.is_some()))
+    }
+
+    /// Asks the session's agent, with no transcript, for a message from the staged diff; the reply
+    /// replaces the box's text.
+    pub(crate) fn draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(owner), Some(input)) = (
+            self.owner.as_ref().and_then(|o| o.upgrade()),
+            self.message.clone(),
+        ) else {
+            return;
+        };
+        if self.drafting || !self.has_staged() {
+            return;
+        }
+        self.drafting = true;
+        self.draft_error = None;
+        self.error = None;
+        let root = self.root.clone();
+        let agent = self.agent.clone();
+        let status = self.status.as_ref();
+        let branch = status.map_or(String::new(), |s| {
+            s.branch.clone().unwrap_or_else(|| s.head.clone())
+        });
+        self.draft_task = Some(cx.spawn_in(window, async move |this, cx| {
+            let diff = {
+                let root = root.clone();
+                cx.background_executor()
+                    .spawn(async move { git::staged_diff(&root) })
+                    .await
+            };
+            let reply = match diff {
+                Ok((names, patch)) => {
+                    let prompt = rules::draft_prompt(&branch, &names, &patch);
+                    owner
+                        .update(cx, |w, cx| {
+                            w.ask_hidden(&agent, root, prompt, DRAFT_TIMEOUT, cx)
+                        })
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.drafting = false;
+                match reply {
+                    Ok(text) => {
+                        input.update(cx, |i, cx| i.set_value(text.trim().to_string(), window, cx))
+                    }
+                    Err(e) if e == crate::proc::timed_out(DRAFT_TIMEOUT) => {
+                        this.draft_error = Some("Drafting timed out after 60s")
+                    }
+                    Err(_) => this.draft_error = Some("Failed to draft the commit message"),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     /// Paths of the files `pick` keeps, past a group's 300 rows too.
