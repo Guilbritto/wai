@@ -250,9 +250,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `git::tests::cpr_push_sends_the_branch_to_its_upstream`, `cpr_publish_sets_origin_as_upstream`, `cpr_pull_fast_forwards_only` (a diverged branch fails and makes no merge commit), `cpr_fetch_updates_behind`, `cpr_behind_changes_only_after_fetch_pull_or_push`, `cpr_a_hung_push_times_out_after_120s` (`NETWORK_TIMEOUT` is 120 s; a push to a remote whose transport sleeps, given 300 ms, is stopped and its error is `proc::timed_out(NETWORK_TIMEOUT)`'s "Timed out after 120s" for the real deadline) and `cpr_a_missing_credential_fails_without_a_prompt` (an `https` remote needing a password fails with Git's error and no stdin read) pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`, then the `**Build**` line (end of Phase 1)
-- [ ] Test count: 33 `cpr_` tests pass (no silent deletions)
+- [x] `git::tests::cpr_push_sends_the_branch_to_its_upstream`, `cpr_publish_sets_origin_as_upstream`, `cpr_pull_fast_forwards_only` (a diverged branch fails and makes no merge commit), `cpr_fetch_updates_behind`, `cpr_behind_changes_only_after_fetch_pull_or_push`, `cpr_a_hung_push_times_out_after_120s` (`NETWORK_TIMEOUT` is 120 s; a push to a remote whose transport sleeps, given 300 ms, is stopped and its error is `proc::timed_out(NETWORK_TIMEOUT)`'s "Timed out after 120s" for the real deadline) and `cpr_a_missing_credential_fails_without_a_prompt` (an `https` remote needing a password fails with Git's error and no stdin read) pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`, then the `**Build**` line (end of Phase 1)
+- [x] Test count: 33 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: build

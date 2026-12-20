@@ -710,6 +710,50 @@ pub(crate) fn undo_last(root: &Path) -> Result<String, String> {
     Ok(message)
 }
 
+/// Longest a push, pull or fetch may run before it is stopped.
+#[allow(dead_code)] // ponytail: Source Control's network actions pass it (Phase 5).
+pub(crate) const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Sends the branch to its upstream.
+#[allow(dead_code)] // ponytail: the Push button calls it (Phase 5).
+pub(crate) fn push(root: &Path, timeout: Duration) -> Result<(), String> {
+    run_with(root, &["push"], timeout, None).map(drop)
+}
+
+/// Sends `HEAD` to `origin` and makes that its upstream.
+#[allow(dead_code)] // ponytail: the Publish Branch button calls it (Phase 5).
+pub(crate) fn publish(root: &Path, timeout: Duration) -> Result<(), String> {
+    run_with(
+        root,
+        &["push", "--set-upstream", "origin", "HEAD"],
+        timeout,
+        None,
+    )
+    .map(drop)
+}
+
+/// Brings in the upstream's commits when `HEAD` can fast-forward; never makes a merge.
+#[allow(dead_code)] // ponytail: the Pull button calls it (Phase 5).
+pub(crate) fn pull(root: &Path, timeout: Duration) -> Result<(), String> {
+    run_with(root, &["pull", "--ff-only"], timeout, None).map(drop)
+}
+
+/// Updates the remote branches from the upstream's remote, `origin` without an upstream.
+#[allow(dead_code)] // ponytail: the Fetch item calls it (Phase 5).
+pub(crate) fn fetch(root: &Path, timeout: Duration) -> Result<(), String> {
+    let remote = run(root, &["symbolic-ref", "-q", "HEAD"])
+        .and_then(|head| {
+            run(
+                root,
+                &["for-each-ref", "--format=%(upstream:remotename)", &head],
+            )
+        })
+        .ok()
+        .filter(|r| !r.is_empty())
+        .unwrap_or_else(|| "origin".to_string());
+    run_with(root, &["fetch", &remote], timeout, None).map(drop)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1742,6 +1786,181 @@ pub(crate) mod tests {
         assert_eq!(
             std::fs::read_to_string(root.join("feat.txt")).unwrap(),
             "feat"
+        );
+    }
+
+    /// `root` with a bare `origin` it has pushed `main` to, and a second clone of it.
+    fn with_origin(tmp: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let root = repo_with(&tmp.join("work"), &[]);
+        identity(&root, true);
+        let bare = tmp.join("origin.git");
+        git(
+            tmp,
+            &["init", "--bare", "-b", "main", bare.to_str().unwrap()],
+        );
+        git(&root, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        git(&root, &["push", "--set-upstream", "origin", "main"]);
+        let other = tmp.join("other");
+        git(
+            tmp,
+            &["clone", bare.to_str().unwrap(), other.to_str().unwrap()],
+        );
+        identity(&other, true);
+        (root, bare, other)
+    }
+
+    fn commit_file(dir: &Path, name: &str, n: usize) {
+        std::fs::write(dir.join(name), name).unwrap();
+        commit_all(dir, n, name);
+    }
+
+    const SECS: Duration = Duration::from_secs(30);
+
+    #[test]
+    fn cpr_push_sends_the_branch_to_its_upstream() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, bare, _) = with_origin(tmp.path());
+        commit_file(&root, "one.txt", 5);
+        assert_eq!(status(&root).unwrap().ahead, 1);
+        push(&root, SECS).unwrap();
+        assert_eq!(
+            git(&bare, &["rev-parse", "main"]),
+            git(&root, &["rev-parse", "HEAD"])
+        );
+        assert_eq!(status(&root).unwrap().ahead, 0);
+    }
+
+    #[test]
+    fn cpr_publish_sets_origin_as_upstream() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, bare, _) = with_origin(tmp.path());
+        git(&root, &["checkout", "-b", "feat/new"]);
+        commit_file(&root, "one.txt", 5);
+        assert_eq!(status(&root).unwrap().upstream, None);
+        publish(&root, SECS).unwrap();
+        assert_eq!(
+            git(&bare, &["rev-parse", "feat/new"]),
+            git(&root, &["rev-parse", "HEAD"])
+        );
+        let s = status(&root).unwrap();
+        assert_eq!(s.upstream.as_deref(), Some("origin/feat/new"));
+        assert_eq!(s.ahead, 0);
+    }
+
+    #[test]
+    fn cpr_pull_fast_forwards_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, _, other) = with_origin(tmp.path());
+        commit_file(&other, "remote.txt", 5);
+        git(&other, &["push"]);
+        fetch(&root, SECS).unwrap();
+        pull(&root, SECS).unwrap();
+        assert!(root.join("remote.txt").exists());
+        // Diverged: a local commit and a remote one.
+        commit_file(&other, "remote2.txt", 6);
+        git(&other, &["push"]);
+        commit_file(&root, "local.txt", 7);
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        fetch(&root, SECS).unwrap();
+        assert!(pull(&root, SECS).is_err());
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]), head, "no merge commit");
+        assert!(!root.join("remote2.txt").exists());
+    }
+
+    #[test]
+    fn cpr_fetch_updates_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, _, other) = with_origin(tmp.path());
+        commit_file(&other, "remote.txt", 5);
+        git(&other, &["push"]);
+        fetch(&root, SECS).unwrap();
+        assert_eq!(status(&root).unwrap().behind, 1);
+        // Without an upstream, `origin` is fetched.
+        git(&root, &["checkout", "-b", "local-only"]);
+        commit_file(&other, "remote2.txt", 6);
+        git(&other, &["push"]);
+        fetch(&root, SECS).unwrap();
+        git(&root, &["checkout", "main"]);
+        assert_eq!(status(&root).unwrap().behind, 2);
+    }
+
+    #[test]
+    fn cpr_behind_changes_only_after_fetch_pull_or_push() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, _, other) = with_origin(tmp.path());
+        commit_file(&other, "remote.txt", 5);
+        git(&other, &["push"]);
+        assert_eq!(status(&root).unwrap().behind, 0);
+        std::fs::write(root.join("a.txt"), "edit").unwrap();
+        stage(&root, &["a.txt".to_string()]).unwrap();
+        assert_eq!(
+            status(&root).unwrap().behind,
+            0,
+            "staging and reading do not fetch"
+        );
+        fetch(&root, SECS).unwrap();
+        assert_eq!(status(&root).unwrap().behind, 1);
+        pull(&root, SECS).unwrap();
+        assert_eq!(status(&root).unwrap().behind, 0);
+        // A push updates what the remote holds too.
+        commit_file(&root, "mine.txt", 6);
+        push(&root, SECS).unwrap();
+        assert_eq!(status(&root).unwrap().behind, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cpr_a_hung_push_times_out_after_120s() {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(NETWORK_TIMEOUT, Duration::from_secs(120));
+        assert_eq!(proc::timed_out(NETWORK_TIMEOUT), "Timed out after 120s");
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, bare, _) = with_origin(tmp.path());
+        // The remote's transport sleeps: the push gets no answer.
+        let hook = bare.join("hooks/pre-receive");
+        std::fs::write(&hook, "#!/bin/sh\nsleep 5\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        commit_file(&root, "one.txt", 5);
+        let limit = Duration::from_millis(300);
+        let start = std::time::Instant::now();
+        assert_eq!(push(&root, limit).unwrap_err(), proc::timed_out(limit));
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn cpr_a_missing_credential_fails_without_a_prompt() {
+        use std::io::{Read as _, Write as _};
+        // A server that wants a password for everything (plain http: the prompt is the same).
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buf = [0; 4096];
+                let _ = stream.read(&mut buf);
+                let reply = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\
+                             Content-Length: 0\r\nConnection: close\r\n\r\n";
+                stream.write_all(reply.as_bytes()).ok();
+            }
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        identity(&root, true);
+        git(
+            &root,
+            &[
+                "remote",
+                "add",
+                "origin",
+                &format!("http://127.0.0.1:{port}/r.git"),
+            ],
+        );
+        let start = std::time::Instant::now();
+        let err = publish(&root, SECS).unwrap_err();
+        assert!(err.contains("could not read Username"), "{err}");
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "it did not wait for input"
         );
     }
 }
