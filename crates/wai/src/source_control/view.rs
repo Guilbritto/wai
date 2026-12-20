@@ -240,12 +240,21 @@ fn row_actions(
             this.stage(vec![path.clone()], cx);
         }
     }));
-    let unstage =
-        button("unstage", Lucide::Minus, "Unstage").on_click(cx.listener(move |this, _, _, cx| {
+    let unstage = button("unstage", Lucide::Minus, "Unstage").on_click(cx.listener({
+        let path = path.clone();
+        move |this, _, _, cx| {
             cx.stop_propagation();
             this.unstage(vec![path.clone()], cx);
+        }
+    }));
+    let discard =
+        button("discard", Lucide::Undo2, "Discard changes\u{2026}").on_click(cx.listener({
+            let path = path.clone();
+            move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.ask_discard(vec![path.clone()], window, cx);
+            }
         }));
-    let discard = button("discard", Lucide::Undo2, "Discard changes\u{2026}");
     let fill = aurora::vidro(cx);
     h_flex()
         .absolute()
@@ -290,7 +299,12 @@ fn heading_actions(
                 .into_any_element(),
         ],
         GroupKind::Changes => vec![
-            button("discard-all", Lucide::Undo2, "Discard all\u{2026}").into_any_element(),
+            button("discard-all", Lucide::Undo2, "Discard all\u{2026}")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let paths = this.paths(|f| f.unstaged.is_some());
+                    this.ask_discard(paths, window, cx);
+                }))
+                .into_any_element(),
             button("stage-all", Lucide::Plus, "Stage all")
                 .on_click(cx.listener(|this, _, _, cx| {
                     let paths = this.paths(|f| f.unstaged.is_some());

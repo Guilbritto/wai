@@ -659,7 +659,6 @@ pub(crate) fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
 }
 
 /// Reverts the unstaged changes of `tracked` and deletes `untracked`; staged changes stay.
-#[allow(dead_code)] // ponytail: the inspector's rows call it (Phase 5).
 pub(crate) fn discard(root: &Path, tracked: &[String], untracked: &[String]) -> Result<(), String> {
     on_paths(root, &["restore", "--worktree"], tracked)?;
     on_paths(root, &["clean", "-f"], untracked)

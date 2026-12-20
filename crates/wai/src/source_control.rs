@@ -113,6 +113,52 @@ impl SourceControl {
         self.act(move |root| git::unstage(root, &paths), cx);
     }
 
+    /// Asks before discarding the unstaged changes of `paths`: the Discard row and Discard all
+    /// buttons call it. Confirm reverts the tracked files and deletes the untracked ones.
+    pub(crate) fn ask_discard(
+        &mut self,
+        paths: Vec<String>,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(owner) = self.owner.as_ref().and_then(|o| o.upgrade()) else {
+            return;
+        };
+        let files: Vec<rules::File> = (self.status.iter().flat_map(|s| s.files.iter()))
+            .filter(|f| paths.contains(&f.path) && f.unstaged.is_some())
+            .cloned()
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        let dialog = rules::discard_dialog(&files);
+        let this = cx.weak_entity();
+        owner.update(cx, |workspace, cx| {
+            workspace.confirm(
+                dialog.title,
+                dialog.body,
+                dialog.confirm,
+                move |_, _, cx| {
+                    let files = files.clone();
+                    this.update(cx, |sc, cx| sc.discard(&files, cx)).ok();
+                },
+                window,
+                cx,
+            )
+        });
+    }
+
+    fn discard(&mut self, files: &[rules::File], cx: &mut Context<Self>) {
+        let untracked = |f: &&rules::File| f.unstaged == Some('U');
+        let gone: Vec<String> = (files.iter().filter(untracked))
+            .map(|f| f.path.clone())
+            .collect();
+        let tracked: Vec<String> = (files.iter().filter(|f| !untracked(f)))
+            .map(|f| f.path.clone())
+            .collect();
+        self.act(move |root| git::discard(root, &tracked, &gone), cx);
+    }
+
     /// Runs `work` in the repository off the UI thread, then reads the status again. A failure
     /// shows its first line.
     pub(crate) fn act(

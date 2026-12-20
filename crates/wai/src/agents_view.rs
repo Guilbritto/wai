@@ -1624,4 +1624,122 @@ mod tests {
         });
         assert!(sc_found(&sc_row("Staged", "a.txt"), cx));
     }
+
+    /// The open dialog's title and body.
+    fn sc_dialog(cx: &mut VisualTestContext) -> (Option<String>, Option<String>) {
+        cx.update(|window, _| {
+            let label = |id: &'static str| {
+                window
+                    .try_find(id)
+                    .and_then(|e| e.label().map(String::from))
+            };
+            (label("confirm-heading"), label("confirm-body"))
+        })
+    }
+
+    #[gpui_kit::test]
+    fn cpr_discard_on_a_tracked_file_asks_discard_changes(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        sc_press(&format!("{}-discard", sc_row("Changes", "src/lib.rs")), cx);
+        let (title, body) = sc_dialog(cx);
+        assert_eq!(title.as_deref(), Some("Discard changes to \"lib.rs\"?"));
+        assert_eq!(
+            body.as_deref(),
+            Some("This will revert the unstaged changes to this file. This cannot be undone.")
+        );
+        let words = cx.update(|window, _| {
+            (
+                window.find("confirm").label().map(String::from),
+                window.find("cancel").label().map(String::from),
+            )
+        });
+        assert_eq!(words, (Some("Discard".into()), Some("Cancel".into())));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_discard_on_an_untracked_file_asks_delete(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        sc_press(&format!("{}-discard", sc_row("Changes", "notes.md")), cx);
+        let (title, body) = sc_dialog(cx);
+        assert_eq!(title.as_deref(), Some("Delete \"notes.md\"?"));
+        assert_eq!(
+            body.as_deref(),
+            Some("This will permanently delete this file. This cannot be undone.")
+        );
+        let confirm = cx.update(|window, _| window.find("confirm").label().map(String::from));
+        assert_eq!(confirm.as_deref(), Some("Delete"));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_discard_all_asks_with_the_count(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        sc_press("sc-group-Changes-discard-all", cx);
+        let (title, body) = sc_dialog(cx);
+        assert_eq!(title.as_deref(), Some("Discard all unstaged changes?"));
+        assert_eq!(
+            body.as_deref(),
+            Some(
+                "This will revert unstaged changes and permanently delete any untracked files among these 2 files. This cannot be undone."
+            )
+        );
+        let confirm = cx.update(|window, _| window.find("confirm").label().map(String::from));
+        assert_eq!(confirm.as_deref(), Some("Discard All"));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_confirmed_discard_reverts_and_deletes_keeping_staged(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        // src/new.rs: staged "a b c", then edited again.
+        std::fs::write(repo.join("src/new.rs"), "a\nb\nc\nd\n").unwrap();
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        sc_press("sc-group-Changes-discard-all", cx);
+        click("confirm", cx);
+        wait_until(cx, "Changes empty", |cx| {
+            sc_found("sc-group-Changes-empty", cx)
+        });
+        assert_eq!(
+            std::fs::read_to_string(repo.join("src/lib.rs")).unwrap(),
+            "one\ntwo\n"
+        );
+        assert!(
+            !repo.join("notes.md").exists(),
+            "the untracked file is deleted"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("src/new.rs")).unwrap(),
+            "a\nb\nc\n"
+        );
+        assert_eq!(sc_status(&repo), "A  src/new.rs");
+        assert!(sc_found(&sc_row("Staged", "src/new.rs"), cx));
+    }
+
+    #[gpui_kit::test]
+    fn cpr_cancelled_discard_changes_nothing(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = dirty_repo(&tmp.path().join("repo"));
+        let before = sc_status(&repo);
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        sc_press("sc-group-Changes-discard-all", cx);
+        click("cancel", cx);
+        crate::source_control::tests::settle(400, &sc, cx);
+        assert_eq!(sc_status(&repo), before);
+        assert_eq!(
+            std::fs::read_to_string(repo.join("src/lib.rs")).unwrap(),
+            "one\nthree\n"
+        );
+        assert!(repo.join("notes.md").exists());
+        assert_eq!(sc_dialog(cx), (None, None), "the dialog is closed");
+    }
 }

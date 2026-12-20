@@ -592,10 +592,10 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `agents_view::tests::cpr_discard_on_a_tracked_file_asks_discard_changes`, `cpr_discard_on_an_untracked_file_asks_delete`, `cpr_discard_all_asks_with_the_count`, `cpr_confirmed_discard_reverts_and_deletes_keeping_staged` and `cpr_cancelled_discard_changes_nothing` pass
-- [ ] The existing `confirm` callers' tests pass unchanged
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 134 `cpr_` tests pass (no silent deletions)
+- [x] `agents_view::tests::cpr_discard_on_a_tracked_file_asks_discard_changes`, `cpr_discard_on_an_untracked_file_asks_delete`, `cpr_discard_all_asks_with_the_count`, `cpr_confirmed_discard_reverts_and_deletes_keeping_staged` and `cpr_cancelled_discard_changes_nothing` pass
+- [x] The existing `confirm` callers' tests pass unchanged
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 134 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

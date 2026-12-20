@@ -4255,12 +4255,13 @@ impl Workspace {
     pub(crate) fn confirm(
         &mut self,
         title: String,
-        body: &'static str,
+        body: impl Into<String>,
         confirm: &'static str,
         then: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let body: String = body.into();
         let this = cx.entity().downgrade();
         let then = std::rc::Rc::new(then);
         // Confirm takes the focus once, when the dialog opens.
@@ -4298,9 +4299,9 @@ impl Workspace {
             );
             let body = div()
                 .id("confirm-body")
-                .aria_label(body)
+                .aria_label(body.clone())
                 .test_support()
-                .child(body);
+                .child(body.clone());
             campo::alert(dialog, icon, heading, body, cx)
                 .footer(campo::alert_actions([confirm, cancel], cx))
         });
