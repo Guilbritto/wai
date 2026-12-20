@@ -24,6 +24,22 @@ impl Workspace {
         }
     }
 
+    /// Stop Watching stops the watch at once; Start Watching starts it again from a new baseline.
+    pub(crate) fn toggle_watch(&mut self, session: &Entity<ChatSession>, cx: &mut Context<Self>) {
+        let Some(pr) = session.read(cx).pr.clone() else {
+            return;
+        };
+        let next = match pr.watching {
+            true => PullRequest {
+                watching: false,
+                stopped: None,
+                ..pr
+            },
+            false => crate::pr::restart(&pr),
+        };
+        self.set_pr(session, Some(next), cx);
+    }
+
     /// Sets the session's pull request and saves the state.
     pub(crate) fn set_pr(
         &mut self,

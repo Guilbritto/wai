@@ -753,9 +753,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `agents_view::tests::cpr_watching_section_lists_checks_wakes_stops`, `cpr_stop_watching_stops_at_once`, `cpr_start_watching_restarts_with_a_baseline` and `cpr_stopped_watch_shows_why` pass
-- [ ] Gate check passes: `Run wai`, then the `**Build**` line (end of Phase 6)
-- [ ] Test count: 171 `cpr_` tests pass (no silent deletions)
+- [x] `agents_view::tests::cpr_watching_section_lists_checks_wakes_stops`, `cpr_stop_watching_stops_at_once`, `cpr_start_watching_restarts_with_a_baseline` and `cpr_stopped_watch_shows_why` pass
+- [x] Gate check passes: `Run wai`, then the `**Build**` line (end of Phase 6)
+- [x] Test count: 171 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: build

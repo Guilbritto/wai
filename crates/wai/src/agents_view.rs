@@ -5,6 +5,7 @@
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_agent::{PlanEntry, SubagentState};
 
@@ -364,6 +365,7 @@ impl Workspace {
         let inspector = v_flex().id("inspector").size_full();
         let spinning = self.agents.read(cx).spinning.clone();
         let pull_request = session.and_then(|s| pull_request_section(s.read(cx), &spinning, cx));
+        let watching = session.and_then(|s| watching_section(s, cx.entity().downgrade(), cx));
         // A snoozed session shows its Snoozed section and nothing else.
         if let Some(snoozed) = snoozed {
             return inspector.child(snoozed.border_t_0()).into_any_element();
@@ -383,6 +385,7 @@ impl Workspace {
             .children(why.map(|c| c.flex_none()))
             .children(changes.map(|c| c.flex_none()))
             .children(pull_request.map(|c| c.flex_none()))
+            .children(watching.map(|c| c.flex_none()))
             .into_any_element()
     }
 }
@@ -764,19 +767,15 @@ fn pull_request_section(
                 .into_any_element(),
         );
     }
-    let url = pr.url.clone();
-    rows.push(
-        h_flex()
-            .pt_1()
-            .child(
-                Button::new("pr-open")
-                    .small()
-                    .label("Open in Browser")
-                    .accessibility_label("Open in Browser")
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            )
-            .into_any_element(),
-    );
+    // The Watching section holds the button while the PR is open.
+    if pr.state != wai_settings::PrState::Open {
+        rows.push(
+            h_flex()
+                .pt_1()
+                .child(open_button(&pr.url))
+                .into_any_element(),
+        );
+    }
     Some(
         section(
             "Pull Request",
@@ -785,6 +784,77 @@ fn pull_request_section(
         )
         .id("inspector-pull-request"),
     )
+}
+
+fn open_button(url: &str) -> Button {
+    let url = url.to_string();
+    Button::new("pr-open")
+        .small()
+        .label("Open in Browser")
+        .accessibility_label("Open in Browser")
+        .on_click(move |_, _, cx| cx.open_url(&url))
+}
+
+/// Watching: what wai does with the open PR, and the buttons that stop it or open the PR. A stopped
+/// watch says why.
+fn watching_section(
+    session: &Entity<ChatSession>,
+    workspace: WeakEntity<Workspace>,
+    cx: &App,
+) -> Option<Stateful<Div>> {
+    let pr = session.read(cx).pr.as_ref()?;
+    if pr.state != wai_settings::PrState::Open {
+        return None;
+    }
+    let kv = |key: &'static str, value: &'static str| {
+        h_flex()
+            .id(key)
+            .test_support()
+            .aria_label(format!("{key}, {value}"))
+            .justify_between()
+            .gap_2()
+            .text_size(fonts::ui(cx, 12.))
+            .child(div().text_color(aurora::nevoa(cx)).child(key))
+            .child(div().text_color(aurora::tinta(cx)).child(value))
+    };
+    let (label, id) = match pr.watching {
+        true => ("Stop Watching", "pr-stop-watching"),
+        false => ("Start Watching", "pr-start-watching"),
+    };
+    let target = session.clone();
+    let toggle = Button::new(id)
+        .small()
+        .label(label)
+        .accessibility_label(label)
+        .on_click(move |_, _, cx| {
+            let target = target.clone();
+            workspace
+                .update(cx, |w, cx| w.toggle_watch(&target, cx))
+                .ok();
+        });
+    let body = v_flex()
+        .id("pr-watching")
+        .gap_2()
+        .when(pr.watching, |body| {
+            body.child(
+                v_flex()
+                    .gap_1()
+                    .child(kv("Checks", "Every 2 min"))
+                    .child(kv("Wakes", "Failed checks, reviews"))
+                    .child(kv("Stops", "Merge, close or archive")),
+            )
+        })
+        .children(pr.stopped.clone().filter(|_| !pr.watching).map(|why| {
+            div()
+                .id("pr-stopped")
+                .test_support()
+                .aria_label(why.clone())
+                .text_size(fonts::ui(cx, 12.))
+                .text_color(aurora::brasa_text(cx))
+                .child(why)
+        }))
+        .child(h_flex().gap_2().child(toggle).child(open_button(&pr.url)));
+    Some(section("Watching", body, cx).id("inspector-watching"))
 }
 
 /// Proposed changes: the files this session edited, with their added and removed lines.
@@ -1525,6 +1595,87 @@ mod tests {
             cx.opened_url().as_deref(),
             Some("https://github.com/o/r/pull/42")
         );
+    }
+
+    fn saved_pr(w: &Entity<Workspace>, cx: &mut VisualTestContext) -> wai_settings::PullRequest {
+        w.read_with(cx, |w, cx| {
+            let pane = w.panes.get(w.focused_pane).and_then(Pane::session);
+            pane.and_then(|s| s.read(cx).pr.clone()).unwrap()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn cpr_watching_section_lists_checks_wakes_stops(cx: &mut TestAppContext) {
+        let (_tmp, _w, cx) = with_pr(cx, |_| {});
+        for (id, said) in [
+            ("Checks", "Checks, Every 2 min"),
+            ("Wakes", "Wakes, Failed checks, reviews"),
+            ("Stops", "Stops, Merge, close or archive"),
+        ] {
+            assert_eq!(sc_label(id, cx).as_deref(), Some(said));
+        }
+        assert_eq!(
+            sc_label("pr-stop-watching", cx).as_deref(),
+            Some("Stop Watching")
+        );
+        assert!(sc_found("pr-open", cx));
+        let top = |id: &'static str, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(id).bounds().top()
+            })
+        };
+        assert!(
+            top("pr-title", cx) < top("Checks", cx),
+            "under Pull Request"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_stop_watching_stops_at_once(cx: &mut TestAppContext) {
+        let (_tmp, w, cx) = with_pr(cx, |_| {});
+        click("pr-stop-watching", cx);
+        assert!(!saved_pr(&w, cx).watching);
+        assert!(!sc_found("pr-stop-watching", cx));
+        assert_eq!(
+            sc_label("pr-start-watching", cx).as_deref(),
+            Some("Start Watching")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_start_watching_restarts_with_a_baseline(cx: &mut TestAppContext) {
+        let (_tmp, w, cx) = with_pr(cx, |pr| {
+            pr.watching = false;
+            pr.baselined = true;
+            pr.failures = 3;
+            pr.comment_wakes = 4;
+            pr.seen_failed = vec!["abc/clippy".into()];
+            pr.stopped = Some("boom".into());
+        });
+        click("pr-start-watching", cx);
+        let pr = saved_pr(&w, cx);
+        assert!(pr.watching && !pr.baselined && pr.stopped.is_none());
+        assert_eq!((pr.failures, pr.comment_wakes), (0, 0));
+        assert!(pr.seen_failed.is_empty());
+        assert_eq!(
+            sc_label("pr-stop-watching", cx).as_deref(),
+            Some("Stop Watching")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_stopped_watch_shows_why(cx: &mut TestAppContext) {
+        let (_tmp, _w, cx) = with_pr(cx, |pr| {
+            pr.watching = false;
+            pr.stopped = Some("Stopped after 10 wakes from comments alone".into());
+        });
+        assert_eq!(
+            sc_label("pr-stopped", cx).as_deref(),
+            Some("Stopped after 10 wakes from comments alone")
+        );
+        assert!(sc_found("pr-start-watching", cx));
+        assert!(!sc_found("Checks", cx), "the list shows while watching");
     }
 
     #[gpui_kit::test]
