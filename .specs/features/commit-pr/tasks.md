@@ -693,9 +693,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `pr_watch::tests::cpr_pr_link_survives_relaunch` passes
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 157 `cpr_` tests pass (no silent deletions)
+- [x] `pr_watch::tests::cpr_pr_link_survives_relaunch` passes
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 157 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -713,9 +713,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `source_control::tests::cpr_create_pr_pushes_first_then_creates_a_ready_pr`, `cpr_create_pr_drafts_title_and_body_out_of_the_transcript`, `cpr_failed_pr_draft_falls_back_to_fill`, `cpr_existing_pr_is_linked`, `cpr_commit_push_and_create_pr_chain` and `agents_view::tests::cpr_create_pr_reads_creating_pr_while_running` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 163 `cpr_` tests pass (no silent deletions)
+- [x] `source_control::tests::cpr_create_pr_pushes_first_then_creates_a_ready_pr`, `cpr_create_pr_drafts_title_and_body_out_of_the_transcript`, `cpr_failed_pr_draft_falls_back_to_fill`, `cpr_existing_pr_is_linked`, `cpr_commit_push_and_create_pr_chain` and `agents_view::tests::cpr_create_pr_reads_creating_pr_while_running` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 163 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -1378,7 +1378,7 @@ Proof: `grep -q "Source Control section" docs/design-system.md && grep -q "Split
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none. Execute runs as 6 sequential sub-agent batches (P1 · P2 · P3+P4 · P5 · P6+P7 · P8+P9); the user, away from the PC, asked to iterate to the end of all tasks (2026-12-20).
-**Dispatched:** batch 1 (Phase 1, T1-T7) from d87291a, 2026-12-20 - returned 946c637 (save_state writes `pr: None` and no hidden ids until T19/T29; unused Git functions carry `#[allow(dead_code)]` until Phase 5 wires them); batch 2 (Phase 2, T8-T12) from 946c637, 2026-12-20 - returned 48f15c5 (menu notes the spec leaves open: "Add a remote named origin to publish" on both push chains, "On the default branch" on the PR chain; 10 MB is 10 MiB); batch 3 (Phases 3-4, T13-T20) from 48f15c5, 2026-12-20 - returned 291466b (PR-33 count resets on a failed check or conflict that wakes, or a new head; cancelled and skipped checks count as passed; Workspace field is `hidden_asks`, `Workspace.hidden` already holds extension-hidden sessions); batch 4 (Phase 5, T21-T28) from 291466b, 2026-12-20
+**Dispatched:** batch 1 (Phase 1, T1-T7) from d87291a, 2026-12-20 - returned 946c637 (save_state writes `pr: None` and no hidden ids until T19/T29; unused Git functions carry `#[allow(dead_code)]` until Phase 5 wires them); batch 2 (Phase 2, T8-T12) from 946c637, 2026-12-20 - returned 48f15c5 (menu notes the spec leaves open: "Add a remote named origin to publish" on both push chains, "On the default branch" on the PR chain; 10 MB is 10 MiB); batch 3 (Phases 3-4, T13-T20) from 48f15c5, 2026-12-20 - returned 291466b (PR-33 count resets on a failed check or conflict that wakes, or a new head; cancelled and skipped checks count as passed; Workspace field is `hidden_asks`, `Workspace.hidden` already holds extension-hidden sessions); batch 4 (Phase 5, T21-T28) from 291466b, 2026-12-20 - returned a611899 (`gh_installed` is false and the PR chain stops after push until Phase 6; T26 changed T25's `cpr_draft_replaces_the_text` hint assertion from empty to "Commit the staged files", the primary hint SC-36 gives after a draft; sparkles busy spin not drawn); batch 5 (Phases 6-7, T29-T36) from a611899, 2026-12-20
 **Walked:** not yet
 
 ---

@@ -762,7 +762,7 @@ pub(crate) fn me(gh: &Path, root: &Path) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::json;
 
     use super::*;

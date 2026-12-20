@@ -51,6 +51,8 @@ pub enum ChatEvent {
     LifecycleChanged,
     /// Review's comments on this session changed.
     CommentsChanged,
+    /// The session's pull request changed: linked, read again or stopped.
+    PrChanged,
     TitleChanged,
     /// The agent gave or loaded this session's id.
     Bound,
@@ -178,6 +180,8 @@ impl SelectItem for Choice {
 pub struct ChatSession {
     /// The workspace that holds it: the snooze banner's Change… menu acts through it.
     pub(crate) owner: Option<WeakEntity<crate::workspace::Workspace>>,
+    /// The workspace's `gh`, given with the owner: Source Control creates pull requests with it.
+    pub(crate) gh: Option<PathBuf>,
     /// The placeholder the composer shows now (`sync_placeholder`).
     pub(super) placeholder: String,
     /// The workspace shows more than one pane: the session draws its in-flow header.
@@ -284,6 +288,8 @@ pub struct ChatSession {
     pub(super) terminal: Option<(Entity<TerminalView>, Subscription)>,
     /// Review's comments on this session's changes, not yet sent.
     pub review_comments: Vec<ReviewComment>,
+    /// The pull request this session opened, and the state of its watch.
+    pub pr: Option<wai_settings::PullRequest>,
     /// The session's repository, once its folder is known to be in one.
     pub(crate) source_control: Option<Entity<crate::source_control::SourceControl>>,
     pub(super) _subscriptions: Vec<Subscription>,
@@ -338,6 +344,7 @@ impl ChatSession {
         let mentions = cx.new(|_| Mentions::new(input.clone()));
         let mut this = Self {
             owner: None,
+            gh: None,
             placeholder: String::new(),
             in_split: false,
             browser_token: crate::browser::token(),
@@ -401,6 +408,7 @@ impl ChatSession {
             flush: None,
             terminal: None,
             review_comments: Vec::new(),
+            pr: None,
             source_control: None,
             _subscriptions: subscriptions,
         };
@@ -446,6 +454,20 @@ impl ChatSession {
     pub fn set_comments(&mut self, comments: Vec<ReviewComment>, cx: &mut Context<Self>) {
         self.review_comments = comments;
         cx.emit(ChatEvent::CommentsChanged);
+        cx.notify();
+    }
+
+    /// Links, updates or drops the session's pull request; Source Control and the workspace
+    /// (which saves it) follow.
+    pub fn set_pr(&mut self, pr: Option<wai_settings::PullRequest>, cx: &mut Context<Self>) {
+        if let Some(sc) = &self.source_control {
+            sc.update(cx, |sc, cx| {
+                sc.pr = pr.clone();
+                cx.notify();
+            });
+        }
+        self.pr = pr;
+        cx.emit(ChatEvent::PrChanged);
         cx.notify();
     }
 
@@ -974,9 +996,13 @@ impl ChatSession {
             let root = h.root.clone();
             let owner = self.owner.clone();
             let agent = self.agent.clone();
+            let gh = self.gh.clone();
+            let pr = self.pr.clone();
             let sc = cx.new(|_| {
                 let mut sc = crate::source_control::SourceControl::new(root);
                 sc.owner = owner;
+                sc.gh = gh;
+                sc.pr = pr;
                 sc.agent = agent;
                 sc
             });

@@ -672,6 +672,27 @@ pub(crate) fn staged_diff(root: &Path) -> Result<(String, String), String> {
     Ok((names, patch))
 }
 
+/// The commits `HEAD` has that `base` has not (the remote's copy of it when there is one), one
+/// `<hash> <subject>` per line: what a pull request into `base` would carry.
+pub(crate) fn commits_since(root: &Path, base: &str) -> Result<String, String> {
+    let remote = format!("origin/{base}");
+    let verify = ["rev-parse", "--verify", "--quiet", &remote];
+    let base = if ok(root, &verify) {
+        remote
+    } else {
+        base.to_string()
+    };
+    review_run(
+        root,
+        &[
+            "log",
+            "--format=%h %s",
+            "--max-count=50",
+            &format!("{base}..HEAD"),
+        ],
+    )
+}
+
 /// Longest a commit may take: its hooks may run a build.
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(600);
 

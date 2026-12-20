@@ -38,6 +38,7 @@ mod notify;
 mod palette;
 mod path_field;
 mod pr;
+mod pr_watch;
 mod proc;
 mod review;
 mod search_view;

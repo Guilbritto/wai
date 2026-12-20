@@ -1956,6 +1956,44 @@ mod tests {
 
     #[cfg(unix)]
     #[gpui_kit::test]
+    fn cpr_create_pr_reads_creating_pr_while_running(cx: &mut TestAppContext) {
+        use crate::source_control::tests::{in_repo_gh, pr_repo};
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _bare, _dir, gh) = pr_repo(tmp.path());
+        let flags = "--reply 'a b c d' --chunk-delay-ms 600000";
+        let (workspace, session, _sc, cx) = in_repo_gh(flags, Some(gh), &repo, cx);
+        wait_until(cx, "Create PR", |cx| {
+            sc_label("sc-primary", cx).as_deref() == Some("Create PR")
+        });
+        sc_press("sc-primary", cx);
+        wait_until(cx, "the draft to start", |cx| {
+            workspace.read_with(cx, |w, _| !w.hidden_asks.is_empty())
+        });
+        assert_eq!(
+            sc_label("sc-primary", cx).as_deref(),
+            Some("Creating PR\u{2026}")
+        );
+        assert!(sc_found("sc-primary-spinner", cx));
+        assert_eq!(
+            cx.update(|w, _| w.find("sc-primary").disabled()),
+            Some(true)
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(61));
+        wait_until(cx, "the pull request", |cx| {
+            session.read_with(cx, |s, _| s.pr.is_some())
+        });
+        wait_until(cx, "the spinner to go", |cx| {
+            !sc_found("sc-primary-spinner", cx)
+        });
+        assert_ne!(
+            sc_label("sc-primary", cx).as_deref(),
+            Some("Creating PR\u{2026}")
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
     fn cpr_commit_click_and_cmd_enter_commit_with_hooks(cx: &mut TestAppContext) {
         use crate::source_control::tests::in_repo;
         let tmp = tempfile::tempdir().unwrap();

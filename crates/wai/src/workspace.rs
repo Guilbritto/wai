@@ -339,6 +339,8 @@ pub struct Workspace {
     pub(crate) rate_wake: Option<Task<()>>,
     /// The `claude` that `mcp list` runs; none means the one on PATH.
     pub(crate) claude_program: Option<PathBuf>,
+    /// The `gh` that creates and reads pull requests; none when PATH has no such program.
+    pub(crate) gh: Option<PathBuf>,
     pub registry: Entity<AgentRegistry>,
     /// Every open session, shown in a pane or not, in the order they opened.
     pub sessions: Vec<Entity<ChatSession>>,
@@ -674,6 +676,7 @@ impl Workspace {
             rate_limit: None,
             rate_wake: None,
             claude_program: None,
+            gh: wai_settings::find_program(Path::new("gh")),
             registry,
             agents,
             agents_right: true,
@@ -1251,6 +1254,7 @@ impl Workspace {
             session.update(cx, |s, cx| {
                 s.model.name = saved.name;
                 s.review_comments = saved.review_comments;
+                s.pr = saved.pr;
                 s.model.lifecycle = lifecycle::restored(lifecycle, unix_now());
                 if saved.terminal {
                     // Never loaded, so nothing to close in the agent: `claude --resume` takes it
@@ -1424,8 +1428,7 @@ impl Workspace {
                     _ => None,
                 },
                 review_comments: s.review_comments.clone(),
-                // ponytail: T29 saves the session's PR here.
-                pr: None,
+                pr: s.pr.clone(),
             }
         });
         let unrestored = self.unrestored.iter().cloned();
@@ -1654,11 +1657,16 @@ impl Workspace {
     ) {
         let processing = self.settings.conversation.processing;
         let owner = cx.weak_entity();
+        let gh = self.gh.clone();
         session.update(cx, |s, cx| {
             if let Some(sc) = &s.source_control {
-                sc.update(cx, |sc, _| sc.owner = Some(owner.clone()));
+                sc.update(cx, |sc, _| {
+                    sc.owner = Some(owner.clone());
+                    sc.gh = gh.clone();
+                });
             }
             s.owner = Some(owner);
+            s.gh = gh;
             s.set_processing(processing, cx)
         });
         cx.subscribe_in(&session, window, |this, session, event, window, cx| {
@@ -1736,7 +1744,7 @@ impl Workspace {
                     return cx.notify();
                 }
                 ChatEvent::ItemsChanged(ix) => return this.feed_session(session, *ix, cx),
-                ChatEvent::CommentsChanged => return this.save_state(cx),
+                ChatEvent::CommentsChanged | ChatEvent::PrChanged => return this.save_state(cx),
                 ChatEvent::PermissionAsked(_)
                 | ChatEvent::PermissionAnswered { .. }
                 | ChatEvent::QuestionAsked(_)
@@ -5962,6 +5970,7 @@ pub(crate) mod tests {
             w.user_dir = std::env::temp_dir().join("wai-no-config");
             w.claude_home = std::env::temp_dir().join("wai-no-claude");
             w.claude_program = Some(std::env::temp_dir().join("wai-no-claude/claude"));
+            w.gh = None; // never the developer's `gh`: a test that needs one sets the fake
             // The inspector is on by default; most tests look at the sidebar's Agents tab.
             if fresh {
                 w.agents_right = false;
@@ -7520,7 +7529,7 @@ pub(crate) mod tests {
         });
     }
 
-    fn saved(agent: &str, id: &str, pane: usize) -> OpenSession {
+    pub(crate) fn saved(agent: &str, id: &str, pane: usize) -> OpenSession {
         OpenSession {
             agent: agent.into(),
             session_id: id.into(),
@@ -7538,7 +7547,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn pane_session(
+    pub(crate) fn pane_session(
         workspace: &Entity<Workspace>,
         ix: usize,
         cx: &mut VisualTestContext,

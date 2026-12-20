@@ -33,12 +33,18 @@ pub(crate) struct SourceControl {
     pub(crate) error: Option<String>,
     /// The workspace that holds the session: a row opens Review through it.
     pub(crate) owner: Option<WeakEntity<crate::workspace::Workspace>>,
+    /// The `gh` that creates the pull request; none when it is not installed.
+    pub(crate) gh: Option<PathBuf>,
     /// The agent of the session, which drafts the message.
     pub(crate) agent: String,
     /// The message box, made at the first render.
     pub(crate) message: Option<Entity<TextareaState>>,
     typing: Option<Subscription>,
     pub(crate) drafting: bool,
+    /// The session's pull request, mirrored by `ChatSession::set_pr`.
+    pub(crate) pr: Option<wai_settings::PullRequest>,
+    /// The pull request is being created: the primary button says so.
+    pub(crate) creating_pr: bool,
     /// What the last failed draft says, until the next draft.
     pub(crate) draft_error: Option<&'static str>,
     draft_task: Option<Task<()>>,
@@ -60,10 +66,13 @@ impl SourceControl {
             doing: None,
             error: None,
             owner: None,
+            gh: None,
             agent: String::new(),
             message: None,
             typing: None,
             drafting: false,
+            pr: None,
+            creating_pr: false,
             draft_error: None,
             draft_task: None,
             running: false,
@@ -83,7 +92,11 @@ impl SourceControl {
 
     #[cfg(test)]
     pub(crate) fn busy(&self) -> bool {
-        self.running || self.pending || self.settling.is_some() || self.working > 0
+        self.running
+            || self.pending
+            || self.settling.is_some()
+            || self.working > 0
+            || self.creating_pr
     }
 
     /// Reads the repository again once the changes settle.
@@ -342,11 +355,10 @@ impl SourceControl {
             status: self.status.clone()?,
             message: message.unwrap_or_default(),
             running: self.doing.clone(),
-            creating_pr: false,
-            // ponytail: Phase 6 detects `gh` and reads the session's pull request.
-            gh_installed: false,
+            creating_pr: self.creating_pr,
+            gh_installed: self.gh.is_some(),
             default_branch: self.default_branch.clone(),
-            pr: None,
+            pr: self.pr.clone(),
         })
     }
 
@@ -366,7 +378,7 @@ impl SourceControl {
             rules::Action::Push => self.push(cx),
             rules::Action::Publish => self.publish(cx),
             rules::Action::Pull => self.pull(cx),
-            // ponytail: Create PR is wired with Phase 6.
+            rules::Action::CreatePr => self.create_pr(self.ahead() > 0, cx),
             _ => {}
         }
     }
@@ -387,10 +399,8 @@ impl SourceControl {
         }
         match item {
             rules::MenuAction::Commit => self.commit(window, cx),
-            // ponytail: the pull request step belongs to Phase 6; until then the chain ends at the push.
-            rules::MenuAction::CommitPush | rules::MenuAction::CommitPushPr => {
-                self.commit_and_push(window, cx)
-            }
+            rules::MenuAction::CommitPush => self.commit_then(true, false, window, cx),
+            rules::MenuAction::CommitPushPr => self.commit_then(true, true, window, cx),
             rules::MenuAction::Push => self.push_or_publish(cx),
             rules::MenuAction::Pull => self.pull(cx),
             rules::MenuAction::Fetch => self.act(
@@ -465,15 +475,12 @@ impl SourceControl {
         if !ready.is_some_and(|p| p.enabled && p.action == rules::Action::Commit) {
             return;
         }
-        self.commit_then(false, window, cx);
+        self.commit_then(false, false, window, cx);
     }
 
-    /// Commit, then push or publish; a failed step stops the rest.
-    fn commit_and_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_then(true, window, cx);
-    }
-
-    fn commit_then(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Commits; then pushes or publishes when `push`, then creates the pull request when `pr`. A
+    /// failed step stops the rest.
+    fn commit_then(&mut self, push: bool, pr: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(input) = self.message.clone() else {
             return;
         };
@@ -499,9 +506,114 @@ impl SourceControl {
                 if made.load(std::sync::atomic::Ordering::SeqCst) {
                     input.update(cx, |i, cx| i.set_value("", window, cx));
                 }
+                let ok = result.is_ok();
                 this.finish(result, cx);
+                if ok && pr {
+                    this.create_pr(false, cx);
+                }
             })
             .ok();
+        })
+        .detach();
+    }
+
+    fn ahead(&self) -> usize {
+        self.status.as_ref().map_or(0, |s| s.ahead)
+    }
+
+    /// Creates the pull request into the default branch and links it to the session: pushes first
+    /// when `push`, takes the title and body from the agent (`gh`'s own when it cannot), and
+    /// links the branch's pull request instead when it already has one.
+    pub(crate) fn create_pr(&mut self, push: bool, cx: &mut Context<Self>) {
+        let Some(owner) = self.owner.as_ref().and_then(|o| o.upgrade()) else {
+            return;
+        };
+        let Some(gh) = self.gh.clone() else {
+            self.error = Some("Install gh to create a pull request".into());
+            return cx.notify();
+        };
+        let Some(status) = &self.status else {
+            return;
+        };
+        let (head, publish) = (status.branch.clone(), status.upstream.is_none());
+        let (root, base, agent) = (
+            self.root.clone(),
+            self.default_branch.clone(),
+            self.agent.clone(),
+        );
+        self.creating_pr = true;
+        self.error = None;
+        self.draft_error = None;
+        cx.notify();
+        let sc = cx.entity();
+        cx.spawn(async move |this, cx| {
+            let link = async {
+                if push {
+                    let root = root.clone();
+                    let pushed = cx.background_executor().spawn(async move {
+                        match publish {
+                            true => git::publish(&root, git::NETWORK_TIMEOUT),
+                            false => git::push(&root, git::NETWORK_TIMEOUT),
+                        }
+                    });
+                    pushed.await?;
+                }
+                let log = {
+                    let (root, base) = (root.clone(), base.clone());
+                    let log = cx
+                        .background_executor()
+                        .spawn(async move { git::commits_since(&root, &base) });
+                    log.await
+                };
+                let reply = match log {
+                    Ok(log) => {
+                        let prompt = rules::pr_prompt(&base, &log);
+                        let ask = owner.update(cx, |w, cx| {
+                            w.ask_hidden(&agent, root.clone(), prompt, DRAFT_TIMEOUT, cx)
+                        });
+                        ask.await
+                    }
+                    Err(e) => Err(e),
+                };
+                let text = reply.ok().and_then(|r| rules::pr_text(&r));
+                let made = cx.background_executor().spawn(async move {
+                    let text = text.as_ref().map(|(t, b)| (t.as_str(), b.as_str()));
+                    crate::pr::create(&gh, &root, &base, text)
+                });
+                made.await
+            }
+            .await;
+            let linked = this
+                .update(cx, |this, cx| {
+                    this.creating_pr = false;
+                    let mut linked = None;
+                    match link {
+                        Ok(link) => {
+                            let pr = wai_settings::PullRequest {
+                                number: link.number,
+                                url: link.url,
+                                title: link.title,
+                                head: head.unwrap_or_default(),
+                                base: this.default_branch.clone(),
+                                watching: true,
+                                ..Default::default()
+                            };
+                            linked = this.owner.as_ref().map(|o| (o.clone(), pr));
+                        }
+                        Err(e) => this.error = Some(first_line(&e)),
+                    }
+                    cx.notify();
+                    this.refresh(cx);
+                    linked
+                })
+                .ok()
+                .flatten();
+            // The workspace updates this Source Control while linking, so it runs after the update.
+            if let Some((owner, pr)) = linked {
+                if let Some(owner) = owner.upgrade() {
+                    owner.update(cx, |w, cx| w.link_pr(&sc, pr, cx));
+                }
+            }
         })
         .detach();
     }
@@ -548,9 +660,25 @@ pub(crate) mod tests {
         Entity<SourceControl>,
         &'a mut VisualTestContext,
     ) {
+        in_repo_gh(flag, None, repo, cx)
+    }
+
+    /// `in_repo_with` whose workspace has `gh` (a fake one) installed.
+    pub(crate) fn in_repo_gh<'a>(
+        flag: &str,
+        gh: Option<std::path::PathBuf>,
+        repo: &std::path::Path,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        Entity<ChatSession>,
+        Entity<SourceControl>,
+        &'a mut VisualTestContext,
+    ) {
         cx.executor().allow_parking(); // the fake agent is a real process
         let (workspace, cx, dir) = fake_live(cx, flag);
         std::mem::forget(dir); // the settings file outlives the test, as the window does
+        workspace.update(cx, |w, _| w.gh = gh);
         workspace.update(cx, |w, _| w.agents_right = true); // the inspector is open
         cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
         let repo = repo.to_path_buf();
@@ -580,6 +708,170 @@ pub(crate) mod tests {
             let status = sc.status.as_ref().unwrap();
             status.files.iter().map(|f| f.path.clone()).collect()
         })
+    }
+
+    /// A pushed branch `feat/x` one commit past `main`, a fake `gh` that opens PR 42, and the
+    /// agent's reply in a file: `(repo, bare origin, gh dir, gh)`.
+    #[cfg(unix)]
+    pub(crate) fn pr_repo(
+        tmp: &std::path::Path,
+    ) -> (
+        std::path::PathBuf,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) {
+        use crate::git::tests::{commit_file, with_origin};
+        let (repo, bare, _) = with_origin(&tmp.join("git"));
+        git(&repo, &["checkout", "-b", "feat/x"]);
+        commit_file(&repo, "one.txt", 5);
+        git(&repo, &["push", "--set-upstream", "origin", "feat/x"]);
+        let dir = tmp.join("gh");
+        std::fs::create_dir_all(&dir).unwrap();
+        let gh = crate::pr::tests::fake_gh(&dir);
+        let url = "https://github.com/o/r/pull/42\n";
+        crate::pr::tests::answer(&dir, "pr_create", url, "", 0);
+        (repo, bare, dir, gh)
+    }
+
+    #[cfg(unix)]
+    fn reply_file(tmp: &std::path::Path, text: &str) -> String {
+        let file = tmp.join("reply.txt");
+        std::fs::write(&file, text).unwrap();
+        format!("--reply-file {}", wai_agent::quote(&file))
+    }
+
+    fn linked(
+        session: &Entity<ChatSession>,
+        cx: &mut VisualTestContext,
+    ) -> wai_settings::PullRequest {
+        wait_until(cx, "the linked pull request", |cx| {
+            session.read_with(cx, |s, _| s.pr.is_some())
+        });
+        session.read_with(cx, |s, _| s.pr.clone().unwrap())
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_create_pr_pushes_first_then_creates_a_ready_pr(cx: &mut TestAppContext) {
+        use crate::git::tests::commit_file;
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, bare, dir, gh) = pr_repo(tmp.path());
+        let flags = reply_file(tmp.path(), "Retry the updater\n\nIt retries three times.");
+        let (_w, session, sc, cx) = in_repo_gh(&flags, Some(gh), &repo, cx);
+        commit_file(&repo, "two.txt", 6);
+        sc.update(cx, |sc, cx| sc.refresh(cx));
+        settle(100, &sc, cx);
+        sc.update(cx, |sc, cx| {
+            assert_eq!(sc.ahead(), 1);
+            sc.create_pr(sc.ahead() > 0, cx)
+        });
+        let pr = linked(&session, cx);
+        assert_eq!(
+            git(&bare, &["rev-parse", "feat/x"]),
+            git(&repo, &["rev-parse", "HEAD"]),
+            "pushed first"
+        );
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        let line = log.lines().find(|l| l.starts_with("pr create")).unwrap();
+        assert!(
+            line.starts_with("pr create --base main --title Retry the updater --body-file -"),
+            "{line}"
+        );
+        assert!(!line.contains("--draft"), "a ready pull request: {line}");
+        assert_eq!(
+            (pr.number, pr.head.as_str(), pr.base.as_str()),
+            (42, "feat/x", "main")
+        );
+        assert!(pr.watching);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_create_pr_drafts_title_and_body_out_of_the_transcript(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _bare, dir, gh) = pr_repo(tmp.path());
+        let flags = reply_file(tmp.path(), "Retry the updater\n\nIt retries three times.");
+        let (workspace, session, sc, cx) = in_repo_gh(&flags, Some(gh), &repo, cx);
+        let before = session.read_with(cx, |s, _| s.model.items.len());
+        sc.update(cx, |sc, cx| sc.create_pr(false, cx));
+        linked(&session, cx);
+        let body = std::fs::read_to_string(dir.join("stdin")).unwrap();
+        assert_eq!(body, "It retries three times.");
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.contains("--title Retry the updater"), "{log}");
+        assert_eq!(session.read_with(cx, |s, _| s.model.items.len()), before);
+        workspace.read_with(cx, |w, _| {
+            assert_eq!(w.sessions.len(), 1, "no session for the draft")
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_failed_pr_draft_falls_back_to_fill(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _bare, dir, gh) = pr_repo(tmp.path());
+        let flags = "--reply 'a b c d' --chunk-delay-ms 600000";
+        let (workspace, session, sc, cx) = in_repo_gh(flags, Some(gh), &repo, cx);
+        sc.update(cx, |sc, cx| sc.create_pr(false, cx));
+        wait_until(cx, "the ask to start", |cx| {
+            workspace.read_with(cx, |w, _| !w.hidden_asks.is_empty())
+        });
+        cx.executor().advance_clock(Duration::from_secs(61));
+        let pr = linked(&session, cx);
+        assert_eq!(pr.number, 42);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        let line = log.lines().find(|l| l.starts_with("pr create")).unwrap();
+        assert!(line.starts_with("pr create --base main --fill"), "{line}");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_existing_pr_is_linked(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _bare, dir, gh) = pr_repo(tmp.path());
+        let err = "a pull request for branch \"feat/x\" into branch \"main\" already exists:\nhttps://github.com/o/r/pull/7\n";
+        crate::pr::tests::answer(&dir, "pr_create", "", err, 1);
+        let view = r#"{"number":7,"url":"https://github.com/o/r/pull/7","title":"Existing"}"#;
+        crate::pr::tests::answer(&dir, "pr_view", view, "", 0);
+        let (_w, session, sc, cx) = in_repo_gh("--reply 'T'", Some(gh), &repo, cx);
+        sc.update(cx, |sc, cx| sc.create_pr(false, cx));
+        let pr = linked(&session, cx);
+        assert_eq!((pr.number, pr.title.as_str()), (7, "Existing"));
+        assert_eq!(pr.url, "https://github.com/o/r/pull/7");
+        assert!(sc.read_with(cx, |sc, _| sc.error.is_none()));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_commit_push_and_create_pr_chain(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, bare, dir, gh) = pr_repo(tmp.path());
+        git(&repo, &["checkout", "-b", "feat/y"]);
+        std::fs::write(repo.join("new.txt"), "new").unwrap();
+        git(&repo, &["add", "new.txt"]);
+        let flags = reply_file(tmp.path(), "Add new.txt\n\nBody.");
+        let (_w, session, sc, cx) = in_repo_gh(&flags, Some(gh), &repo, cx);
+        cx.update(|window, cx| {
+            let input = sc.update(cx, |sc, cx| sc.message(window, cx));
+            input.update(cx, |i, cx| i.set_value("feat: add new.txt", window, cx));
+            sc.update(cx, |sc, cx| {
+                sc.pick(rules::MenuAction::CommitPushPr, window, cx)
+            });
+        });
+        let pr = linked(&session, cx);
+        assert_eq!(
+            git(&repo, &["log", "-1", "--format=%s"]),
+            "feat: add new.txt"
+        );
+        assert_eq!(
+            git(&bare, &["rev-parse", "feat/y"]),
+            git(&repo, &["rev-parse", "HEAD"]),
+            "published"
+        );
+        assert_eq!((pr.number, pr.head.as_str()), (42, "feat/y"));
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        assert!(log.contains("--title Add new.txt"), "{log}");
     }
 
     #[gpui_kit::test]
