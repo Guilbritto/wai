@@ -629,6 +629,42 @@ pub(crate) fn status(dir: &Path) -> Result<Status, String> {
     Ok(status)
 }
 
+/// `git <args> -- <paths>` in `root`; nothing to do without paths.
+fn on_paths(root: &Path, args: &[&str], paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let args: Vec<&str> = (args.iter().copied())
+        .chain(["--"])
+        .chain(paths.iter().map(String::as_str))
+        .collect();
+    run(root, &args).map(drop)
+}
+
+/// Stages every change to `paths`: new files, deletions, and the resolution of a conflict.
+#[allow(dead_code)] // ponytail: the inspector's rows call it (Phase 5).
+pub(crate) fn stage(root: &Path, paths: &[String]) -> Result<(), String> {
+    on_paths(root, &["add", "-A"], paths)
+}
+
+/// Takes `paths` out of the index, keeping their changes in the files.
+#[allow(dead_code)] // ponytail: the inspector's rows call it (Phase 5).
+pub(crate) fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
+    if has_head(root) {
+        on_paths(root, &["restore", "--staged"], paths)
+    } else {
+        // No commit to restore from: forget the paths, keep the files.
+        on_paths(root, &["rm", "--cached", "-r", "-f", "-q"], paths)
+    }
+}
+
+/// Reverts the unstaged changes of `tracked` and deletes `untracked`; staged changes stay.
+#[allow(dead_code)] // ponytail: the inspector's rows call it (Phase 5).
+pub(crate) fn discard(root: &Path, tracked: &[String], untracked: &[String]) -> Result<(), String> {
+    on_paths(root, &["restore", "--worktree"], tracked)?;
+    on_paths(root, &["clean", "-f"], untracked)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1463,5 +1499,119 @@ pub(crate) mod tests {
         let tmp2 = tempfile::tempdir().unwrap();
         let first = repo_with(tmp2.path(), &[]);
         assert!(!status(&first).unwrap().undoable, "no parent");
+    }
+
+    fn owned(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    fn letters(s: &Status, path: &str) -> (Option<char>, Option<char>) {
+        let f = file_of(s, path);
+        (f.staged, f.unstaged)
+    }
+
+    #[test]
+    fn cpr_stage_moves_a_file_to_staged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        std::fs::write(root.join("keep.txt"), "k").unwrap();
+        stage(&root, &owned(&["a.txt"])).unwrap();
+        let s = status(&root).unwrap();
+        assert_eq!(letters(&s, "a.txt"), (Some('M'), None));
+        assert_eq!(letters(&s, "keep.txt"), (None, Some('U')));
+    }
+
+    #[test]
+    fn cpr_unstage_keeps_the_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        git(&root, &["add", "a.txt"]);
+        unstage(&root, &owned(&["a.txt"])).unwrap();
+        let s = status(&root).unwrap();
+        assert_eq!(letters(&s, "a.txt"), (None, Some('M')));
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "changed"
+        );
+    }
+
+    #[test]
+    fn cpr_unstage_before_the_first_commit() {
+        let tmp = tempfile::tempdir().unwrap();
+        git(tmp.path(), &["init", "-b", "main"]);
+        let root = wai_settings::canonical(tmp.path());
+        std::fs::write(root.join("x.txt"), "x").unwrap();
+        git(&root, &["add", "x.txt"]);
+        assert_eq!(letters(&status(&root).unwrap(), "x.txt"), (Some('A'), None));
+        unstage(&root, &owned(&["x.txt"])).unwrap();
+        assert_eq!(letters(&status(&root).unwrap(), "x.txt"), (None, Some('U')));
+        assert_eq!(std::fs::read_to_string(root.join("x.txt")).unwrap(), "x");
+    }
+
+    #[test]
+    fn cpr_stage_all_includes_untracked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join("b.txt"), "b").unwrap();
+        commit_all(&root, 3, "b");
+        std::fs::write(root.join("a.txt"), "changed").unwrap();
+        std::fs::create_dir_all(root.join("d")).unwrap();
+        std::fs::write(root.join("d/new.txt"), "n").unwrap();
+        std::fs::remove_file(root.join("b.txt")).unwrap();
+        let all = owned(&["a.txt", "d/new.txt", "b.txt"]);
+        stage(&root, &all).unwrap();
+        let s = status(&root).unwrap();
+        assert_eq!(letters(&s, "a.txt"), (Some('M'), None));
+        assert_eq!(letters(&s, "d/new.txt"), (Some('A'), None));
+        assert_eq!(letters(&s, "b.txt"), (Some('D'), None));
+    }
+
+    #[test]
+    fn cpr_discard_reverts_unstaged_and_deletes_untracked_keeping_staged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join("a.txt"), "staged").unwrap();
+        git(&root, &["add", "a.txt"]);
+        std::fs::write(root.join("a.txt"), "unstaged").unwrap();
+        std::fs::write(root.join("loose.txt"), "l").unwrap();
+        discard(&root, &owned(&["a.txt"]), &owned(&["loose.txt"])).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "staged"
+        );
+        assert!(!root.join("loose.txt").exists());
+        let s = status(&root).unwrap();
+        assert_eq!(letters(&s, "a.txt"), (Some('M'), None));
+        assert_eq!(s.files.len(), 1);
+    }
+
+    #[test]
+    fn cpr_staging_a_conflicted_file_resolves_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        git(&root, &["checkout", "-b", "other"]);
+        std::fs::write(root.join("a.txt"), "other").unwrap();
+        commit_all(&root, 5, "other");
+        git(&root, &["checkout", "main"]);
+        std::fs::write(root.join("a.txt"), "main").unwrap();
+        commit_all(&root, 6, "main");
+        command(&root)
+            .args([
+                "-c",
+                "user.name=wai",
+                "-c",
+                "user.email=wai@example.invalid",
+            ])
+            .args(["merge", "other"])
+            .output()
+            .unwrap();
+        assert!(file_of(&status(&root).unwrap(), "a.txt").conflicted);
+        std::fs::write(root.join("a.txt"), "resolved").unwrap();
+        stage(&root, &owned(&["a.txt"])).unwrap();
+        let s = status(&root).unwrap();
+        assert!(!file_of(&s, "a.txt").conflicted);
+        assert_eq!(letters(&s, "a.txt"), (Some('M'), None));
     }
 }

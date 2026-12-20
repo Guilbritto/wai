@@ -210,9 +210,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `git::tests::cpr_stage_moves_a_file_to_staged`, `cpr_unstage_keeps_the_changes`, `cpr_unstage_before_the_first_commit`, `cpr_stage_all_includes_untracked`, `cpr_discard_reverts_unstaged_and_deletes_untracked_keeping_staged` and `cpr_staging_a_conflicted_file_resolves_it` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 22 `cpr_` tests pass (no silent deletions)
+- [x] `git::tests::cpr_stage_moves_a_file_to_staged`, `cpr_unstage_keeps_the_changes`, `cpr_unstage_before_the_first_commit`, `cpr_stage_all_includes_untracked`, `cpr_discard_reverts_unstaged_and_deletes_untracked_keeping_staged` and `cpr_staging_a_conflicted_file_resolves_it` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 22 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: quick
