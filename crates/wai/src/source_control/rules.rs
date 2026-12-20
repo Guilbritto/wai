@@ -403,6 +403,98 @@ pub(crate) fn primary(facts: &Facts) -> Primary {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuAction {
+    Commit,
+    CommitPush,
+    CommitPushPr,
+    Push,
+    Pull,
+    Fetch,
+    Undo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MenuItem {
+    pub label: &'static str,
+    pub action: MenuAction,
+    pub enabled: bool,
+    /// Why it is disabled, shown at the row's right.
+    pub note: Option<&'static str>,
+}
+
+/// Items between two separators.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MenuGroup {
+    pub items: Vec<MenuItem>,
+}
+
+/// The chevron's menu, in the groups of `captures/r03-source-control-menu.png`.
+pub(crate) fn menu(facts: &Facts) -> Vec<MenuGroup> {
+    let st = &facts.status;
+    let item = |label, action, enabled, note| MenuItem {
+        label,
+        action,
+        enabled,
+        note: if enabled { None } else { note },
+    };
+    let no_remote = st.upstream.is_none() && !st.has_origin;
+    let commit = facts.can_commit();
+    let push_note = if st.ahead == 0 {
+        Some("Nothing to push")
+    } else {
+        Some(NO_ORIGIN)
+    };
+    vec![
+        MenuGroup {
+            items: vec![
+                item("Commit", MenuAction::Commit, commit, None),
+                item(
+                    "Commit & Push",
+                    MenuAction::CommitPush,
+                    commit && !no_remote,
+                    commit.then_some(NO_ORIGIN),
+                ),
+                item(
+                    "Commit, Push & Create PR",
+                    MenuAction::CommitPushPr,
+                    commit && !no_remote && !facts.on_default_branch(),
+                    commit.then_some(if no_remote {
+                        NO_ORIGIN
+                    } else {
+                        "On the default branch"
+                    }),
+                ),
+            ],
+        },
+        MenuGroup {
+            items: vec![
+                item(
+                    "Push",
+                    MenuAction::Push,
+                    st.ahead > 0 && !no_remote,
+                    push_note,
+                ),
+                item(
+                    "Pull",
+                    MenuAction::Pull,
+                    st.behind > 0,
+                    Some("Nothing to pull"),
+                ),
+                item("Fetch", MenuAction::Fetch, true, None),
+            ],
+        },
+        MenuGroup {
+            items: vec![item(
+                "Undo Last Commit",
+                MenuAction::Undo,
+                st.undoable,
+                Some("Nothing to undo"),
+            )],
+        },
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -857,5 +949,116 @@ mod tests {
         let mut unpublished = facts(vec![]);
         unpublished.status.upstream = None;
         shows(&primary(&unpublished), "Commit", "Nothing to commit", false);
+    }
+
+    fn find(groups: &[MenuGroup], label: &str) -> MenuItem {
+        groups
+            .iter()
+            .flat_map(|g| g.items.clone())
+            .find(|i| i.label == label)
+            .unwrap()
+    }
+
+    fn ready() -> Facts {
+        Facts {
+            message: "fix: it".into(),
+            ..facts(vec![staged_file()])
+        }
+    }
+
+    #[test]
+    fn cpr_menu_lists_items_in_the_captures_groups() {
+        let m = menu(&ready());
+        let labels: Vec<Vec<_>> = m
+            .iter()
+            .map(|g| g.items.iter().map(|i| i.label).collect())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                vec!["Commit", "Commit & Push", "Commit, Push & Create PR"],
+                vec!["Push", "Pull", "Fetch"],
+                vec!["Undo Last Commit"],
+            ]
+        );
+    }
+
+    #[test]
+    fn cpr_menu_commit_items_need_staged_files_and_a_message() {
+        let commits = ["Commit", "Commit & Push", "Commit, Push & Create PR"];
+        for label in commits {
+            assert!(find(&menu(&ready()), label).enabled, "{label} with both");
+        }
+        let no_message = facts(vec![staged_file()]);
+        let nothing_staged = Facts {
+            message: "fix: it".into(),
+            ..facts(vec![file("b.rs", None, Some('M'))])
+        };
+        for f in [no_message, nothing_staged] {
+            for label in commits {
+                assert!(!find(&menu(&f), label).enabled, "{label} without one");
+            }
+        }
+    }
+
+    #[test]
+    fn cpr_menu_pull_needs_behind() {
+        let mut f = ready();
+        let pull = find(&menu(&f), "Pull");
+        assert_eq!((pull.enabled, pull.note), (false, Some("Nothing to pull")));
+        f.status.behind = 2;
+        let pull = find(&menu(&f), "Pull");
+        assert_eq!((pull.enabled, pull.note), (true, None));
+    }
+
+    #[test]
+    fn cpr_menu_push_needs_ahead() {
+        let mut f = ready();
+        let push = find(&menu(&f), "Push");
+        assert_eq!((push.enabled, push.note), (false, Some("Nothing to push")));
+        f.status.ahead = 1;
+        let push = find(&menu(&f), "Push");
+        assert_eq!((push.enabled, push.note), (true, None));
+        assert!(find(&menu(&f), "Fetch").enabled);
+    }
+
+    #[test]
+    fn cpr_no_origin_disables_publish_and_push() {
+        let mut f = facts(vec![]);
+        f.status.upstream = None;
+        f.status.has_origin = false;
+        f.status.ahead = 1;
+        let p = primary(&f);
+        shows(
+            &p,
+            "Publish Branch 1",
+            "Add a remote named origin to publish",
+            false,
+        );
+        let push = &menu(&f)[1].items[0];
+        assert_eq!((push.label, push.enabled), ("Push", false));
+        assert_eq!(
+            push.note.as_deref(),
+            Some("Add a remote named origin to publish")
+        );
+    }
+
+    #[test]
+    fn cpr_menu_undo_needs_an_unpushed_plain_commit() {
+        let mut f = ready();
+        let undo = find(&menu(&f), "Undo Last Commit");
+        assert_eq!((undo.enabled, undo.note), (false, Some("Nothing to undo")));
+        f.status.undoable = true;
+        assert!(find(&menu(&f), "Undo Last Commit").enabled);
+    }
+
+    #[test]
+    fn cpr_menu_default_branch_disables_create_pr_chain() {
+        let mut f = ready();
+        f.status.branch = Some("main".into());
+        let m = menu(&f);
+        assert!(!find(&m, "Commit, Push & Create PR").enabled);
+        assert!(find(&m, "Commit & Push").enabled);
+        assert!(find(&m, "Commit").enabled);
     }
 }

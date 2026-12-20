@@ -310,9 +310,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `source_control::rules::tests::cpr_menu_lists_items_in_the_captures_groups`, `cpr_menu_commit_items_need_staged_files_and_a_message`, `cpr_menu_pull_needs_behind`, `cpr_menu_push_needs_ahead`, `cpr_no_origin_disables_publish_and_push` (the primary button and the menu's Push), `cpr_menu_undo_needs_an_unpushed_plain_commit` and `cpr_menu_default_branch_disables_create_pr_chain` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 60 `cpr_` tests pass (no silent deletions)
+- [x] `source_control::rules::tests::cpr_menu_lists_items_in_the_captures_groups`, `cpr_menu_commit_items_need_staged_files_and_a_message`, `cpr_menu_pull_needs_behind`, `cpr_menu_push_needs_ahead`, `cpr_no_origin_disables_publish_and_push` (the primary button and the menu's Push), `cpr_menu_undo_needs_an_unpushed_plain_commit` and `cpr_menu_default_branch_disables_create_pr_chain` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 60 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
