@@ -410,9 +410,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `pr::tests::cpr_merged_or_closed_stops_and_settles`, `cpr_ten_comment_only_wakes_stop_the_watch`, `cpr_failed_check_conflict_or_new_head_resets_the_count`, `cpr_eight_failed_reads_stop_with_the_error`, `cpr_no_running_check_ends_until_checks`, `cpr_stop_ends_until_checks` and `cpr_start_watching_takes_a_new_baseline` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 89 `cpr_` tests pass (no silent deletions)
+- [x] `pr::tests::cpr_merged_or_closed_stops_and_settles`, `cpr_ten_comment_only_wakes_stop_the_watch`, `cpr_failed_check_conflict_or_new_head_resets_the_count`, `cpr_eight_failed_reads_stop_with_the_error`, `cpr_no_running_check_ends_until_checks`, `cpr_stop_ends_until_checks` and `cpr_start_watching_takes_a_new_baseline` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 89 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

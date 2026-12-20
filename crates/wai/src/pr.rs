@@ -296,6 +296,11 @@ pub(crate) struct Step {
     pub snooze_ended: bool,
 }
 
+/// Wakes in a row that came only from reviews and comments before the watch stops.
+const COMMENT_WAKES: u32 = 10;
+/// Reads in a row that fail before the watch stops.
+const READ_FAILURES: u32 = 8;
+
 fn failed_key(sha: &str, check: &Check) -> String {
     format!("{sha}/{}", check.name)
 }
@@ -336,12 +341,91 @@ pub(crate) fn step(record: &PullRequest, read: &Read, me: &str) -> Step {
             }
         });
     r.baselined = true;
-    Step {
-        record: r,
+    r.failures = 0;
+    // ponytail: a failed check, a conflict or a new head resets the count when it wakes, not
+    // while it merely stays: a PR with one broken check must still end a comment loop.
+    if wake
+        .as_ref()
+        .is_some_and(|w| !w.failed.is_empty() || w.conflict)
+        || head_changed
+    {
+        r.comment_wakes = 0;
+    }
+    if wake
+        .as_ref()
+        .is_some_and(|w| w.failed.is_empty() && !w.conflict)
+    {
+        r.comment_wakes += 1;
+    }
+    let mut out = Step {
         wake,
         settle: None,
         stop: false,
         snooze_ended: false,
+        record: r,
+    };
+    if read.state != PrState::Open {
+        out.settle = Some(read.state);
+        out.wake = None;
+        out.record.held = None;
+        out.stop = true;
+    } else if out.record.comment_wakes >= COMMENT_WAKES {
+        out.record.stopped = Some(format!(
+            "Stopped after {COMMENT_WAKES} wakes from comments alone"
+        ));
+        out.stop = true;
+    }
+    let running = read.checks.iter().any(|c| c.status == CheckStatus::Running);
+    finish(out, !running)
+}
+
+/// A watch that stopped leaves no wake held and ends an until-checks snooze, as does a read that
+/// finds no check running.
+fn finish(mut out: Step, no_check_running: bool) -> Step {
+    if out.stop {
+        out.record.watching = false;
+    }
+    if out.record.until_checks && (out.stop || no_check_running) {
+        out.record.until_checks = false;
+        out.snooze_ended = true;
+    }
+    out
+}
+
+/// Applies a read that failed: the 8th in a row stops the watch with the error's first line.
+pub(crate) fn step_failed(record: &PullRequest, error: &str) -> Step {
+    let mut r = record.clone();
+    r.failures += 1;
+    let stop = r.failures >= READ_FAILURES;
+    if stop {
+        let line = error
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or(error);
+        r.stopped = Some(line.trim().to_string());
+    }
+    let out = Step {
+        record: r,
+        wake: None,
+        settle: None,
+        stop,
+        snooze_ended: false,
+    };
+    finish(out, false)
+}
+
+/// Start Watching: the next read is a new baseline.
+pub(crate) fn restart(record: &PullRequest) -> PullRequest {
+    PullRequest {
+        watching: true,
+        stopped: None,
+        baselined: false,
+        failures: 0,
+        comment_wakes: 0,
+        held: None,
+        seen_failed: Vec::new(),
+        seen_items: Vec::new(),
+        ..record.clone()
     }
 }
 
@@ -714,5 +798,151 @@ mod tests {
         let ids: Vec<_> = wake.items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["comment:2"]);
         assert!(wake.failed.is_empty());
+    }
+
+    /// The watched record after `n` comment-only wakes.
+    fn after_comment_wakes(n: u32) -> PullRequest {
+        let mut record = watched();
+        for i in 0..n {
+            let mut r = read("sha1", Vec::new());
+            r.items = vec![item(&format!("comment:{i}"), "ana", "hm")];
+            record = step(&record, &r, "me").record;
+        }
+        record
+    }
+
+    #[test]
+    fn cpr_merged_or_closed_stops_and_settles() {
+        for state in [PrState::Merged, PrState::Closed] {
+            let mut r = read("sha1", Vec::new());
+            r.state = state;
+            r.items = vec![item("comment:1", "ana", "late")];
+            let mut record = watched();
+            record.held = Some("wai: held".into());
+            let out = step(&record, &r, "me");
+            assert_eq!(out.settle, Some(state));
+            assert!(out.stop && !out.record.watching);
+            assert_eq!(out.record.state, state);
+            assert_eq!(out.record.stopped, None);
+            assert_eq!(out.wake, None);
+            assert_eq!(out.record.held, None);
+        }
+        let open = step(&watched(), &read("sha1", Vec::new()), "me");
+        assert_eq!((open.settle, open.stop), (None, false));
+        assert!(open.record.watching);
+    }
+
+    #[test]
+    fn cpr_ten_comment_only_wakes_stop_the_watch() {
+        let nine = after_comment_wakes(9);
+        assert_eq!(nine.comment_wakes, 9);
+        assert!(nine.watching && nine.stopped.is_none());
+        let mut r = read("sha1", Vec::new());
+        r.items = vec![item("comment:last", "ana", "again")];
+        let tenth = step(&nine, &r, "me");
+        assert!(tenth.wake.is_some());
+        assert!(tenth.stop && !tenth.record.watching);
+        assert_eq!(
+            tenth.record.stopped.as_deref(),
+            Some("Stopped after 10 wakes from comments alone")
+        );
+    }
+
+    #[test]
+    fn cpr_failed_check_conflict_or_new_head_resets_the_count() {
+        let nine = after_comment_wakes(9);
+        let mut failed_check = read("sha1", vec![failed("build")]);
+        let out = step(&nine, &failed_check, "me");
+        assert_eq!(out.record.comment_wakes, 0);
+        assert!(!out.stop);
+
+        let mut conflict = read("sha1", Vec::new());
+        conflict.conflict = true;
+        assert_eq!(step(&nine, &conflict, "me").record.comment_wakes, 0);
+
+        // A new head with a comment: the count starts again from this wake.
+        failed_check.head_sha = "sha2".into();
+        failed_check.checks.clear();
+        failed_check.items = vec![item("comment:new", "ana", "hm")];
+        let out = step(&nine, &failed_check, "me");
+        assert_eq!(out.record.comment_wakes, 1);
+        assert!(!out.stop);
+    }
+
+    #[test]
+    fn cpr_eight_failed_reads_stop_with_the_error() {
+        let mut record = watched();
+        for i in 1..=7 {
+            let out = step_failed(&record, "network down\nsecond line");
+            assert!(!out.stop, "read {i}");
+            record = out.record;
+        }
+        assert_eq!(record.failures, 7);
+        // A good read in between starts the count again.
+        let good = step(&record, &read("sha1", Vec::new()), "me").record;
+        assert_eq!(good.failures, 0);
+        let out = step_failed(&record, "\nHTTP 502: bad gateway\nsecond line");
+        assert!(out.stop && !out.record.watching);
+        assert_eq!(out.record.stopped.as_deref(), Some("HTTP 502: bad gateway"));
+        assert_eq!(out.wake, None);
+    }
+
+    #[test]
+    fn cpr_no_running_check_ends_until_checks() {
+        let mut record = watched();
+        record.until_checks = true;
+        let running = read("sha1", vec![c("a", CheckStatus::Running, Some(1), None)]);
+        let out = step(&record, &running, "me");
+        assert!(out.record.until_checks && !out.snooze_ended);
+        let done = read("sha1", vec![c("a", CheckStatus::Passed, Some(1), Some(2))]);
+        let out = step(&out.record, &done, "me");
+        assert!(!out.record.until_checks && out.snooze_ended);
+        // Not snoozed: nothing to end.
+        assert!(!step(&watched(), &done, "me").snooze_ended);
+    }
+
+    #[test]
+    fn cpr_stop_ends_until_checks() {
+        let mut record = watched();
+        record.until_checks = true;
+        record.failures = 7;
+        let out = step_failed(&record, "boom");
+        assert!(out.stop && out.snooze_ended && !out.record.until_checks);
+
+        let mut merged = read("sha1", vec![c("a", CheckStatus::Running, Some(1), None)]);
+        merged.state = PrState::Merged;
+        let out = step(&record, &merged, "me");
+        assert!(out.stop && out.snooze_ended && !out.record.until_checks);
+
+        let mut comments = after_comment_wakes(9);
+        comments.until_checks = true;
+        let mut r = read("sha1", vec![c("a", CheckStatus::Running, Some(1), None)]);
+        r.items = vec![item("comment:last", "ana", "again")];
+        let out = step(&comments, &r, "me");
+        assert!(out.stop && out.snooze_ended);
+    }
+
+    #[test]
+    fn cpr_start_watching_takes_a_new_baseline() {
+        let mut stopped = after_comment_wakes(3);
+        stopped.watching = false;
+        stopped.stopped = Some("Stopped after 10 wakes from comments alone".into());
+        stopped.failures = 5;
+        stopped.held = Some("wai: old".into());
+        let record = restart(&stopped);
+        assert!(record.watching && !record.baselined);
+        assert_eq!(
+            (record.stopped, record.failures, record.comment_wakes),
+            (None, 0, 0)
+        );
+        assert_eq!(record.held, None);
+        assert_eq!(record.number, 12);
+        // The read after Start Watching wakes nothing, though it holds a failed check and a comment.
+        let mut r = read("sha2", vec![failed("build")]);
+        r.items = vec![item("comment:99", "ana", "hm")];
+        let record = restart(&stopped);
+        let out = step(&record, &r, "me");
+        assert_eq!(out.wake, None);
+        assert_eq!(step(&out.record, &r, "me").wake, None);
     }
 }
