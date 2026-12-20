@@ -531,9 +531,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `source_control::tests::cpr_session_in_a_repository_gets_source_control`, `cpr_refreshes_coalesce_into_one_run` and `cpr_refresh_triggers_show_the_new_state_within_2s` (inspector open, turn end, an action, a file written and `git add` from outside) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 114 `cpr_` tests pass (no silent deletions)
+- [x] `source_control::tests::cpr_session_in_a_repository_gets_source_control`, `cpr_refreshes_coalesce_into_one_run` and `cpr_refresh_triggers_show_the_new_state_within_2s` (inspector open, turn end, an action, a file written and `git add` from outside) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 114 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -1378,7 +1378,7 @@ Proof: `grep -q "Source Control section" docs/design-system.md && grep -q "Split
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none. Execute runs as 6 sequential sub-agent batches (P1 · P2 · P3+P4 · P5 · P6+P7 · P8+P9); the user, away from the PC, asked to iterate to the end of all tasks (2026-12-20).
-**Dispatched:** batch 1 (Phase 1, T1-T7) from d87291a, 2026-12-20 - returned 946c637 (save_state writes `pr: None` and no hidden ids until T19/T29; unused Git functions carry `#[allow(dead_code)]` until Phase 5 wires them); batch 2 (Phase 2, T8-T12) from 946c637, 2026-12-20 - returned 48f15c5 (menu notes the spec leaves open: "Add a remote named origin to publish" on both push chains, "On the default branch" on the PR chain; 10 MB is 10 MiB); batch 3 (Phases 3-4, T13-T20) from 48f15c5, 2026-12-20
+**Dispatched:** batch 1 (Phase 1, T1-T7) from d87291a, 2026-12-20 - returned 946c637 (save_state writes `pr: None` and no hidden ids until T19/T29; unused Git functions carry `#[allow(dead_code)]` until Phase 5 wires them); batch 2 (Phase 2, T8-T12) from 946c637, 2026-12-20 - returned 48f15c5 (menu notes the spec leaves open: "Add a remote named origin to publish" on both push chains, "On the default branch" on the PR chain; 10 MB is 10 MiB); batch 3 (Phases 3-4, T13-T20) from 48f15c5, 2026-12-20 - returned 291466b (PR-33 count resets on a failed check or conflict that wakes, or a new head; cancelled and skipped checks count as passed; Workspace field is `hidden_asks`, `Workspace.hidden` already holds extension-hidden sessions); batch 4 (Phase 5, T21-T28) from 291466b, 2026-12-20
 **Walked:** not yet
 
 ---

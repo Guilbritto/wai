@@ -273,6 +273,7 @@ impl Workspace {
         } else if self.sidebar_tab == SidebarTab::Agents {
             self.sidebar_tab = SidebarTab::Sessions;
         }
+        self.refresh_source_control(cx);
         self.save_state(cx);
         cx.notify();
     }
@@ -288,6 +289,7 @@ impl Workspace {
             return;
         }
         self.agents_collapsed = !self.agents_collapsed;
+        self.refresh_source_control(cx);
         self.save_state(cx);
         cx.notify();
     }

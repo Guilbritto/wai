@@ -284,6 +284,8 @@ pub struct ChatSession {
     pub(super) terminal: Option<(Entity<TerminalView>, Subscription)>,
     /// Review's comments on this session's changes, not yet sent.
     pub review_comments: Vec<ReviewComment>,
+    /// The session's repository, once its folder is known to be in one.
+    pub(crate) source_control: Option<Entity<crate::source_control::SourceControl>>,
     pub(super) _subscriptions: Vec<Subscription>,
 }
 
@@ -399,6 +401,7 @@ impl ChatSession {
             flush: None,
             terminal: None,
             review_comments: Vec::new(),
+            source_control: None,
             _subscriptions: subscriptions,
         };
         this.set_modes(started.modes, started.current_mode, window, cx);
@@ -964,6 +967,17 @@ impl ChatSession {
             && same(&self.place, h)
         {
             self.place = None;
+        }
+        if let Some(h) = &head
+            && self.source_control.is_none()
+        {
+            let root = h.root.clone();
+            let sc = cx.new(|_| crate::source_control::SourceControl::new(root));
+            sc.update(cx, |sc, cx| sc.refresh(cx));
+            // A change of status redraws the inspector, which draws it.
+            self._subscriptions
+                .push(cx.observe(&sc, |_, _, cx| cx.notify()));
+            self.source_control = Some(sc);
         }
         self.head = head;
         cx.notify();

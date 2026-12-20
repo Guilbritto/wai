@@ -588,7 +588,6 @@ fn count_lines(path: &Path) -> usize {
 /// The state of the repository around `dir`, whole, whichever folder `dir` is in it. Never
 /// writes the index: Source Control reads often, and a write would wake the project watcher.
 /// Blocking: background executor.
-#[allow(dead_code)] // ponytail: Source Control's refresh calls it (Phase 5).
 pub(crate) fn status(dir: &Path) -> Result<Status, String> {
     let top = review_run(dir, &["rev-parse", "--show-toplevel"])?;
     let root = wai_settings::try_canonical(Path::new(&top)).map_err(|e| e.to_string())?;

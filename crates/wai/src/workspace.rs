@@ -58,6 +58,7 @@ use crate::settings_view::{
     AgentRow, RowStatus, Section, SettingsData, SettingsEvent, SettingsView,
 };
 use crate::sidebar::{self, GROUP_COLORS, SidebarTab, canonical};
+use crate::source_control::SourceControl;
 use crate::terminal_view;
 use crate::terminals::TerminalTab;
 use crate::update::{self, Outcome, UpdateStatus};
@@ -292,6 +293,17 @@ fn touches_review(batch: &[FsChange], dir: &Path) -> bool {
         FsChange::Rescan => true,
         FsChange::Changed(paths) => paths.iter().any(|p| relevant(p)),
     })
+}
+
+/// Whether the batch changes something Source Control shows of `dir`: what `touches_review`
+/// counts, and Git's `index`, which `git add` from a terminal moves alone.
+fn touches_source_control(batch: &[FsChange], dir: &Path) -> bool {
+    let index = dir.join(".git").join("index");
+    touches_review(batch, dir)
+        || batch.iter().any(|change| match change {
+            FsChange::Rescan => false,
+            FsChange::Changed(paths) => paths.contains(&index),
+        })
 }
 
 /// The window's root view: the top bar over sidebar | chat panes over the terminal panel, each a
@@ -1125,7 +1137,12 @@ impl Workspace {
 
     /// Hands a watcher batch to the open files it touches, and the project's settings file to
     /// `reload_settings`.
-    fn disk_changed(&mut self, batch: &[FsChange], window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn disk_changed(
+        &mut self,
+        batch: &[FsChange],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if touches(batch, &self.project.join(".wai").join("settings.toml")) {
             self.reload_settings(window, cx);
         }
@@ -1144,6 +1161,28 @@ impl Workspace {
             if dir.is_some_and(|dir| touches_review(batch, &dir)) {
                 review.update(cx, |review, cx| review.refresh(cx));
             }
+        }
+        if let Some(sc) = self.inspector_source_control(cx) {
+            let root = sc.read(cx).root.clone();
+            if touches_source_control(batch, &root) {
+                sc.update(cx, |sc, cx| sc.refresh(cx));
+            }
+        }
+    }
+
+    /// The Source Control the inspector shows: the focused session's, while the inspector is open.
+    fn inspector_source_control(&self, cx: &App) -> Option<Entity<SourceControl>> {
+        if !self.agents_right || self.agents_collapsed {
+            return None;
+        }
+        let session = self.panes.get(self.focused_pane).and_then(Pane::session)?;
+        session.read(cx).source_control.clone()
+    }
+
+    /// The inspector opened, or moved to another session: its status is read again.
+    pub(crate) fn refresh_source_control(&self, cx: &mut Context<Self>) {
+        if let Some(sc) = self.inspector_source_control(cx) {
+            sc.update(cx, |sc, cx| sc.refresh(cx));
         }
     }
 
@@ -1656,6 +1695,9 @@ impl Workspace {
                     return this.open_file(path.clone(), Some(*line), window, cx);
                 }
                 ChatEvent::TurnEnded(_) => {
+                    if let Some(sc) = session.read(cx).source_control.clone() {
+                        sc.update(cx, |sc, cx| sc.refresh(cx));
+                    }
                     if let Some(review) = this.review()
                         && review.read(cx).session() == Some(session)
                     {
@@ -1820,6 +1862,7 @@ impl Workspace {
     /// Focuses pane `ix`: its prompt box, or the workspace when it has no session.
     pub(crate) fn focus_pane(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.focused_pane = ix;
+        self.refresh_source_control(cx);
         if let Pane::Session(session) = &self.panes[ix] {
             self.focus_history
                 .retain(|s| s.entity_id() != session.entity_id());
