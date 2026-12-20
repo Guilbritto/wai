@@ -833,9 +833,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `pr_watch::tests::cpr_merge_marks_done_with_merged_in`, `cpr_close_marks_done_with_closed` and `cpr_merge_during_a_turn_waits_for_it` pass
-- [ ] Gate check passes: `Run wai`, then the `**Build**` line (end of Phase 7)
-- [ ] Test count: 186 `cpr_` tests pass (no silent deletions)
+- [x] `pr_watch::tests::cpr_merge_marks_done_with_merged_in`, `cpr_close_marks_done_with_closed` and `cpr_merge_during_a_turn_waits_for_it` pass
+- [x] Gate check passes: `Run wai`, then the `**Build**` line (end of Phase 7)
+- [x] Test count: 186 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: build

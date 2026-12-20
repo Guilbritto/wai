@@ -22,6 +22,9 @@ pub(crate) struct Watch {
     due: HashMap<EntityId, u64>,
     /// A `gh` read is running: reads go one at a time across all watches.
     reading: bool,
+    /// Sessions whose pull request merged or closed and that wait to move to Done (they are
+    /// working or waiting on the user); the turn end moves them.
+    settling: std::collections::HashSet<EntityId>,
     /// The login `gh` is signed in as, asked once.
     me: Option<String>,
 }
@@ -115,6 +118,9 @@ impl Workspace {
             if let Some(wake) = &step.wake {
                 next.held = Some(crate::pr::wake_message(wake, &next));
             }
+            if step.settle.is_some() {
+                self.pr_watch.settling.insert(id);
+            }
             if step.snooze_ended || step.wake.is_some() {
                 self.wake(session, cx);
             }
@@ -127,12 +133,43 @@ impl Workspace {
             };
             window
                 .update(cx, |_, window, cx| {
-                    this.update(cx, |this, cx| this.send_held(&session, window, cx))
+                    this.update(cx, |this, cx| this.after_read(&session, window, cx))
                 })
                 .ok();
         })
         .detach();
         self.read_next(cx);
+    }
+
+    /// What a read leaves to do once the window is at hand: a held wake and a settled pull request.
+    fn after_read(
+        &mut self,
+        session: &Entity<ChatSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_held(session, window, cx);
+        self.settle(session, window, cx);
+    }
+
+    /// A merged or closed pull request moves its session to Done, at once or at the turn end when
+    /// it works or waits on the user. Once: Undo or a new message is not undone by the next turn.
+    pub(crate) fn settle(
+        &mut self,
+        session: &Entity<ChatSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = session.entity_id();
+        if !self.pr_watch.settling.contains(&id) {
+            return;
+        }
+        if !self.sessions.contains(session) {
+            self.pr_watch.settling.remove(&id);
+        } else if Self::can_be_done(session.read(cx)) {
+            self.pr_watch.settling.remove(&id);
+            self.mark_done(session, window, cx);
+        }
     }
 
     /// Sends the wake the record holds as soon as the session can take a prompt (idle; an
@@ -581,5 +618,72 @@ mod tests {
         advance(cx, 10);
         wait_wakes(&sessions[0], 1, cx);
         assert_eq!(reads(&dir), 1, "at the first read");
+    }
+
+    /// The fake `gh` now answers that the pull request is `state` ("MERGED" or "CLOSED").
+    #[cfg(unix)]
+    fn settled(dir: &std::path::Path, state: &str) {
+        let view = format!(
+            r#"{{"number":12,"url":"https://github.com/o/r/pull/12","title":"Retry","state":"{state}","headRefName":"feat/x","baseRefName":"main","headRefOid":"abc","mergeable":"UNKNOWN","reviewDecision":"","statusCheckRollup":[],"reviews":[],"comments":[]}}"#
+        );
+        crate::pr::tests::answer(dir, "pr_view", &view, "", 0);
+    }
+
+    #[cfg(unix)]
+    fn settle_case(state: &str, subtitle: &str, cx: &mut TestAppContext) {
+        use crate::lifecycle::Lifecycle;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, path) = (tmp.path().join("gh"), state_of(1, tmp.path()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workspace, sessions, cx) = watching(1, &dir, &path, cx);
+        settled(&dir, state);
+        workspace.update(cx, |w, cx| w.set_pr(&sessions[0], Some(at_head()), cx));
+        advance(cx, 10);
+        let (lifecycle, pr) =
+            sessions[0].read_with(cx, |s, _| (s.model.lifecycle, s.pr.clone().unwrap()));
+        assert_eq!(lifecycle, Lifecycle::Done);
+        assert!(!pr.watching, "the watch stopped");
+        assert_eq!(crate::pr::row(&pr).subtitle, subtitle);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_merge_marks_done_with_merged_in(cx: &mut TestAppContext) {
+        settle_case("MERGED", "Merged in #12", cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_close_marks_done_with_closed(cx: &mut TestAppContext) {
+        settle_case("CLOSED", "Closed #12", cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_merge_during_a_turn_waits_for_it(cx: &mut TestAppContext) {
+        use crate::chat::TurnState;
+        use crate::lifecycle::Lifecycle;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, path) = (tmp.path().join("gh"), state_of(1, tmp.path()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workspace, sessions, cx) = watching(1, &dir, &path, cx);
+        settled(&dir, "MERGED");
+        crate::workspace::tests::wait_until(cx, "the load", |cx| {
+            sessions[0].read_with(cx, |s, _| !s.unloaded && s.can_send_comments())
+        });
+        sessions[0].update(cx, |s, _| s.model.state = TurnState::Working);
+        workspace.update(cx, |w, cx| w.set_pr(&sessions[0], Some(at_head()), cx));
+        advance(cx, 10);
+        let lifecycle =
+            |cx: &gpui_kit::VisualTestContext| sessions[0].read_with(cx, |s, _| s.model.lifecycle);
+        assert_ne!(lifecycle(cx), Lifecycle::Done, "not during the turn");
+        assert_eq!(
+            sessions[0].read_with(cx, |s, _| s.pr.clone().unwrap().state),
+            wai_settings::PrState::Merged
+        );
+        sessions[0].update(cx, |s, cx| {
+            s.handle_turn_ended(&wai_agent::StopReason::EndTurn, cx)
+        });
+        assert_eq!(lifecycle(cx), Lifecycle::Done, "done when the turn ends");
     }
 }

@@ -609,10 +609,10 @@ impl SourceControl {
                 .ok()
                 .flatten();
             // The workspace updates this Source Control while linking, so it runs after the update.
-            if let Some((owner, pr)) = linked {
-                if let Some(owner) = owner.upgrade() {
-                    owner.update(cx, |w, cx| w.link_pr(&sc, pr, cx));
-                }
+            if let Some((owner, pr)) = linked
+                && let Some(owner) = owner.upgrade()
+            {
+                owner.update(cx, |w, cx| w.link_pr(&sc, pr, cx));
             }
         })
         .detach();

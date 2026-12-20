@@ -1711,6 +1711,7 @@ impl Workspace {
                 }
                 ChatEvent::TurnEnded(_) => {
                     this.send_held(session, window, cx);
+                    this.settle(session, window, cx);
                     if let Some(sc) = session.read(cx).source_control.clone() {
                         sc.update(cx, |sc, cx| sc.refresh(cx));
                     }
