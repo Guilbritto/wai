@@ -1719,6 +1719,86 @@ pub(crate) mod tests {
         assert!(matches!(first, Some(ChatItem::User { text }) if text == "from the extension"));
     }
 
+    fn running_pr(number: u64) -> wai_settings::PullRequest {
+        wai_settings::PullRequest {
+            number,
+            url: format!("https://github.com/o/r/pull/{number}"),
+            title: "Add a thing".into(),
+            watching: true,
+            checks: vec![wai_settings::Check {
+                name: "build".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// R-03 PR-52: `sessions/list` carries the session's pull request.
+    #[gpui_kit::test]
+    fn cpr_sessions_list_holds_pr(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let manifest = "id = \"driver\"\nname = \"Driver\"\nversion = \"1.0.0\"\napi = \"1.26\"\n\
+            permissions = [\"process\", \"sessions:read\"]\n\
+            [process]\ncommand = \"bin/run\"\n";
+        install(tmp.path(), &config, manifest, "--call sessions/list", "");
+        let (workspace, cx) = open(cx, fake_settings(""));
+        cx.executor().allow_parking();
+        let session = start_now(&workspace, cx);
+        session.update(cx, |s, cx| s.set_pr(Some(running_pr(42)), cx));
+        cx.run_until_parked();
+        workspace.update(cx, |w, cx| {
+            w.user_dir = config.clone();
+            w.start_extensions(cx);
+        });
+        let log = log_path(tmp.path(), "driver");
+        assert_eq!(
+            reply(&log, 1, cx)["result"][0]["pr"],
+            json!({"number": 42, "url": "https://github.com/o/r/pull/42", "title": "Add a thing",
+                "state": "open", "checks": "running", "review": "none", "conflict": false,
+                "watching": true})
+        );
+    }
+
+    /// R-03 PR-52: `event/session_pr` goes out when what an extension sees changes, not on
+    /// every save of the record.
+    #[gpui_kit::test]
+    fn cpr_session_pr_event_on_change(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let (workspace, cx) = workspace_at(&config, fake_settings(""), cx);
+        let session = start_now(&workspace, cx);
+        let count = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| {
+                w.ext_host
+                    .read(cx)
+                    .sent
+                    .borrow()
+                    .iter()
+                    .filter(|e| matches!(e, HostEvent::SessionPr { .. }))
+                    .count()
+            })
+        };
+        assert_eq!(count(cx), 0);
+        session.update(cx, |s, cx| s.set_pr(Some(running_pr(42)), cx));
+        cx.run_until_parked();
+        assert_eq!(count(cx), 1);
+        session.update(cx, |s, cx| {
+            let mut pr = running_pr(42);
+            pr.seen_items = vec!["review-1".into()];
+            s.set_pr(Some(pr), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(count(cx), 1, "an unrelated field sends nothing");
+        session.update(cx, |s, cx| {
+            let mut pr = running_pr(42);
+            pr.checks[0].status = wai_settings::CheckStatus::Failed;
+            s.set_pr(Some(pr), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(count(cx), 2, "a checks change sends");
+    }
+
     /// R51 host → ext: session states and ended turns reach only an extension granted
     /// `sessions:read`; saved files reach every one.
     #[gpui_kit::test]

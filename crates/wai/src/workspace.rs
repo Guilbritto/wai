@@ -500,7 +500,7 @@ fn session_state_event(s: &ChatSession) -> HostEvent {
         state: state_name(s.status()).into(),
         lifecycle: lifecycle::name(&s.model.lifecycle).into(),
         snoozed_until: match s.model.lifecycle {
-            Lifecycle::Snoozed { until, .. } => Some(until),
+            Lifecycle::Snoozed { until, .. } if until != i64::MAX => Some(until),
             _ => None,
         },
     }
@@ -1750,7 +1750,25 @@ impl Workspace {
                     return cx.notify();
                 }
                 ChatEvent::ItemsChanged(ix) => return this.feed_session(session, *ix, cx),
-                ChatEvent::CommentsChanged | ChatEvent::PrChanged => return this.save_state(cx),
+                ChatEvent::PrChanged => {
+                    let s = session.read(cx);
+                    let (id, now) = (session.entity_id(), s.pr.as_ref().map(crate::pr::ext_json));
+                    let before = this.pr_watch.told.get(&id);
+                    if now.as_ref() != before {
+                        let event = HostEvent::SessionPr {
+                            agent: s.agent.clone(),
+                            session: s.id.clone(),
+                            pr: now.clone().unwrap_or_default(),
+                        };
+                        this.ext_host.read(cx).broadcast(event);
+                        match now {
+                            Some(now) => this.pr_watch.told.insert(id, now),
+                            None => this.pr_watch.told.remove(&id),
+                        };
+                    }
+                    return this.save_state(cx);
+                }
+                ChatEvent::CommentsChanged => return this.save_state(cx),
                 ChatEvent::PermissionAsked(_)
                 | ChatEvent::PermissionAnswered { .. }
                 | ChatEvent::QuestionAsked(_)
@@ -2418,7 +2436,7 @@ impl Workspace {
     }
 
     /// `sessions/list`: one entry per open session.
-    fn listed_sessions(&self, cx: &gpui_kit::App) -> Vec<serde_json::Value> {
+    pub(crate) fn listed_sessions(&self, cx: &gpui_kit::App) -> Vec<serde_json::Value> {
         (self.sessions.iter())
             .map(|session| {
                 let hidden = self.is_hidden(session);
@@ -2431,8 +2449,14 @@ impl Workspace {
                     "hidden": hidden,
                     "lifecycle": lifecycle::name(&s.model.lifecycle),
                 });
-                if let Lifecycle::Snoozed { until, .. } = s.model.lifecycle {
+                // Until Checks Finish has no time: `pr.checks` says what it waits on.
+                if let Lifecycle::Snoozed { until, .. } = s.model.lifecycle
+                    && until != i64::MAX
+                {
                     entry["snoozed_until"] = json!(until);
+                }
+                if let Some(pr) = &s.pr {
+                    entry["pr"] = crate::pr::ext_json(pr);
                 }
                 entry
             })

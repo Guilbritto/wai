@@ -608,6 +608,35 @@ pub(crate) fn row(pr: &PullRequest) -> RowPr {
     }
 }
 
+/// The pull request as extensions read it (`sessions/list`, `event/session_pr`, API 1.26).
+pub(crate) fn ext_json(pr: &PullRequest) -> serde_json::Value {
+    let has = |s: CheckStatus| pr.checks.iter().any(|c| c.status == s);
+    let checks = match () {
+        _ if has(CheckStatus::Failed) => "failed",
+        _ if has(CheckStatus::Running) => "running",
+        _ if pr.checks.is_empty() => "none",
+        _ => "passed",
+    };
+    serde_json::json!({
+        "number": pr.number,
+        "url": pr.url,
+        "title": pr.title,
+        "state": match pr.state {
+            PrState::Open => "open",
+            PrState::Merged => "merged",
+            PrState::Closed => "closed",
+        },
+        "checks": checks,
+        "review": match pr.review {
+            PrReview::None => "none",
+            PrReview::Approved => "approved",
+            PrReview::ChangesRequested { .. } => "changes_requested",
+        },
+        "conflict": pr.conflict,
+        "watching": pr.watching,
+    })
+}
+
 /// Creating the pull request: the title and body come from the agent or from `gh` itself.
 const CREATE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Reading it over the network.

@@ -4,7 +4,7 @@ An extension is a folder with a `wai-extension.toml` manifest. It can be manifes
 
 Users install an extension from a folder, from a git URL, or from the Extensions page's **Available** list, which downloads a prebuilt package from an index. Anyone can publish one: see [Publishing](#publishing).
 
-This guide describes API version 1.25 (protocol 1), as implemented by the latest wai release. The [first-party extensions](../extensions) are working references:
+This guide describes API version 1.26 (protocol 1), as implemented by the latest wai release. The [first-party extensions](../extensions) are working references:
 - `wai-navegador` is manifest-only;
 - `wai-rotinas` and `wai-familiar` are written in Go; `wai-familiar` shows a pet in a dock at the sidebar's foot (API 1.9) and speaks in a `bubble` (API 1.8) that opens the PR it talks about (API 1.12).
 
@@ -128,7 +128,7 @@ Calls in both directions are checked against what the user **granted** at instal
 | Permission | What it allows |
 |---|---|
 | `process` | Run `[process]`. Also required to contribute `agents` and `mcp_servers`, which run code |
-| `sessions:read` | `sessions/list`. Receive `event/session_state`, `event/turn_ended` and `event/session_focused` |
+| `sessions:read` | `sessions/list`. Receive `event/session_state`, `event/session_pr` (API 1.26), `event/turn_ended` and `event/session_focused` |
 | `sessions:content` | `sessions/read`. Receive `event/session_update`, `event/permission_requested`, `event/permission_resolved`, `event/question_requested` and `event/question_resolved`: what the user and the agents write. Shown as *Read your sessions' conversations*. It does not include `sessions:read`. API 1.10 |
 | `sessions:control` | `sessions/open`, `sessions/prompt`, and (API 1.10) `sessions/cancel`, `permission/answer` and `question/answer`, and (API 1.11) `sessions/show`, and (API 1.16) `sessions/close`, and (API 1.22) `sessions/hide`. It does not include `sessions:read` |
 | `mentions` | `mentions/set`, and receive `mention/message`. Shown as *Be mentioned with @ in the prompt box*. API 1.13 |
@@ -208,13 +208,14 @@ When an enabled extension with `[process]` and the `process` permission starts (
 
 | Method | Kind | Params | Notes |
 |---|---|---|---|
-| `initialize` | request, id `0` | `{"protocol": 1, "api": "1.25", "wai_version": "1.2.3", "ext_id", "granted": [permissions], "project": "<folder>", "ext_dir": "<folder>", "data_dir": "<folder>", "settings": {"<key>": "<value>"}}` | Answer within **10 s** with any result (`{}` is fine), or the extension is marked `Failed`. An error answer also fails it (`initialize failed: <message>`). `settings` (API 1.20) holds the user's values for your `contributes.settings`, secrets included; unset keys are absent |
+| `initialize` | request, id `0` | `{"protocol": 1, "api": "1.26", "wai_version": "1.2.3", "ext_id", "granted": [permissions], "project": "<folder>", "ext_dir": "<folder>", "data_dir": "<folder>", "settings": {"<key>": "<value>"}}` | Answer within **10 s** with any result (`{}` is fine), or the extension is marked `Failed`. An error answer also fails it (`initialize failed: <message>`). `settings` (API 1.20) holds the user's values for your `contributes.settings`, secrets included; unset keys are absent |
 | `event/settings_changed` | notification | `{"settings": {"<key>": "<value>"}}` | API 1.20. The user changed one of your settings; `settings` is all of them, as in `initialize`. Needs no permission |
 | `command/run` | request | `{"id": "<command id>"}` | The user ran one of your commands without `prompt` from the palette. wai ignores the answer |
 | `panel/action` | request | `{"panel": "<panel id>", "action_id": "<id>", "values": {…}}` | A list item, card, table row, button or menu item was clicked (a button or menu item with a `confirm` only after the user confirms), or a `switch` changed. `action_id` is its `id`. `values` has every form field in the panel by id: inputs and paths as strings, selects as the chosen option (or `null`), checkboxes as booleans. Needs `panels`. A `bubble` sends one when it is gone: `action_id` is its `id`, and `values` is `{"bubble": "click"}` or `{"bubble": "timeout"}`. A `drawer` sends one when the user closes it: `action_id` is its `id` (API 1.17) |
 | `panel/key` | notification | `{"panel": "<panel id>", "scene": "<scene id>", "key": "<key name>", "repeat": bool}` | API 1.14. A key pressed while a `scene` in the panel has the keyboard focus (the user clicked it). `key` is wai's name for the key: `up`, `down`, `left`, `right`, letters in lower case, `space`, `enter`, `escape`, and so on; `repeat` is true while the key is held. Keys with ⌘ or Ctrl are never sent: they stay shortcuts. There is no answer; wai drops it when its queue to you is full. Needs `panels` |
 | `item/action` | request | `{"item": "<item id>"}` | The user clicked one of your bar items. wai ignores the answer. The usual reply is a `panel/open` or a `sessions/open`. Needs `bar` |
 | `event/session_state` | notification | `{"agent", "session", "state", "lifecycle", "snoozed_until"}` | `state` is `idle`, `working`, `needs_you` or `error`. `lifecycle` (API 1.25) is `active`, `snoozed` or `done`; `snoozed_until` (Unix seconds) is present only while `snoozed`. Sent again when the lifecycle changes. Needs `sessions:read` |
+| `event/session_pr` | notification | `{"agent", "session", "pr"}` | `pr` has the shape of `sessions/list`'s `pr`, or is `{}` when the session no longer has a pull request. Sent when its state, checks, review, conflict or watching change. API 1.26. Needs `sessions:read` |
 | `event/turn_ended` | notification | `{"agent", "session", "reason"}` | `reason` is `end_turn`, `cancelled`, `max_tokens`, `refusal`, or the agent's own. Needs `sessions:read` |
 | `event/file_saved` | notification | `{"path": "<absolute path>"}` | The user saved a file in wai |
 | `event/session_focused` | notification | `{"agent", "session"}` | The focused pane's session, the one whose prompt box shows your prompt panels; both `null` when the focused pane is not a session (a draft, a file, a panel) or the main area is closed. Sent when it changes, and once after `initialize` when wai knows it. API 1.6. Needs `sessions:read` |
@@ -227,13 +228,13 @@ When an enabled extension with `[process]` and the `process` permission starts (
 | `mention/message` | request | `{"id", "text", "agent", "session"}` | The user sent a prompt starting with your mention; `text` is the rest, trimmed, never empty; `agent`/`session` are the prompt box's session, `null` on a new-session draft; wai ignores the answer. Needs `mentions`. API 1.13 |
 
 - Paths are absolute, and on Windows they never carry the `\\?\` prefix.
-- Answer `initialize` before anything else. API 1.1 to 1.25 only add fields and methods; ignore the ones you do not know.
+- Answer `initialize` before anything else. API 1.1 to 1.26 only add fields and methods; ignore the ones you do not know.
 
 ### Extension → host
 
 | Method | Needs | Params | Result |
 |---|---|---|---|
-| `sessions/list` | `sessions:read` | none | `[{"agent", "session", "title" (string or null), "state", "hidden" (bool, API 1.16), "lifecycle" (API 1.25), "snoozed_until" (Unix seconds, only while snoozed, API 1.25)}]`, one per open session, hidden ones included |
+| `sessions/list` | `sessions:read` | none | `[{"agent", "session", "title" (string or null), "state", "hidden" (bool, API 1.16), "lifecycle" (API 1.25), "snoozed_until" (Unix seconds, only while snoozed, API 1.25), "pr" (API 1.26, only when the session has a pull request: `{"number", "url", "title", "state" (`open`, `merged` or `closed`), "checks" (`none`, `running`, `passed` or `failed`), "review" (`none`, `approved` or `changes_requested`), "conflict" (bool), "watching" (bool)}`)}]`, one per open session, hidden ones included |
 | `sessions/open` | `sessions:control` | `{"agent"?: string, "prompt"?: string, "send"?: bool, "background"?: bool}` | `{"agent", "session"}` once the session has started. A `background` session is hidden (API 1.16) |
 | `sessions/prompt` | `sessions:control` | `{"agent", "session", "text"}` | `null` at once |
 | `sessions/show` | `sessions:control` | `{"agent", "session"}` | `null` once shown. API 1.11 |

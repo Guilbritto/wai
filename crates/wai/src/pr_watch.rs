@@ -27,6 +27,8 @@ pub(crate) struct Watch {
     settling: std::collections::HashSet<EntityId>,
     /// The login `gh` is signed in as, asked once.
     me: Option<String>,
+    /// What extensions were last told of each session's pull request (`event/session_pr`).
+    pub(crate) told: HashMap<EntityId, serde_json::Value>,
 }
 
 type Fetched = Result<(String, crate::pr::Read), String>;

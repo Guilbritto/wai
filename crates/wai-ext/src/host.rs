@@ -193,6 +193,12 @@ pub enum HostEvent {
         /// Unix seconds; only while snoozed.
         snoozed_until: Option<i64>,
     },
+    /// The session's pull request changed (`null` once it has none), API 1.26.
+    SessionPr {
+        agent: String,
+        session: String,
+        pr: Value,
+    },
     TurnEnded {
         agent: String,
         session: String,
@@ -270,6 +276,11 @@ impl HostEvent {
                 }
                 ("event/session_state", params, read)
             }
+            Self::SessionPr { agent, session, pr } => (
+                "event/session_pr",
+                json!({"agent": agent, "session": session, "pr": pr}),
+                read,
+            ),
             Self::TurnEnded {
                 agent,
                 session,

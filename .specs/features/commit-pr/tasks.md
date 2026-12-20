@@ -914,9 +914,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `ext_host::tests::cpr_sessions_list_holds_pr` and `cpr_session_pr_event_on_change` pass, and `Run ext` passes `cpr_api_is_1_26_and_documented`
-- [ ] Gate check passes: `Run wai` and `Run ext`, then the `**Build**` line (end of Phase 8)
-- [ ] Test count: 199 `cpr_` tests pass in `wai`, 1 in `wai-ext` (no silent deletions; `api_is_1_25` is renamed, not dropped)
+- [x] `ext_host::tests::cpr_sessions_list_holds_pr` and `cpr_session_pr_event_on_change` pass, and `Run ext` passes `cpr_api_is_1_26_and_documented`
+- [x] Gate check passes: `Run wai` and `Run ext`, then the `**Build**` line (end of Phase 8)
+- [x] Test count: 199 `cpr_` tests pass in `wai`, 1 in `wai-ext` (no silent deletions; `api_is_1_25` is renamed, not dropped)
 
 **Tests**: integration
 **Gate**: build
