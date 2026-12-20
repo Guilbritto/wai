@@ -170,9 +170,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `source_control::rules::tests::cpr_parse_reads_branch_upstream_ahead_and_behind`, `cpr_parse_reads_a_detached_head`, `cpr_parse_reads_each_status_letter`, `cpr_parse_puts_a_file_with_both_changes_in_both_groups`, `cpr_parse_counts_lines_per_group` and `cpr_parse_keeps_paths_with_spaces_and_accents` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 9 `cpr_` tests pass (no silent deletions)
+- [x] `source_control::rules::tests::cpr_parse_reads_branch_upstream_ahead_and_behind`, `cpr_parse_reads_a_detached_head`, `cpr_parse_reads_each_status_letter`, `cpr_parse_puts_a_file_with_both_changes_in_both_groups`, `cpr_parse_counts_lines_per_group` and `cpr_parse_keeps_paths_with_spaces_and_accents` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 9 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
