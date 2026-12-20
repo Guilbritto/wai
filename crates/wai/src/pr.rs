@@ -1493,6 +1493,7 @@ pub(crate) mod tests {
         let script = format!(
             "#!/bin/sh\nd='{d}'\nbody=$(cat)\necho \"$* [$GH_PROMPT_DISABLED] stdin=${{#body}}\" >> \"$d/log\"\n\
              printf %s \"$body\" > \"$d/stdin\"\n\
+             if [ -f \"$d/delay\" ]; then echo s >> \"$d/span\"; sleep $(cat \"$d/delay\"); echo e >> \"$d/span\"; fi\n\
              case \"$1 $2\" in \"pr create\") k=pr_create;; \"pr view\") k=pr_view;; \"api user\") k=api_user;; *) k=api;; esac\n\
              [ -f \"$d/$k.err\" ] && cat \"$d/$k.err\" >&2\n[ -f \"$d/$k.out\" ] && cat \"$d/$k.out\"\n\
              [ -f \"$d/$k.code\" ] && exit $(cat \"$d/$k.code\")\nexit 0\n",

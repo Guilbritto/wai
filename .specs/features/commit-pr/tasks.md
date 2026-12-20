@@ -773,9 +773,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `pr_watch::tests::cpr_first_read_within_10s_then_every_2_minutes`, `cpr_reads_run_one_at_a_time`, `cpr_watch_resumes_after_relaunch` and `cpr_archive_stops_the_watch` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 175 `cpr_` tests pass (no silent deletions)
+- [x] `pr_watch::tests::cpr_first_read_within_10s_then_every_2_minutes`, `cpr_reads_run_one_at_a_time`, `cpr_watch_resumes_after_relaunch` and `cpr_archive_stops_the_watch` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 175 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

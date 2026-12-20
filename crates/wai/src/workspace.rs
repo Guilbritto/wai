@@ -341,6 +341,8 @@ pub struct Workspace {
     pub(crate) claude_program: Option<PathBuf>,
     /// The `gh` that creates and reads pull requests; none when PATH has no such program.
     pub(crate) gh: Option<PathBuf>,
+    /// The pull request watch's schedule (`pr_watch`).
+    pub(crate) pr_watch: crate::pr_watch::Watch,
     pub registry: Entity<AgentRegistry>,
     /// Every open session, shown in a pane or not, in the order they opened.
     pub sessions: Vec<Entity<ChatSession>>,
@@ -652,6 +654,7 @@ impl Workspace {
         );
         // Every pane change notifies: a session it hid closes its drawer.
         let drawers = cx.observe_self(|this, cx| this.close_hidden_drawers(cx));
+        Self::watch_loop(cx);
         // A snoozed session wakes within WAKE_EVERY of its time, by the wall clock.
         cx.spawn(async move |this, cx| {
             loop {
@@ -677,6 +680,7 @@ impl Workspace {
             rate_wake: None,
             claude_program: None,
             gh: wai_settings::find_program(Path::new("gh")),
+            pr_watch: Default::default(),
             registry,
             agents,
             agents_right: true,
