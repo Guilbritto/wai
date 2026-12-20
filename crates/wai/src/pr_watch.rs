@@ -213,15 +213,20 @@ impl Workspace {
         let Some(pr) = session.read(cx).pr.clone() else {
             return;
         };
+        let until_checks = pr.until_checks;
         let next = match pr.watching {
             true => PullRequest {
                 watching: false,
                 stopped: None,
+                until_checks: false,
                 ..pr
             },
             false => crate::pr::restart(&pr),
         };
         self.set_pr(session, Some(next), cx);
+        if until_checks {
+            self.wake(session, cx);
+        }
     }
 
     /// Sets the session's pull request and saves the state.
@@ -618,6 +623,71 @@ mod tests {
         advance(cx, 10);
         wait_wakes(&sessions[0], 1, cx);
         assert_eq!(reads(&dir), 1, "at the first read");
+    }
+
+    /// The fake `gh` now answers with `test` still running on head "abc".
+    #[cfg(unix)]
+    fn running(dir: &std::path::Path) {
+        let view = r#"{"number":12,"url":"https://github.com/o/r/pull/12","title":"Retry","state":"OPEN","headRefName":"feat/x","baseRefName":"main","headRefOid":"abc","mergeable":"MERGEABLE","reviewDecision":"","statusCheckRollup":[{"__typename":"CheckRun","name":"test","status":"IN_PROGRESS","conclusion":"","startedAt":"2026-12-20T10:00:00Z","completedAt":"","detailsUrl":"https://x/t"}],"reviews":[],"comments":[]}"#;
+        crate::pr::tests::answer(dir, "pr_view", view, "", 0);
+    }
+
+    /// A session snoozed until checks finish on a watched pull request.
+    #[cfg(unix)]
+    fn snooze_on_checks(
+        workspace: &gpui_kit::Entity<Workspace>,
+        session: &gpui_kit::Entity<crate::chat::ChatSession>,
+        cx: &mut gpui_kit::VisualTestContext,
+    ) {
+        let pr = PullRequest {
+            checks: vec![wai_settings::Check {
+                name: "test".into(),
+                status: wai_settings::CheckStatus::Running,
+                started: None,
+                finished: None,
+                link: String::new(),
+            }],
+            ..at_head()
+        };
+        workspace.update(cx, |w, cx| w.set_pr(session, Some(pr), cx));
+        workspace.update(cx, |w, cx| w.snooze_until_checks(session, cx));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_until_checks_ends_when_checks_finish(cx: &mut TestAppContext) {
+        use crate::lifecycle::Lifecycle;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, state) = (tmp.path().join("gh"), state_of(1, tmp.path()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workspace, sessions, cx) = watching(1, &dir, &state, cx);
+        running(&dir);
+        snooze_on_checks(&workspace, &sessions[0], cx);
+        advance(cx, 10);
+        let l = sessions[0].read_with(cx, |s, _| s.model.lifecycle);
+        assert!(matches!(l, Lifecycle::Snoozed { .. }), "a check still runs");
+        // The check finished.
+        let _ = watch_gh(&dir);
+        advance(cx, 130);
+        let (l, pr) = sessions[0].read_with(cx, |s, _| (s.model.lifecycle, s.pr.clone().unwrap()));
+        assert_eq!(l, Lifecycle::Active);
+        assert!(!pr.until_checks && pr.watching);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_stopping_the_watch_ends_until_checks(cx: &mut TestAppContext) {
+        use crate::lifecycle::Lifecycle;
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, state) = (tmp.path().join("gh"), state_of(1, tmp.path()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (workspace, sessions, cx) = watching(1, &dir, &state, cx);
+        running(&dir);
+        snooze_on_checks(&workspace, &sessions[0], cx);
+        workspace.update(cx, |w, cx| w.toggle_watch(&sessions[0], cx));
+        let (l, pr) = sessions[0].read_with(cx, |s, _| (s.model.lifecycle, s.pr.clone().unwrap()));
+        assert_eq!(l, Lifecycle::Active);
+        assert!(!pr.until_checks && !pr.watching);
     }
 
     /// The fake `gh` now answers that the pull request is `state` ("MERGED" or "CLOSED").

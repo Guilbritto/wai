@@ -979,7 +979,10 @@ impl ChatSession {
         let Lifecycle::Snoozed { until, .. } = self.model.lifecycle else {
             return None;
         };
-        let said = lifecycle::banner(until, chrono::Local::now());
+        let said = match until {
+            i64::MAX => "Snoozed until its checks finish.".to_string(),
+            until => lifecycle::banner(until, chrono::Local::now()),
+        };
         let early = "Wakes early on an approval, a question or an error.";
         let session = cx.entity();
         let owner = self.owner.as_ref().and_then(|o| o.upgrade());
@@ -990,7 +993,13 @@ impl ChatSession {
                 .map(|b| campo::button(b, cx))
                 .dropdown_menu(move |menu, _, cx| {
                     crate::sidebar::track_menu(None, cx);
-                    crate::sidebar::snooze_menu(menu, &workspace, &session, crate::sidebar::now())
+                    crate::sidebar::snooze_menu(
+                        menu,
+                        &workspace,
+                        &session,
+                        crate::sidebar::now(),
+                        cx,
+                    )
                 })
         });
         Some(

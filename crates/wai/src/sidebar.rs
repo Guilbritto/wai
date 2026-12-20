@@ -21,7 +21,7 @@ use gpui_kit::*;
 use wai_agent::SessionSummary;
 use wai_ext::PanelLocation;
 pub use wai_settings::canonical;
-use wai_settings::{SessionGroup, WorkArea};
+use wai_settings::{CheckStatus, SessionGroup, WorkArea};
 
 use crate::agents::AgentStatus;
 use crate::app::{FilterSessions, NewSession, ToggleAgents, ToggleDone, ToggleSidebar};
@@ -2214,7 +2214,7 @@ impl Workspace {
                 "Snooze",
                 window,
                 cx,
-                move |menu, _, _| snooze_menu(menu, &workspace, &session, now()),
+                move |menu, _, cx| snooze_menu(menu, &workspace, &session, now(), cx),
             )
         };
         let menu = menu
@@ -2914,13 +2914,38 @@ fn timed_item(name: &'static str, time: Option<&'static str>) -> PopupMenuItem {
     })
 }
 
+/// "Until Checks Finish": disabled, with `why` as its tooltip, when it cannot apply.
+fn until_checks_item(why: Option<&'static str>) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        h_flex()
+            .id("Until Checks Finish")
+            .test_support()
+            .role(Role::MenuItem)
+            .aria_label("Until Checks Finish")
+            .flex_1()
+            .when_some(why, |el, why| {
+                el.aria_description(why)
+                    .tooltip(move |window, cx| Tooltip::new(why).build(window, cx))
+            })
+            .child("Until Checks Finish")
+    })
+}
+
 /// The Snooze submenu: the presets, then Custom… (the banner reuses it).
 pub(crate) fn snooze_menu(
     menu: PopupMenu,
     workspace: &Entity<Workspace>,
     session: &Entity<ChatSession>,
     now: chrono::DateTime<chrono::Local>,
+    cx: &App,
 ) -> PopupMenu {
+    let why = match &session.read(cx).pr {
+        None => Some("Needs a pull request"),
+        Some(pr) if !pr.checks.iter().any(|c| c.status == CheckStatus::Running) => {
+            Some("No checks running")
+        }
+        Some(_) => None,
+    };
     let menu = snooze_presets(now)
         .into_iter()
         .fold(menu, |menu, (preset, name, time, ahead)| {
@@ -2936,8 +2961,20 @@ pub(crate) fn snooze_menu(
                     })
                     .disabled(!ahead),
             )
-        })
-        .separator();
+        });
+    let menu = {
+        let (session, workspace) = (session.clone(), workspace.downgrade());
+        menu.item(
+            until_checks_item(why)
+                .on_click(move |_, _, cx| {
+                    workspace
+                        .update(cx, |w, cx| w.snooze_until_checks(&session, cx))
+                        .ok();
+                })
+                .disabled(why.is_some()),
+        )
+        .separator()
+    };
     let session = session.clone();
     let workspace = workspace.downgrade();
     menu.item(timed_item("Custom…", None).on_click(move |_, window, cx| {
@@ -5232,10 +5269,10 @@ pub(crate) mod tests {
                 "Until This Evening 18:00",
                 "Until Tomorrow 9:00",
                 "Until Monday 9:00",
+                "Until Checks Finish",
                 "Custom…"
             ]
         );
-        assert!(!names.iter().any(|n| n.contains("Checks")), "{names:?}");
     }
 
     #[gpui_kit::test]
@@ -5250,6 +5287,91 @@ pub(crate) mod tests {
             panic!("not snoozed");
         };
         assert!((before + 3600..=after + 3600).contains(&until), "{until}");
+    }
+
+    /// The tooltip of the Snooze submenu's "Until Checks Finish", with the submenu closed again.
+    fn until_checks_tip(cx: &mut VisualTestContext) -> Option<String> {
+        open_menu(open_row(0), cx);
+        click_entry("Snooze", cx);
+        let tip = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let items = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            (items.iter())
+                .filter(|i| i.label() == Some("Until Checks Finish"))
+                .find_map(|i| i.description().map(|d| d.to_string()))
+        });
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("escape");
+        tip
+    }
+
+    fn running_check() -> Vec<wai_settings::Check> {
+        vec![wai_settings::Check {
+            name: "ci".into(),
+            status: wai_settings::CheckStatus::Running,
+            started: None,
+            finished: None,
+            link: String::new(),
+        }]
+    }
+
+    #[gpui_kit::test]
+    fn cpr_snooze_menu_has_until_checks_finish(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        link_pr(&workspace, 0, 42, |p| p.checks = running_check(), cx);
+        open_menu(open_row(0), cx);
+        click_entry("Snooze", cx);
+        let names = menu_names(cx);
+        let at = |name: &str| names.iter().position(|n| n.starts_with(name)).unwrap();
+        assert!(at("Until Monday") < at("Until Checks Finish"), "{names:?}");
+        assert!(at("Until Checks Finish") < at("Custom…"), "{names:?}");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_until_checks_needs_a_pr(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        assert_eq!(
+            until_checks_tip(cx).as_deref(),
+            Some("Needs a pull request")
+        );
+        pick_snooze("Until Checks Finish", cx);
+        assert_eq!(
+            lifecycle_at(&workspace, 0, cx),
+            Lifecycle::Active,
+            "disabled"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn cpr_until_checks_needs_a_running_check(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        link_pr(&workspace, 0, 42, |_| {}, cx);
+        assert_eq!(until_checks_tip(cx).as_deref(), Some("No checks running"));
+        pick_snooze("Until Checks Finish", cx);
+        assert_eq!(
+            lifecycle_at(&workspace, 0, cx),
+            Lifecycle::Active,
+            "disabled"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("escape");
+        link_pr(&workspace, 0, 42, |p| p.checks = running_check(), cx);
+        assert_eq!(until_checks_tip(cx), None, "a running check enables it");
+    }
+
+    #[gpui_kit::test]
+    fn cpr_until_checks_snoozes_with_its_subtitle(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(1, cx);
+        link_pr(&workspace, 0, 42, |p| p.checks = running_check(), cx);
+        pick_snooze("Until Checks Finish", cx);
+        assert!(matches!(
+            lifecycle_at(&workspace, 0, cx),
+            Lifecycle::Snoozed { .. }
+        ));
+        assert_eq!(row_words(0, cx), "Until checks finish on #42");
+        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        assert!(session.read_with(cx, |s, _| s.pr.as_ref().unwrap().until_checks));
+        assert!(label("sec-snoozed", cx).is_some(), "listed in Snoozed");
     }
 
     /// Opens the row menu's Snooze submenu and picks `name`.

@@ -894,9 +894,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `sidebar::tests::cpr_snooze_menu_has_until_checks_finish`, `cpr_until_checks_needs_a_pr`, `cpr_until_checks_needs_a_running_check`, `cpr_until_checks_snoozes_with_its_subtitle`, `pr_watch::tests::cpr_until_checks_ends_when_checks_finish` and `cpr_stopping_the_watch_ends_until_checks` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 197 `cpr_` tests pass (no silent deletions)
+- [x] `sidebar::tests::cpr_snooze_menu_has_until_checks_finish`, `cpr_until_checks_needs_a_pr`, `cpr_until_checks_needs_a_running_check`, `cpr_until_checks_snoozes_with_its_subtitle`, `pr_watch::tests::cpr_until_checks_ends_when_checks_finish` and `cpr_stopping_the_watch_ends_until_checks` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 197 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

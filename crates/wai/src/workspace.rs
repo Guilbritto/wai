@@ -3000,6 +3000,28 @@ impl Workspace {
         });
     }
 
+    /// Until Checks Finish: snoozed with no time, ended by the watch's reads (`pr::step`). A
+    /// stopped watch starts again, or nothing would end it.
+    pub(crate) fn snooze_until_checks(
+        &mut self,
+        session: &Entity<ChatSession>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pr) = session.read(cx).pr.clone() else {
+            return;
+        };
+        let pr = match pr.watching {
+            true => pr,
+            false => crate::pr::restart(&pr),
+        };
+        self.snooze(session, i64::MAX, cx);
+        let next = wai_settings::PullRequest {
+            until_checks: true,
+            ..pr
+        };
+        self.set_pr(session, Some(next), cx);
+    }
+
     /// Custom…: a dialog with one date-and-time field (tomorrow 9:00 to start); Snooze applies
     /// the moment once it is a minute ahead, Cancel and Escape change nothing.
     pub(crate) fn custom_snooze(
@@ -3082,6 +3104,14 @@ impl Workspace {
     /// Makes `session` active again.
     pub(crate) fn wake(&mut self, session: &Entity<ChatSession>, cx: &mut Context<Self>) {
         session.update(cx, |s, cx| s.set_lifecycle(Lifecycle::Active, cx));
+        let ended = session.read(cx).pr.clone().filter(|p| p.until_checks);
+        if let Some(pr) = ended {
+            let next = wai_settings::PullRequest {
+                until_checks: false,
+                ..pr
+            };
+            self.set_pr(session, Some(next), cx);
+        }
     }
 
     /// Wakes every session whose snooze time has passed.
