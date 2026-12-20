@@ -1097,21 +1097,27 @@ impl ReviewPane {
         let side = |tab: Tab| {
             let shown = tab == self.tab;
             let tip = diff::disabled(tab, self.base.as_ref());
-            let label = match self.counts[slot(tab)] {
-                Some(n) if tip.is_none() => format!("{} {n}", diff::tab_label(tab, &default)),
-                _ => diff::tab_label(tab, &default),
+            let name = diff::tab_label(tab, &default);
+            let count = self.counts[slot(tab)].filter(|_| tip.is_none());
+            let label = match count {
+                Some(n) => format!("{name} {n}"),
+                None => name.clone(),
             };
             div()
                 .id(tab_id(tab))
-                .flex_1()
+                .min_w_0()
+                .px_4()
                 .h(px(22.))
                 .flex()
                 .items_center()
                 .justify_center()
+                .gap_1()
+                .whitespace_nowrap()
+                .overflow_hidden()
                 .rounded_full()
                 .text_size(fonts::ui(cx, 12.))
                 .role(Role::Tab)
-                .aria_label(label.clone())
+                .aria_label(label)
                 .aria_selected(shown)
                 .map(|el| match (&tip, shown) {
                     (Some(_), _) => el.text_color(off).opacity(0.5),
@@ -1126,19 +1132,31 @@ impl ReviewPane {
                     el.aria_description(tip.clone())
                         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                 })
-                .child(label)
+                .child(div().min_w_0().truncate().child(name))
+                .when_some(count, |el, n| {
+                    el.child(
+                        div()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(off)
+                            .child(n.to_string()),
+                    )
+                })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick(tab, cx)))
                 .test_support()
         };
-        h_flex()
-            .flex_none()
-            .mx_4()
-            .mb_2()
-            .p(px(2.))
-            .gap(px(2.))
-            .rounded_full()
-            .bg(track)
-            .children(TABS.map(side))
+        // The mockup's `.seg.is-auto`: three equal columns as wide as the widest tab,
+        // shrinking with a narrow pane, where the names get cut.
+        h_flex().flex_none().px_4().mb_2().child(
+            div()
+                .grid()
+                .grid_cols(TABS.len() as u16)
+                .min_w_0()
+                .p(px(2.))
+                .gap(px(2.))
+                .rounded_full()
+                .bg(track)
+                .children(TABS.map(side)),
+        )
     }
 }
 
@@ -1250,7 +1268,7 @@ mod tests {
     use gpui_kit::{TestAppContext, VisualTestContext};
     use wai_settings::Settings;
 
-    use super::{NO_SESSION, ReviewEvent, ReviewPane};
+    use super::{NO_SESSION, ReviewEvent, ReviewPane, TABS, tab_id};
     use crate::app;
     use crate::chat::ChatSession;
     use crate::git::tests::{git, repo_with};
@@ -1258,6 +1276,7 @@ mod tests {
     use crate::workspace::tests::click;
     use crate::workspace::tests::{review_sessions, wait_until};
     use gpui_kit::Entity;
+    use gpui_kit::px;
     use std::path::{Path, PathBuf};
 
     use super::diff::Item;
@@ -1357,6 +1376,51 @@ mod tests {
         see("Against main 3", cx);
         see("Uncommitted 2", cx);
         see("This Turn 0", cx);
+    }
+
+    #[gpui_kit::test]
+    fn rev_tabs_are_as_wide_as_the_widest_and_sit_left(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = feature_repo(tmp.path());
+        let (_workspace, _pane, _sessions, cx) = reviewing(1, &[&repo], cx);
+        see("Against main 3", cx);
+        let [turn, uncommitted, against] = TABS.map(|t| tab(tab_id(t), cx).bounds());
+        for other in [uncommitted, against] {
+            assert!((other.size.width - turn.size.width).abs() < px(0.5));
+        }
+        // Not stretched to the close button's column, and on the diff's left edge.
+        let (close, title) = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let title = window.find(("review-title", 0usize)).bounds();
+            (window.find("review-close").bounds(), title)
+        });
+        assert!(against.right() < close.left());
+        assert!((turn.left() - title.left()).abs() < px(24.));
+    }
+
+    #[gpui_kit::test]
+    fn rev_tabs_shrink_into_a_narrow_review(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repos: Vec<_> = ["a", "b", "c"]
+            .map(|name| feature_repo(&tmp.path().join(name)))
+            .into();
+        let (_workspace, _pane, _sessions, cx) =
+            reviewing(3, &[&repos[0], &repos[1], &repos[2]], cx);
+        see("Against main 3", cx);
+        let [turn, uncommitted, against] = TABS.map(|t| tab(tab_id(t), cx).bounds());
+        let close = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("review-close").bounds()
+        });
+        assert!(
+            against.right() <= close.right() + px(0.5),
+            "{against:?} {close:?}"
+        );
+        for other in [uncommitted, against] {
+            assert!((other.size.width - turn.size.width).abs() < px(0.5));
+        }
+        click("review-tab-against", cx);
+        assert_eq!(tab("review-tab-against", cx).selected(), Some(true));
     }
 
     #[gpui_kit::test]
