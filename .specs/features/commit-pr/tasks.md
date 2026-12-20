@@ -390,9 +390,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `pr::tests::cpr_first_read_wakes_nothing`, `cpr_new_failed_check_on_head_wakes`, `cpr_same_failed_check_wakes_once`, `cpr_failed_again_on_a_new_head_wakes_again`, `cpr_reviews_and_comments_by_others_wake_but_not_mine`, `cpr_turning_conflicted_wakes_once`, `cpr_several_findings_make_one_wake` and `cpr_saved_baseline_wakes_for_items_after_it` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
-- [ ] Test count: 82 `cpr_` tests pass (no silent deletions)
+- [x] `pr::tests::cpr_first_read_wakes_nothing`, `cpr_new_failed_check_on_head_wakes`, `cpr_same_failed_check_wakes_once`, `cpr_failed_again_on_a_new_head_wakes_again`, `cpr_reviews_and_comments_by_others_wake_but_not_mine`, `cpr_turning_conflicted_wakes_once`, `cpr_several_findings_make_one_wake` and `cpr_saved_baseline_wakes_for_items_after_it` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- cpr_`
+- [x] Test count: 82 `cpr_` tests pass (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

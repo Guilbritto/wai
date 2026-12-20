@@ -274,6 +274,77 @@ pub(crate) fn checks_line(pr: &PullRequest, now: i64) -> ChecksLine {
     line
 }
 
+/// What one read found that the agent should hear about.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Wake {
+    pub failed: Vec<Check>,
+    /// Checks that passed on the head, for "<N> other checks passed".
+    pub passed: usize,
+    pub conflict: bool,
+    pub items: Vec<Item>,
+}
+
+/// The watch's answer to one read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Step {
+    /// The record after the read.
+    pub record: PullRequest,
+    pub wake: Option<Wake>,
+    pub settle: Option<PrState>,
+    pub stop: bool,
+    /// An until-checks snooze ends.
+    pub snooze_ended: bool,
+}
+
+fn failed_key(sha: &str, check: &Check) -> String {
+    format!("{sha}/{}", check.name)
+}
+
+/// Applies one read to the watched record. The first read only records what is there.
+pub(crate) fn step(record: &PullRequest, read: &Read, me: &str) -> Step {
+    let mut r = record.clone();
+    let head_changed = r.baselined && r.head_sha != read.head_sha;
+    let conflict_on = r.baselined && read.conflict && !r.conflict;
+    let failed: Vec<Check> = (read.checks.iter())
+        .filter(|c| c.status == CheckStatus::Failed)
+        .filter(|c| !r.seen_failed.contains(&failed_key(&read.head_sha, c)))
+        .cloned()
+        .collect();
+    let fresh: Vec<&Item> = (read.items.iter())
+        .filter(|i| !r.seen_items.contains(&i.id))
+        .collect();
+    let items: Vec<Item> = (fresh.iter())
+        .filter(|i| i.author != me)
+        .map(|i| (*i).clone())
+        .collect();
+    r.seen_failed
+        .extend(failed.iter().map(|c| failed_key(&read.head_sha, c)));
+    r.seen_items.extend(fresh.iter().map(|i| i.id.clone()));
+    (r.number, r.url, r.title) = (read.number, read.url.clone(), read.title.clone());
+    (r.head, r.base, r.head_sha) = (read.head.clone(), read.base.clone(), read.head_sha.clone());
+    (r.state, r.checks, r.review) = (read.state, read.checks.clone(), read.review.clone());
+    r.conflict = read.conflict;
+    let wake =
+        (record.baselined && (!failed.is_empty() || conflict_on || !items.is_empty())).then(|| {
+            Wake {
+                passed: (read.checks.iter())
+                    .filter(|c| c.status == CheckStatus::Passed)
+                    .count(),
+                failed,
+                conflict: conflict_on,
+                items,
+            }
+        });
+    r.baselined = true;
+    Step {
+        record: r,
+        wake,
+        settle: None,
+        stop: false,
+        snooze_ended: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -483,5 +554,165 @@ mod tests {
         assert!(line.failed.is_empty() && line.conflict.is_none() && !line.spinner);
         p.state = PrState::Closed;
         assert_eq!(checks_line(&p, 10).summary.as_deref(), Some("Closed"));
+    }
+
+    fn read(head: &str, checks: Vec<Check>) -> Read {
+        Read {
+            number: 12,
+            url: "https://github.com/o/r/pull/12".into(),
+            title: "Retry".into(),
+            head: "feat/retry".into(),
+            base: "main".into(),
+            head_sha: head.into(),
+            state: PrState::Open,
+            checks,
+            review: PrReview::None,
+            conflict: false,
+            items: Vec::new(),
+        }
+    }
+
+    fn item(id: &str, author: &str, body: &str) -> Item {
+        Item {
+            id: id.into(),
+            author: author.into(),
+            body: body.into(),
+            file: None,
+            line: None,
+            changes: false,
+        }
+    }
+
+    fn failed(name: &str) -> Check {
+        c(name, CheckStatus::Failed, Some(100), Some(160))
+    }
+
+    /// A record whose first read is behind it.
+    fn watched() -> PullRequest {
+        let first = read(
+            "sha1",
+            vec![c("lint", CheckStatus::Passed, Some(1), Some(2))],
+        );
+        let record = PullRequest {
+            watching: true,
+            ..Default::default()
+        };
+        step(&record, &first, "me").record
+    }
+
+    #[test]
+    fn cpr_first_read_wakes_nothing() {
+        let mut first = read("sha1", vec![failed("build")]);
+        first.conflict = true;
+        first.items = vec![item("comment:1", "ana", "old")];
+        let record = PullRequest {
+            watching: true,
+            ..Default::default()
+        };
+        let out = step(&record, &first, "me");
+        assert_eq!(out.wake, None);
+        assert!(out.record.baselined);
+        assert_eq!(out.record.number, 12);
+        // What was there at the first read never wakes later.
+        let next = step(&out.record, &first, "me");
+        assert_eq!(next.wake, None);
+    }
+
+    #[test]
+    fn cpr_new_failed_check_on_head_wakes() {
+        let r = read(
+            "sha1",
+            vec![
+                failed("build"),
+                c("lint", CheckStatus::Passed, Some(1), Some(2)),
+            ],
+        );
+        let wake = step(&watched(), &r, "me").wake.unwrap();
+        let names: Vec<_> = wake.failed.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["build"]);
+        assert_eq!(wake.passed, 1);
+        assert!(!wake.conflict && wake.items.is_empty());
+    }
+
+    #[test]
+    fn cpr_same_failed_check_wakes_once() {
+        let r = read("sha1", vec![failed("build")]);
+        let first = step(&watched(), &r, "me");
+        assert!(first.wake.is_some());
+        let second = step(&first.record, &r, "me");
+        assert_eq!(second.wake, None);
+    }
+
+    #[test]
+    fn cpr_failed_again_on_a_new_head_wakes_again() {
+        let first = step(&watched(), &read("sha1", vec![failed("build")]), "me");
+        let again = step(&first.record, &read("sha2", vec![failed("build")]), "me");
+        let wake = again.wake.unwrap();
+        assert_eq!(wake.failed.len(), 1);
+        assert_eq!(again.record.head_sha, "sha2");
+    }
+
+    #[test]
+    fn cpr_reviews_and_comments_by_others_wake_but_not_mine() {
+        let mut r = read("sha1", Vec::new());
+        r.items = vec![
+            item("comment:1", "me", "my own note"),
+            item("comment:2", "ana", "please rename"),
+        ];
+        let out = step(&watched(), &r, "me");
+        let wake = out.wake.unwrap();
+        let ids: Vec<_> = wake.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["comment:2"]);
+        // Mine is seen: it never wakes later.
+        assert_eq!(step(&out.record, &r, "me").wake, None);
+        let mut only_mine = read("sha1", Vec::new());
+        only_mine.items = vec![item("comment:9", "me", "again")];
+        assert_eq!(step(&watched(), &only_mine, "me").wake, None);
+    }
+
+    #[test]
+    fn cpr_turning_conflicted_wakes_once() {
+        let mut r = read("sha1", Vec::new());
+        r.conflict = true;
+        let first = step(&watched(), &r, "me");
+        assert!(first.wake.unwrap().conflict);
+        assert_eq!(step(&first.record, &r, "me").wake, None);
+        // It clears, then conflicts again: a new wake.
+        let clear = step(&first.record, &read("sha1", Vec::new()), "me");
+        assert_eq!(clear.wake, None);
+        assert!(step(&clear.record, &r, "me").wake.unwrap().conflict);
+    }
+
+    #[test]
+    fn cpr_several_findings_make_one_wake() {
+        let mut r = read("sha1", vec![failed("build"), failed("test")]);
+        r.conflict = true;
+        r.items = vec![
+            item("review:1", "ana", "no"),
+            item("comment:2", "bob", "hm"),
+        ];
+        let wake = step(&watched(), &r, "me").wake.unwrap();
+        assert_eq!(wake.failed.len(), 2);
+        assert!(wake.conflict);
+        assert_eq!(wake.items.len(), 2);
+    }
+
+    #[test]
+    fn cpr_saved_baseline_wakes_for_items_after_it() {
+        // A record saved by an earlier run, then reloaded: it holds what was seen.
+        let mut saved = watched();
+        saved.seen_items = vec!["comment:1".into()];
+        saved.seen_failed = vec!["sha1/build".into()];
+        let saved: PullRequest =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        let mut r = read("sha1", vec![failed("build")]);
+        r.items = vec![
+            item("comment:1", "ana", "old"),
+            item("comment:2", "ana", "new"),
+        ];
+        let wake = step(&saved, &r, "me").wake.unwrap();
+        let ids: Vec<_> = wake.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, ["comment:2"]);
+        assert!(wake.failed.is_empty());
     }
 }
