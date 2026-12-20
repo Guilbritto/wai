@@ -1,6 +1,6 @@
 # review-pane proofs
 
-**HEAD**: 239ecc3
+**HEAD**: 7e77fb8
 **Tree**: clean
 **Shell**: /bin/sh
 **Result**: 83 pass, 0 fail
@@ -102,14 +102,14 @@ test workspace::tests::rev_file_change_shows_within_two_seconds ... ok
 test workspace::tests::rev_review_is_closed_after_relaunch ... ok
 test workspace::tests::rev_sidebar_keeps_the_reviewed_session_marked_while_review_has_focus ... ok
 test workspace::tests::rev_turn_end_refreshes_review ... ok
-test workspace::tests::rev_git_internal_changes_do_not_refresh ... ok
 test workspace::tests::rev_review_takes_an_empty_pane_then_a_new_one_then_the_last_unfocused ... ok
+test workspace::tests::rev_git_internal_changes_do_not_refresh ... ok
 
-test result: ok. 128 passed; 0 failed; 0 ignored; 0 measured; 1126 filtered out; finished in 18.48s
+test result: ok. 128 passed; 0 failed; 0 ignored; 0 measured; 1126 filtered out; finished in 18.26s
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.15s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.41s
    Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/review-pane/crates/wai)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.57s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.92s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 

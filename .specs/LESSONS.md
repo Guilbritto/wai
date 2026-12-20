@@ -276,6 +276,18 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: verification.md F12 (REV-40) (ui)
 - last seen: 2026-12-19T19:04:54Z
 
+### L-045 - When a control takes its content's width, test it in the narrowest pane layout the app allows, or it spills out of the pane and stops taking clicks
+- signal: `gate_fail` · recurrence: 1 feature(s) · scope: `ui-layout` · harmful: 0
+- features: review-pane
+- evidence: REV-81 / rev_switching_session_keeps_the_tab_or_falls_back (ui-layout)
+- last seen: 2026-12-20T13:43:07Z
+
+### L-046 - Assert a cut label by comparing its box with the same box at full width, not just that it stays inside its parent
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `ui-layout` · harmful: 0
+- features: review-pane
+- evidence: C81 / F13 (ui-layout)
+- last seen: 2026-12-20T13:43:07Z
+
 ## Quarantined (failed when applied - ignore)
 
 A confirmed lesson that recurred alongside failure. Kept for the maintainer to review.
