@@ -633,9 +633,9 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `agents_view::tests::cpr_primary_button_shows_spinner_and_label_while_running`, `cpr_commit_click_and_cmd_enter_commit_with_hooks`, `cpr_successful_commit_empties_box_and_grows_ahead`, `cpr_failed_commit_keeps_the_message` and `cpr_failed_command_shows_its_first_line_until_next_action` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 146 `cpr_` tests pass (no silent deletions)
+- [x] `agents_view::tests::cpr_primary_button_shows_spinner_and_label_while_running`, `cpr_commit_click_and_cmd_enter_commit_with_hooks`, `cpr_successful_commit_empties_box_and_grows_ahead`, `cpr_failed_commit_keeps_the_message` and `cpr_failed_command_shows_its_first_line_until_next_action` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 146 `cpr_` tests pass (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

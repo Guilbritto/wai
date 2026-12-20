@@ -27,6 +27,10 @@ const MESSAGE_ROWS: usize = 7;
 pub(crate) struct SourceControl {
     pub(crate) root: PathBuf,
     pub(crate) status: Option<Status>,
+    /// The repository's default branch, read with the status.
+    pub(crate) default_branch: String,
+    /// The label of the action in flight, which the primary button shows.
+    pub(crate) doing: Option<String>,
     /// The first line of what the last failed Git command said, until the next action.
     pub(crate) error: Option<String>,
     /// The workspace that holds the session: a row opens Review through it.
@@ -54,6 +58,8 @@ impl SourceControl {
         Self {
             root,
             status: None,
+            default_branch: String::new(),
+            doing: None,
             error: None,
             owner: None,
             agent: String::new(),
@@ -103,13 +109,20 @@ impl SourceControl {
         self.running = true;
         self.runs += 1;
         let root = self.root.clone();
-        let found = cx.background_spawn(async move { git::status(&root) });
+        let found = cx.background_spawn(async move {
+            let status = git::status(&root)?;
+            let base = git::default_branch(&root, status.branch.as_deref());
+            Ok::<_, String>((status, base))
+        });
         self.load = Some(cx.spawn(async move |this, cx| {
             let found = found.await;
             this.update(cx, |this, cx| {
                 this.running = false;
                 match found {
-                    Ok(status) => this.status = Some(status),
+                    Ok((status, base)) => {
+                        this.status = Some(status);
+                        this.default_branch = base;
+                    }
                     Err(e) => this.error = Some(first_line(&e)),
                 }
                 cx.notify();
@@ -135,13 +148,17 @@ impl SourceControl {
                 .auto_grow(2, MESSAGE_ROWS)
                 .placeholder("Message")
         });
-        self.typing = Some(
-            cx.subscribe_in(&input, window, |_, _, event: &InputEvent, _, cx| {
-                if let InputEvent::Change = event {
-                    cx.notify();
-                }
-            }),
-        );
+        self.typing = Some(cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter {
+                    secondary: true, ..
+                } => this.commit(window, cx),
+                _ => {}
+            },
+        ));
         self.message = Some(input.clone());
         input
     }
@@ -217,11 +234,15 @@ impl SourceControl {
     }
 
     pub(crate) fn stage(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
-        self.act(move |root| git::stage(root, &paths), cx);
+        self.act("Staging\u{2026}", move |root| git::stage(root, &paths), cx);
     }
 
     pub(crate) fn unstage(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
-        self.act(move |root| git::unstage(root, &paths), cx);
+        self.act(
+            "Unstaging\u{2026}",
+            move |root| git::unstage(root, &paths),
+            cx,
+        );
     }
 
     /// Asks before discarding the unstaged changes of `paths`: the Discard row and Discard all
@@ -267,32 +288,112 @@ impl SourceControl {
         let tracked: Vec<String> = (files.iter().filter(|f| !untracked(f)))
             .map(|f| f.path.clone())
             .collect();
-        self.act(move |root| git::discard(root, &tracked, &gone), cx);
+        self.act(
+            "Discarding\u{2026}",
+            move |root| git::discard(root, &tracked, &gone),
+            cx,
+        );
+    }
+
+    /// Starts an action named `label`: the primary button shows it until it ends.
+    fn begin(&mut self, label: &str, cx: &mut Context<Self>) {
+        self.error = None;
+        self.draft_error = None;
+        self.working += 1;
+        self.doing = Some(label.to_string());
+        cx.notify();
+    }
+
+    /// Ends an action: a failure shows its first line; the status is read again.
+    fn finish(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        self.working -= 1;
+        if self.working == 0 {
+            self.doing = None;
+        }
+        self.error = result.err().map(|e| first_line(&e));
+        cx.notify();
+        self.refresh(cx);
     }
 
     /// Runs `work` in the repository off the UI thread, then reads the status again. A failure
     /// shows its first line.
     pub(crate) fn act(
         &mut self,
+        label: &str,
         work: impl FnOnce(&Path) -> Result<(), String> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         let root = self.root.clone();
-        self.error = None;
-        self.working += 1;
+        self.begin(label, cx);
         let done = cx.background_spawn(async move { work(&root) });
         cx.spawn(async move |this, cx| {
             let result = done.await;
-            this.update(cx, |this, cx| {
-                this.working -= 1;
-                this.error = result.err().map(|e| first_line(&e));
-                cx.notify();
-                this.refresh(cx);
+            this.update(cx, |this, cx| this.finish(result, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// What the primary button and the menu decide from.
+    pub(crate) fn facts(&self, cx: &gpui_kit::App) -> Option<rules::Facts> {
+        let message = self
+            .message
+            .as_ref()
+            .map(|m| m.read(cx).value().to_string());
+        Some(rules::Facts {
+            status: self.status.clone()?,
+            message: message.unwrap_or_default(),
+            running: self.doing.clone(),
+            creating_pr: false,
+            // ponytail: Phase 6 detects `gh` and reads the session's pull request.
+            gh_installed: false,
+            default_branch: self.default_branch.clone(),
+            pr: None,
+        })
+    }
+
+    /// Does what the primary button says, when it is enabled.
+    pub(crate) fn perform(
+        &mut self,
+        action: rules::Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            rules::Action::Commit => self.commit(window, cx),
+            rules::Action::StageAll => {
+                let paths = self.paths(|_| true);
+                self.stage(paths, cx);
+            }
+            // ponytail: Push, Publish and Pull are wired with the remote actions; Create PR with Phase 6.
+            _ => {}
+        }
+    }
+
+    /// Commits the staged files with the box's message, running the repository's hooks. The box
+    /// empties on success and keeps its text on a failure.
+    pub(crate) fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(input) = self.message.clone() else {
+            return;
+        };
+        let ready = self.facts(cx).map(|f| rules::primary(&f));
+        if !ready.is_some_and(|p| p.enabled && p.action == rules::Action::Commit) {
+            return;
+        }
+        let message = input.read(cx).value().trim().to_string();
+        let root = self.root.clone();
+        self.begin("Committing\u{2026}", cx);
+        let done = cx.background_spawn(async move { git::commit(&root, &message) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = done.await;
+            this.update_in(cx, |this, window, cx| {
+                if result.is_ok() {
+                    input.update(cx, |i, cx| i.set_value("", window, cx));
+                }
+                this.finish(result, cx);
             })
             .ok();
         })
         .detach();
-        cx.notify();
     }
 }
 
@@ -436,7 +537,7 @@ pub(crate) mod tests {
         shows("turn.txt", &sc, cx);
         // An action's end.
         std::fs::write(repo.join("act.txt"), "x").unwrap();
-        sc.update(cx, |sc, cx| sc.act(|_| Ok(()), cx));
+        sc.update(cx, |sc, cx| sc.act("Working", |_| Ok(()), cx));
         shows("act.txt", &sc, cx);
         // A file written, as the watcher reports it.
         std::fs::write(repo.join("disk.txt"), "x").unwrap();

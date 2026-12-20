@@ -1,8 +1,9 @@
 //! The Source Control section's body: the branch line and the groups of files.
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::input::Textarea;
+use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -58,11 +59,14 @@ impl Render for SourceControl {
             .map(|group| group_view(group, cx))
             .collect::<Vec<_>>();
         let message = message_view(self, window, cx);
-        let hint = hint_view(self, cx);
+        let primary = self.facts(cx).map(|facts| rules::primary(&facts));
+        let hint = hint_view(self, primary.as_ref(), cx);
+        let split = primary.map(|p| primary_view(p, cx));
         v_flex()
             .child(branch)
             .child(message)
             .child(hint)
+            .children(split)
             .children(groups)
             .into_any_element()
     }
@@ -117,17 +121,25 @@ fn message_view(
 }
 
 /// The line under the box: what the draft is doing, or why it failed.
-fn hint_view(sc: &SourceControl, cx: &mut Context<SourceControl>) -> impl IntoElement + use<> {
-    let (text, ink) = match (sc.drafting, sc.draft_error) {
-        (true, _) => (
+fn hint_view(
+    sc: &SourceControl,
+    primary: Option<&rules::Primary>,
+    cx: &mut Context<SourceControl>,
+) -> impl IntoElement + use<> {
+    let (text, ink) = match (sc.drafting, sc.draft_error, &sc.error) {
+        (true, ..) => (
             format!(
                 "{} is drafting from the staged diff\u{2026}",
                 wai_settings::agent_label(&sc.agent)
             ),
             aurora::nevoa(cx),
         ),
-        (_, Some(e)) => (e.to_string(), aurora::erro(cx)),
-        _ => (String::new(), aurora::nevoa(cx)),
+        (_, Some(e), _) => (e.to_string(), aurora::erro(cx)),
+        (_, _, Some(e)) => (e.clone(), aurora::erro(cx)),
+        _ => (
+            primary.map_or(String::new(), |p| p.hint.clone()),
+            aurora::nevoa(cx),
+        ),
     };
     div()
         .id("sc-hint")
@@ -138,6 +150,40 @@ fn hint_view(sc: &SourceControl, cx: &mut Context<SourceControl>) -> impl IntoEl
         .text_size(fonts::ui(cx, 11.))
         .text_color(ink)
         .child(text)
+}
+
+/// The split button: the primary action, with a spinner and the action's label while it runs.
+fn primary_view(
+    primary: rules::Primary,
+    cx: &mut Context<SourceControl>,
+) -> impl IntoElement + use<> {
+    let action = primary.action;
+    let label = primary.label.clone();
+    let button = Button::new("sc-primary")
+        .primary()
+        .accessibility_label(label.clone())
+        .disabled(!primary.enabled)
+        .flex_1()
+        .on_click(cx.listener(move |this, _, window, cx| this.perform(action, window, cx)))
+        .child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .when(primary.spinner, |row| {
+                    row.child(
+                        div()
+                            .id("sc-primary-spinner")
+                            .test_support()
+                            .aria_label("Working")
+                            .child(Spinner::new().xsmall().color(aurora::on_boreal(cx))),
+                    )
+                })
+                .child(label),
+        );
+    DropdownButton::new("sc-split")
+        .button(button)
+        .w_full()
+        .mt_2()
 }
 
 fn group_view(group: Group, cx: &mut Context<SourceControl>) -> Stateful<Div> {

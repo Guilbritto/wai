@@ -84,7 +84,7 @@ fn current_branch(dir: &Path) -> Option<String> {
 
 /// The repository's default branch: `origin/HEAD`, else a local `main` or `master`, else the
 /// branch checked out.
-fn default_branch(root: &Path, current: Option<&str>) -> String {
+pub(crate) fn default_branch(root: &Path, current: Option<&str>) -> String {
     run(
         root,
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
@@ -696,7 +696,6 @@ fn run_with(
 
 /// Commits the staged files with `message`, running the repository's hooks. Blocking:
 /// background executor.
-#[allow(dead_code)] // ponytail: the Commit button calls it (Phase 5).
 pub(crate) fn commit(root: &Path, message: &str) -> Result<(), String> {
     run_with(
         root,
@@ -1710,7 +1709,7 @@ pub(crate) mod tests {
     }
 
     /// Git's own identity answer would depend on the machine: this repository has none or one.
-    fn identity(root: &Path, set: bool) {
+    pub(crate) fn identity(root: &Path, set: bool) {
         git(root, &["config", "user.useConfigOnly", "true"]);
         git(root, &["config", "commit.gpgsign", "false"]);
         if set {
@@ -1720,7 +1719,7 @@ pub(crate) mod tests {
     }
 
     #[cfg(unix)]
-    fn hook(root: &Path, body: &str) {
+    pub(crate) fn hook(root: &Path, body: &str) {
         use std::os::unix::fs::PermissionsExt as _;
         let path = root.join(".git/hooks/pre-commit");
         std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();

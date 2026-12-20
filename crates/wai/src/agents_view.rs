@@ -1830,7 +1830,11 @@ mod tests {
         wait_until(cx, "the draft", |cx| {
             sc_message(&sc, cx) == "feat: add new.rs"
         });
-        assert_eq!(sc_label("sc-hint", cx).as_deref(), Some(""));
+        // The drafting line is gone; the primary action's hint is back.
+        assert_eq!(
+            sc_label("sc-hint", cx).as_deref(),
+            Some("Commit the staged files")
+        );
     }
 
     #[gpui_kit::test]
@@ -1894,5 +1898,151 @@ mod tests {
         assert!(many > 150.0, "grew to the cap: {many}");
         sc_set_message(&sc, &"line\n".repeat(120), cx);
         assert_eq!(height(cx), many, "past the cap it scrolls");
+    }
+
+    /// A repository with `src/new.rs` staged, a Git identity, and `hook` as its pre-commit hook.
+    #[cfg(unix)]
+    fn committing_repo(dir: &std::path::Path, hook: &str) -> std::path::PathBuf {
+        let repo = dirty_repo(dir);
+        crate::git::tests::identity(&repo, true);
+        crate::git::tests::hook(&repo, hook);
+        repo
+    }
+
+    fn sc_ahead(cx: &mut VisualTestContext) -> String {
+        sc_label("sc-sync", cx).unwrap_or_default()
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_primary_button_shows_spinner_and_label_while_running(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let go = tmp.path().join("go");
+        let hook = format!("while [ ! -f '{}' ]; do sleep 0.05; done", go.display());
+        let repo = committing_repo(&tmp.path().join("repo"), &hook);
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        assert!(!sc_found("sc-primary-spinner", cx));
+        sc_set_message(&sc, "feat: x", cx);
+        struct Release(std::path::PathBuf);
+        impl Drop for Release {
+            fn drop(&mut self) {
+                std::fs::write(&self.0, "").ok();
+            }
+        }
+        let _release = Release(go.clone());
+        // A parked executor waits for the hook: click without parking, and look at once.
+        let at = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find("sc-primary").bounds().center()
+        });
+        cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+        cx.update(|window, cx| window.click("sc-primary", cx));
+        assert_eq!(
+            sc_label("sc-primary", cx).as_deref(),
+            Some("Committing\u{2026}")
+        );
+        assert!(sc_found("sc-primary-spinner", cx));
+        assert_eq!(
+            cx.update(|w, _| w.find("sc-primary").disabled()),
+            Some(true)
+        );
+        std::fs::write(&go, "").unwrap();
+        wait_until(cx, "the spinner to go", |cx| {
+            !sc_found("sc-primary-spinner", cx)
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_commit_click_and_cmd_enter_commit_with_hooks(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let mark = tmp.path().join("ran");
+        let hook = format!("echo ran >> '{}'", mark.display());
+        let repo = committing_repo(&tmp.path().join("repo"), &hook);
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        let ran = || {
+            let text = std::fs::read_to_string(&mark).unwrap_or_default();
+            text.lines().count()
+        };
+        sc_set_message(&sc, "feat: first", cx);
+        sc_press("sc-primary", cx);
+        wait_until(cx, "the click's commit", |_| ran() == 1);
+        wait_until(cx, "Staged empty", |cx| {
+            sc_found("sc-group-Staged-empty", cx)
+        });
+        // The second: stage what is left, then Cmd+Enter in the box.
+        sc_press("sc-group-Changes-stage-all", cx);
+        wait_until(cx, "Changes empty", |cx| {
+            sc_found("sc-group-Changes-empty", cx)
+        });
+        sc_set_message(&sc, "feat: second", cx);
+        let input = sc.read_with(cx, |sc, _| sc.message.clone().unwrap());
+        cx.update(|window, cx| input.update(cx, |i, cx| i.focus(window, cx)));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.press("cmd-enter", cx);
+        });
+        wait_until(cx, "the shortcut's commit", |_| ran() == 2);
+        let log = crate::git::tests::git(&repo, &["log", "-2", "--format=%s"]);
+        assert_eq!(log, "feat: second\nfeat: first");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_successful_commit_empties_box_and_grows_ahead(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = committing_repo(&tmp.path().join("repo"), "exit 0");
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        assert_eq!(sc_ahead(cx), "2 ahead, 0 behind");
+        sc_set_message(&sc, "feat: add new.rs", cx);
+        sc_press("sc-primary", cx);
+        wait_until(cx, "the commit", |cx| sc_ahead(cx) == "3 ahead, 0 behind");
+        assert_eq!(sc_message(&sc, cx), "");
+        let row = sc_row("Staged", "src/new.rs");
+        assert!(!sc_found(&row, cx), "it left Staged");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_failed_commit_keeps_the_message(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let hook = "echo 'hook says no' >&2; exit 1";
+        let repo = committing_repo(&tmp.path().join("repo"), hook);
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        sc_set_message(&sc, "feat: add new.rs", cx);
+        sc_press("sc-primary", cx);
+        wait_until(cx, "the failure", |cx| {
+            sc_label("sc-hint", cx).as_deref() == Some("hook says no")
+        });
+        assert_eq!(sc_message(&sc, cx), "feat: add new.rs");
+        assert_eq!(sc_ahead(cx), "2 ahead, 0 behind");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn cpr_failed_command_shows_its_first_line_until_next_action(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let hook = "echo 'line one' >&2; echo 'line two' >&2; exit 1";
+        let repo = committing_repo(&tmp.path().join("repo"), hook);
+        let (_w, _s, sc, cx) = in_repo(&repo, cx);
+        cx.run_until_parked();
+        sc_set_message(&sc, "feat: x", cx);
+        sc_press("sc-primary", cx);
+        wait_until(cx, "the first line", |cx| {
+            sc_label("sc-hint", cx).as_deref() == Some("line one")
+        });
+        sc_press("sc-group-Changes-stage-all", cx);
+        wait_until(cx, "the next action to clear it", |cx| {
+            sc_label("sc-hint", cx).as_deref() != Some("line one")
+        });
     }
 }
