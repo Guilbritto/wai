@@ -191,9 +191,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `git::tests::wt_worktree_list_prunes_and_puts_main_first` (a worktree whose folder was deleted by hand is gone; main, then two linked worktrees in order) and `wt_uncommitted_and_ahead_counts` (4 uncommitted with an untracked file; 2 ahead; 0 ahead and `contains` once merged) pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 4 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `git::tests::wt_worktree_list_prunes_and_puts_main_first` (a worktree whose folder was deleted by hand is gone; main, then two linked worktrees in order) and `wt_uncommitted_and_ahead_counts` (4 uncommitted with an untracked file; 2 ahead; 0 ahead and `contains` once merged) pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 4 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: quick

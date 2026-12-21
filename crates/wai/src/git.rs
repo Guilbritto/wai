@@ -420,6 +420,59 @@ fn main_folder(dir: &Path, common: &str) -> Option<String> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WorktreeEntry {
+    pub path: PathBuf,
+    /// `None` for a detached `HEAD`.
+    pub branch: Option<String>,
+    pub main: bool,
+}
+
+/// The repository's worktrees, after pruning those whose folder is gone: the main one first,
+/// then Git's order. Blocking: background executor.
+pub(crate) fn worktree_list(root: &Path) -> Result<Vec<WorktreeEntry>, String> {
+    run(root, &["worktree", "prune"])?;
+    let list = run(root, &["worktree", "list", "--porcelain"])?;
+    Ok(list
+        .split("\n\n")
+        .filter_map(|block| {
+            let path = block.lines().find_map(|l| l.strip_prefix("worktree "))?;
+            let branch = block
+                .lines()
+                .find_map(|l| l.strip_prefix("branch refs/heads/"))
+                .map(str::to_string);
+            Some((wai_settings::canonical(Path::new(path)), branch))
+        })
+        .enumerate()
+        .map(|(i, (path, branch))| WorktreeEntry {
+            path,
+            branch,
+            main: i == 0,
+        })
+        .collect())
+}
+
+/// Lines of `status --porcelain`, untracked files included.
+pub(crate) fn uncommitted(path: &Path) -> usize {
+    run(path, &["status", "--porcelain"]).map_or(0, |s| s.lines().count())
+}
+
+/// Commits `branch` holds that `default` does not.
+pub(crate) fn ahead(root: &Path, default: &str, branch: &str) -> usize {
+    run(
+        root,
+        &["rev-list", "--count", &format!("{default}..{branch}")],
+    )
+    .ok()
+    .and_then(|n| n.parse().ok())
+    .unwrap_or(0)
+}
+
+/// Whether `default` holds every commit of `branch`.
+pub(crate) fn contains(root: &Path, default: &str, branch: &str) -> bool {
+    ok(root, &["merge-base", "--is-ancestor", branch, default])
+}
+
 pub(crate) fn worktree_blocked(repo: &Repo) -> Option<&'static str> {
     repo.submodules.then_some(SUBMODULE_HINT)
 }
@@ -1982,5 +2035,68 @@ pub(crate) mod tests {
             start.elapsed() < Duration::from_secs(20),
             "it did not wait for input"
         );
+    }
+
+    #[test]
+    fn wt_worktree_list_prunes_and_puts_main_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(&tmp.path().join("repo"), &[]);
+        let add = |name: &str| {
+            let path = tmp.path().join(name);
+            git(
+                &root,
+                &[
+                    "worktree",
+                    "add",
+                    "-b",
+                    &format!("wai/{name}"),
+                    path.to_str().unwrap(),
+                ],
+            );
+            wai_settings::canonical(&path)
+        };
+        let (a, b, c) = (add("a"), add("b"), add("c"));
+        std::fs::remove_dir_all(&b).unwrap();
+        let got = worktree_list(&root).unwrap();
+        let entry = |path: &Path, branch: &str, main| WorktreeEntry {
+            path: path.to_path_buf(),
+            branch: Some(branch.to_string()),
+            main,
+        };
+        assert_eq!(
+            got,
+            [
+                entry(&root, "main", true),
+                entry(&a, "wai/a", false),
+                entry(&c, "wai/c", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn wt_uncommitted_and_ahead_counts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(&tmp.path().join("repo"), &[]);
+        let wt = tmp.path().join("wt");
+        git(
+            &root,
+            &["worktree", "add", "-b", "wai/x", wt.to_str().unwrap()],
+        );
+        assert_eq!((uncommitted(&wt), ahead(&root, "main", "wai/x")), (0, 0));
+        assert!(contains(&root, "main", "wai/x"));
+        std::fs::write(wt.join("one.txt"), "1").unwrap();
+        commit_all(&wt, 1, "one");
+        std::fs::write(wt.join("two.txt"), "2").unwrap();
+        commit_all(&wt, 2, "two");
+        assert_eq!(ahead(&root, "main", "wai/x"), 2);
+        assert!(!contains(&root, "main", "wai/x"));
+        std::fs::write(wt.join("a.txt"), "edited").unwrap();
+        for f in ["u1", "u2", "u3"] {
+            std::fs::write(wt.join(f), f).unwrap();
+        }
+        assert_eq!(uncommitted(&wt), 4);
+        git(&root, &["merge", "wai/x"]);
+        assert_eq!(ahead(&root, "main", "wai/x"), 0);
+        assert!(contains(&root, "main", "wai/x"));
     }
 }
