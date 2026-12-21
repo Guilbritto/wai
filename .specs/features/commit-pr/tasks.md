@@ -974,8 +974,8 @@ T41 → T42 → T43
 
 **Done when**:
 
-- [ ] `.specs/features/commit-pr/captures/r03-source-control-light.running.png`, `.specs/features/commit-pr/captures/r03-source-control-dark.running.png`, `.specs/features/commit-pr/captures/r03-source-control-menu.running.png`, `.specs/features/commit-pr/captures/r03-source-control-pr.running.png`, `.specs/features/commit-pr/captures/r03-pr-light.running.png` and `.specs/features/commit-pr/captures/r03-pr-dark.running.png` saved at 1512x982 from the screenshot build
-- [ ] `**Build**` line passes
+- [x] `.specs/features/commit-pr/captures/r03-source-control-light.running.png`, `.specs/features/commit-pr/captures/r03-source-control-dark.running.png`, `.specs/features/commit-pr/captures/r03-source-control-menu.running.png`, `.specs/features/commit-pr/captures/r03-source-control-pr.running.png`, `.specs/features/commit-pr/captures/r03-pr-light.running.png` and `.specs/features/commit-pr/captures/r03-pr-dark.running.png` saved at 1512x982 from the screenshot build
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build

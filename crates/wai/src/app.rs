@@ -444,6 +444,8 @@ fn type_text(text: &str, window: &mut Window, cx: &mut App) {
 /// the fake agent (`--sessions 10`) and the mode.
 /// `WAI_SHOT_REVIEW=1`: see `review_shot`, run like `WAI_SHOT_LIFECYCLE` with the fake agent at
 /// `--sessions 6`.
+/// `WAI_SHOT_SOURCE_CONTROL=staged|menu|pr|failed`: see `source_control_shot`, run like
+/// `WAI_SHOT_REVIEW` with the fake agent at `--sessions 16`.
 /// `WAI_SHOT_HISTORY=1`, with any of the above: the sidebar's History tab.
 /// `WAI_SHOT_DRAG=left|center|right`: see `drag_open_row`.
 #[cfg(feature = "screenshot")]
@@ -604,6 +606,8 @@ fn screenshot(
             executor.timer(Duration::from_secs(1)).await;
         } else if std::env::var("WAI_SHOT_REVIEW").is_ok() {
             review_shot((window, workspace.clone()), cx).await;
+        } else if let Ok(state) = std::env::var("WAI_SHOT_SOURCE_CONTROL") {
+            source_control_shot((window, workspace.clone()), &state, cx).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_LIFECYCLE") {
             lifecycle_shot((window, workspace.clone()), &kind, cx).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_DIALOG") {
@@ -1670,6 +1674,492 @@ async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), 
             .ok();
     }
     executor.timer(Duration::from_millis(300)).await;
+}
+
+/// A throwaway repository for `WAI_SHOT_SOURCE_CONTROL`: branch `fix/updater-502`, a committed
+/// `updater.rs` and `CHANGELOG.md`, `CHANGELOG.md` edited (+2 -2) and `.wai/notes.md` untracked;
+/// with `staged`, also `updater.rs` edited (+38 -6) and `ext_host/tests.rs` added (+54), both staged.
+#[cfg(feature = "screenshot")]
+fn source_control_repo(staged: bool) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("wai-shot-sc-{}", std::process::id()))
+        .join("wai");
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .current_dir(&dir)
+            .args(["-c", "user.name=wai", "-c", "user.email=wai@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(done.status.success(), "git {args:?}");
+    };
+    let write = |path: &str, text: String| {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let lines = |prefix: &str, from: usize, to: usize| {
+        (from..=to)
+            .map(|i| format!("{prefix} {i}\n"))
+            .collect::<String>()
+    };
+    git(&["init", "-q", "-b", "fix/updater-502"]);
+    write("crates/wai/src/updater.rs", lines("    let step =", 1, 50));
+    write(
+        "CHANGELOG.md",
+        format!("# Changelog\n\n## 0.34\n{}", lines("- entry", 1, 8)),
+    );
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "init"]);
+    write(
+        "CHANGELOG.md",
+        format!(
+            "# Changelog\n\n## 0.34\n- Retry update downloads on 502\n- Retry delay is injectable\n{}",
+            lines("- entry", 3, 8)
+        ),
+    );
+    write(
+        ".wai/notes.md",
+        "# Notes\n\n- retry three times\n- backoff 1s, 2s, 4s\n".into(),
+    );
+    if staged {
+        write(
+            "crates/wai/src/updater.rs",
+            format!(
+                "{}{}",
+                lines("    let step =", 7, 50),
+                lines("    let retry =", 1, 38)
+            ),
+        );
+        write(
+            "crates/wai/src/ext_host/tests.rs",
+            lines("    let case =", 1, 54),
+        );
+        git(&["add", "crates"]);
+    }
+    dir
+}
+
+/// `WAI_SHOT_SOURCE_CONTROL=staged|menu|pr|failed`: the commit-pr screens, run like
+/// `WAI_SHOT_REVIEW` (fake agent at `--sessions 16`, `[theme] mode` for light or dark). Sixteen
+/// resumed sessions fill the sidebar as in the captures; "Updater retries on 502" is focused with
+/// the inspector open on a throwaway repository (`source_control_repo`) and a set `PullRequest`
+/// (`gh` is off, nothing is read). `staged`: Staged and Changes, empty message; `menu`: a drafted
+/// message and the split button's menu; `pr`: Stage All, PR #42 with checks running; `failed`:
+/// failed checks, Watching and the wake's event row.
+#[cfg(feature = "screenshot")]
+async fn source_control_shot(
+    (window, workspace): (AnyWindowHandle, Entity<Workspace>),
+    state: &str,
+    cx: &mut AsyncApp,
+) {
+    use crate::chat::{ChatItem, EditedFile, ToolItem, TurnState};
+    use crate::lifecycle::{self, Lifecycle, Preset};
+    use gpui_kit::test::TestWindowExt as _;
+    use wai_settings::{Check, CheckStatus, PullRequest};
+    const COUNT: usize = 16;
+    let failed = state == "failed";
+    if let Some((w, h)) = (std::env::var("WAI_SHOT_SIZE").ok()).and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        window
+            .update(cx, |_, window, _| window.resize(size(px(w), px(h))))
+            .ok();
+    }
+    let executor = cx.background_executor().clone();
+    workspace.update(cx, |w, cx| {
+        // Nothing reads `gh`: the pull requests below are as set.
+        w.gh = None;
+        w.start_agent(cx)
+    });
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.history_rows().len() >= COUNT) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    let rows: Vec<_> = workspace.read_with(cx, |w, _| {
+        w.history_rows().into_iter().take(COUNT).cloned().collect()
+    });
+    for row in &rows {
+        window
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |w, cx| w.resume(row, false, window, cx))
+            })
+            .ok();
+    }
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.sessions.len() >= rows.len()) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    executor.timer(Duration::from_millis(3000)).await;
+    let repo = match failed {
+        // Outside a repository: no Source Control, as in the capture.
+        true => std::env::temp_dir(),
+        false => source_control_repo(state != "pr"),
+    };
+    let titles = [
+        "Fix flaky ext_host tests",
+        "Release notes for 0.34",
+        "Palette fuzzy ranking",
+        "Theme import from Zed",
+        "Updater retries on 502",
+        "Routines: weekly digest",
+        "Terminal tab reorder",
+        "Bump GPUI to 0.4",
+        "Docs for API 1.25",
+        "Remote QR pairing",
+        "Lazy session restore",
+        "Tag the release",
+        "Publish the notes",
+        "Changelog format",
+        "Move the update check",
+        "Import the theme",
+    ];
+    let edit = |path: &str, new: &str| wai_agent::FileDiff {
+        path: path.into(),
+        old_text: Some(String::new()),
+        new_text: new.into(),
+    };
+    let tool = |id: &str, title: &str, kind: &str, text: &str, status, diffs| {
+        ChatItem::Tool(ToolItem {
+            id: id.into(),
+            title: title.into(),
+            kind: kind.into(),
+            status,
+            text: text.into(),
+            diffs,
+            locations: Vec::new(),
+            first_sight: Vec::new(),
+            expanded: false,
+            subagent: None,
+        })
+    };
+    let ago = |secs: u64| std::time::Instant::now().checked_sub(Duration::from_secs(secs));
+    let now = lifecycle::unix_now();
+    let tomorrow = lifecycle::preset_until(Preset::Tomorrow, chrono::Local::now())
+        .map_or(now + 86400, |t| t.timestamp());
+    let pr = |number: u64, title: &str, edit: &dyn Fn(&mut PullRequest)| {
+        let mut pr = PullRequest {
+            number,
+            url: format!("https://github.com/waycarbon/wai/pull/{number}"),
+            title: title.into(),
+            head: "fix/updater-502".into(),
+            base: "main".into(),
+            watching: true,
+            baselined: true,
+            ..PullRequest::default()
+        };
+        edit(&mut pr);
+        pr
+    };
+    let check = |name: &str, status, took: i64| Check {
+        name: name.into(),
+        status,
+        started: Some(now - 600),
+        finished: Some(now - 600 + took),
+        ..Check::default()
+    };
+    let running = |n: usize| -> Vec<Check> {
+        (0..n)
+            .map(|i| Check {
+                name: format!("check {i}"),
+                started: Some(now - 40),
+                ..Check::default()
+            })
+            .collect()
+    };
+    let failed_checks = || {
+        let mut checks = vec![
+            check("clippy", CheckStatus::Failed, 72),
+            check("test (windows-latest)", CheckStatus::Failed, 400),
+        ];
+        checks.extend((0..5).map(|i| check(&format!("ok {i}"), CheckStatus::Passed, 60)));
+        checks
+    };
+    let sessions: Vec<_> = workspace.read_with(cx, |w, _| w.sessions.clone());
+    for (ix, (session, title)) in sessions.iter().zip(titles).enumerate() {
+        let head = crate::git::head(&repo);
+        session.update(cx, |s, cx| {
+            s.rename(Some(title.into()), cx);
+            s.agent = "claude".into();
+            s.model.state = TurnState::Idle;
+            s.since = ago(
+                [
+                    42, 72, 3600, 728, 41 * 60, 3 * 3600, 5 * 60, 86400, 2 * 3600, 3 * 86400,
+                    2 * 86400,
+                ][ix.min(10)],
+            );
+            match ix {
+                0 => {
+                    s.model.state = TurnState::NeedsYou;
+                    s.model.items.push(tool(
+                        "t0",
+                        "Edit",
+                        "edit",
+                        "",
+                        wai_agent::ToolStatus::InProgress,
+                        vec![edit("ext_host/mod.rs", "a\n"), edit("ext_host/tests.rs", "b\n")],
+                    ));
+                    s.model.on_permission(wai_agent::PermissionRequest {
+                        id: 1,
+                        session: s.id.clone(),
+                        tool_call_id: "t0".into(),
+                        title: "Edit".into(),
+                        diff: Some(edit("ext_host/mod.rs", "a\n")),
+                        options: Vec::new(),
+                        subagent: None,
+                    });
+                }
+                1 => {
+                    s.model.state = TurnState::NeedsYou;
+                    s.model.subagents.push(crate::chat::Subagent {
+                        id: "explore".into(),
+                        title: "Explore".into(),
+                        kind: Some("Explore".into()),
+                        state: wai_agent::SubagentState::NeedsYou,
+                        used: None,
+                        started: ago(72).unwrap_or_else(std::time::Instant::now),
+                        ended: None,
+                        turn: 0,
+                        said: Vec::new(),
+                        plan: Vec::new(),
+                        can_stop: false,
+                    });
+                    s.model.on_question(wai_agent::QuestionRequest {
+                        id: 2,
+                        session: s.id.clone(),
+                        message: "which changelog format to follow".into(),
+                        fields: Vec::new(),
+                        subagent: Some("explore".into()),
+                    });
+                }
+                2 => s.model.state = TurnState::Error("exit 1".into()),
+                3 => s.model.state = TurnState::Working,
+                4 => {
+                    let files = ["updater.rs", "net.rs", "retry.rs"];
+                    s.cwd = repo.clone();
+                    // The resume made one on the fake agent's folder.
+                    s.source_control = None;
+                    s.set_home(head, cx);
+                    s.model.done = !failed;
+                    s.model.state = match failed {
+                        true => TurnState::Working,
+                        false => TurnState::Idle,
+                    };
+                    if failed {
+                        s.since = ago(134);
+                    }
+                    let diffs = files.iter().map(|f| edit(f, "changed\n")).collect();
+                    s.model.items = vec![
+                        ChatItem::User {
+                            text: "The updater gives up on the first 502 from the release CDN. Make it retry.".into(),
+                        },
+                        tool("t4", "Edit", "edit", "", wai_agent::ToolStatus::Completed, diffs),
+                        ChatItem::Edits {
+                            turn: 0,
+                            files: (files.iter().enumerate())
+                                .map(|(step, path)| EditedFile {
+                                    path: (*path).into(),
+                                    steps: vec![step],
+                                    reverted: 0,
+                                    failed: None,
+                                })
+                                .collect(),
+                        },
+                        tool(
+                            "t4b",
+                            "Ran the updater tests",
+                            "execute",
+                            "12 passed",
+                            wai_agent::ToolStatus::Completed,
+                            Vec::new(),
+                        ),
+                        ChatItem::Agent {
+                            text: "Downloads now retry three times with backoff before the error shows. The tests cover a 502 followed by a success, and three 502s in a row.".into(),
+                        },
+                    ];
+                    let linked = match state {
+                        "failed" => pr(42, "Retry update downloads on 502", &|p| {
+                            p.checks = failed_checks()
+                        }),
+                        "pr" => pr(42, "Retry update downloads on 502", &|p| {
+                            p.checks = running(7)
+                        }),
+                        _ => PullRequest::default(),
+                    };
+                    if linked.number != 0 {
+                        s.set_pr(Some(linked.clone()), cx);
+                    }
+                    if failed {
+                        let wake = crate::pr::Wake {
+                            failed: vec![
+                                check("clippy", CheckStatus::Failed, 72),
+                                check("test (windows-latest)", CheckStatus::Failed, 400),
+                            ],
+                            passed: 5,
+                            ..crate::pr::Wake::default()
+                        };
+                        s.model.items.push(ChatItem::User {
+                            text: crate::pr::wake_message(&wake, &linked),
+                        });
+                        s.model.items.push(ChatItem::Agent {
+                            text: "Clippy flags an unused `attempt` binding, and the Windows test times out because the backoff really sleeps. I'm making the delay injectable so the test runs instantly.".into(),
+                        });
+                        s.model.items.push(tool(
+                            "t4c",
+                            "Editing updater.rs",
+                            "edit",
+                            "",
+                            wai_agent::ToolStatus::InProgress,
+                            Vec::new(),
+                        ));
+                    }
+                }
+                5 => {
+                    s.model.done = true;
+                    s.set_pr(Some(pr(41, "Weekly digest", &|_| {})), cx);
+                }
+                6 => s.model.plan_written = true,
+                7 => s.set_lifecycle(
+                    Lifecycle::Snoozed {
+                        until: tomorrow,
+                        at: now,
+                    },
+                    cx,
+                ),
+                8 => {
+                    s.set_pr(
+                        Some(pr(44, "Document API 1.25", &|p| {
+                            p.checks = running(2);
+                            p.until_checks = true;
+                        })),
+                        cx,
+                    );
+                    s.set_lifecycle(
+                        Lifecycle::Snoozed {
+                            until: i64::MAX,
+                            at: now,
+                        },
+                        cx,
+                    );
+                }
+                9 => s.set_lifecycle(Lifecycle::Done, cx),
+                10 => {
+                    s.set_pr(
+                        Some(pr(40, "Restore sessions lazily", &|p| {
+                            p.state = wai_settings::PrState::Merged
+                        })),
+                        cx,
+                    );
+                    s.set_lifecycle(Lifecycle::Done, cx);
+                }
+                _ => {}
+            }
+            s.sync_all(cx);
+            cx.notify();
+        });
+    }
+    let ids: Vec<String> = sessions
+        .iter()
+        .map(|s| s.read_with(cx, |s, _| s.id.clone()))
+        .collect();
+    workspace.update(cx, |w, cx| {
+        w.groups = vec![wai_settings::SessionGroup {
+            name: "Release 0.34".into(),
+            collapsed: true,
+            sessions: ids[11..15].to_vec(),
+            color: 0,
+        }];
+        w.work_areas = vec![wai_settings::WorkArea {
+            name: "theme-import".into(),
+            collapsed: true,
+            panes: vec![ids[15].clone()],
+            focused: 0,
+        }];
+        cx.notify();
+    });
+    let focus = sessions[4].clone();
+    window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.open_draft(
+                    "claude".into(),
+                    Some("Split bottom bar items".into()),
+                    window,
+                    cx,
+                );
+                w.agents_collapsed = false;
+                w.show(focus.clone(), false, window, cx);
+                w.refresh_source_control(cx);
+            })
+        })
+        .ok();
+    executor.timer(Duration::from_millis(1500)).await;
+    let message = "fix: retry update downloads on 502\n\nThe updater gave up on the first 502 from the release CDN. It now retries three times with backoff before it shows the error.";
+    if state == "menu" {
+        let sc = focus.read_with(cx, |s, _| s.source_control.clone());
+        let input = sc.and_then(|sc| sc.read_with(cx, |sc, _| sc.message.clone()));
+        let Some(input) = input else {
+            return eprintln!("wai: the message box is not drawn");
+        };
+        window
+            .update(cx, |_, window, cx| {
+                input.update(cx, |i, cx| i.set_value(message, window, cx));
+                window.render_frame(cx);
+            })
+            .ok();
+        executor.timer(Duration::from_millis(500)).await;
+        // The chevron: the button right of the primary one.
+        let at = window
+            .update(cx, |_, window, cx| {
+                window.render_frame(cx);
+                let primary = window.try_find("sc-primary")?.bounds();
+                Some(point(primary.right() + px(16.), primary.center().y))
+            })
+            .ok()
+            .flatten();
+        let Some(at) = at else {
+            return eprintln!("wai: no primary button");
+        };
+        let moved = MouseMoveEvent {
+            position: at,
+            pressed_button: None,
+            modifiers: Modifiers::none(),
+        };
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        let up = MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+        };
+        for event in [
+            moved.to_platform_input(),
+            down.to_platform_input(),
+            up.to_platform_input(),
+        ] {
+            window
+                .update(cx, |_, window, cx| {
+                    window.dispatch_event(event, cx);
+                    window.draw(cx).clear(cx);
+                })
+                .ok();
+            executor.timer(Duration::from_millis(80)).await;
+        }
+    }
+    executor.timer(Duration::from_millis(1000)).await;
 }
 
 #[cfg(feature = "screenshot")]

@@ -911,7 +911,7 @@ impl ReviewPane {
     }
 
     /// How many files the shown tab lists, once it has loaded.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "screenshot"))]
     pub(crate) fn count(&self) -> Option<usize> {
         match &self.listings[slot(self.tab)] {
             Some(Ok(listing)) => Some(listing.files.len() + listing.more),
