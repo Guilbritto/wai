@@ -683,6 +683,15 @@ impl ChatSession {
                     .child(row.meta.clone())
                     .test_support()
             }))
+            .child(
+                Icon::new(match open {
+                    true => IconName::ChevronDown,
+                    false => IconName::ChevronRight,
+                })
+                .size(px(12.))
+                .flex_none()
+                .text_color(aurora::nevoa_2(cx)),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.open_steps.remove(&ix) {
                     this.open_steps.insert(ix);
