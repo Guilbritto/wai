@@ -138,4 +138,20 @@
 - **Decision**: the R-03 pictures are judged with three accepted differences: the chat transcript (its messages, Edits card, tool rows and "Esc to stop" footer), the composer and the bottom bar are wai's existing ones, which R-03 does not change; the sidebar's Working and Drafts subtitles are the screenshot agent's text ("Thinking...", "New session"); the `r03-source-control-menu` header reads "↑1" because the shot repository holds an unpushed commit, so Push and Undo Last Commit are live. The file-row differences were fixed instead (b8c81bc).
 - **Rationale**: Asked "As outras diferenças das telas não são do painel novo: o histórico do chat e a caixa de mensagem (o app atual, que esta entrega não mexeu), textos do agente de teste na barra lateral e o '↑1' na tela do menu (o repositório de teste precisa de um commit não enviado para Push e Undo ficarem ativos). Registro essas como diferenças aceitas para fechar a verificação?", the user answered "Aceitar (Recomendado)". Asked about the file list ("o nome do arquivo é cortado ... Arquivos de código mostram um ícone de código ... Corrijo?"), the user answered "Corrigir os dois (Recomendado)".
 
+### AD-018: Worktree setup, deletion, cleanup and script approval follow the owner's four R-02 answers
+
+- **Status**: active (AD-018)
+- **Date**: 2026-12-21
+- **Feature**: worktree-lifecycle
+- **Decision**: a failed setup script marks its step failed with its output in the transcript and the agent starts anyway; deleting a worktree (by hand or by the cleanup) deletes its branch only when it is merged (contained in the default branch, or its pull request merged) and keeps it otherwise; the cleanup removes only worktrees whose pull request merged, with no age policy; an approval of a repository script holds for that repository and that exact command, and a changed command asks again.
+- **Rationale**: Asked "R-02: quando o script de setup de uma worktree nova falha (ex.: `pnpm install` dá erro), o que acontece com a sessão?", the user answered "Agente começa mesmo assim (Recomendado)". Asked "R-02: ao apagar uma worktree (pela lista ou pela limpeza automática), o que acontece com a branch dela (ex.: wai/dock-dark)?", the user answered "Apaga só se mergeada (Recomendado)". Asked "R-02: a limpeza automática deve remover worktrees só quando o PR foi mergeado (...), ou também por idade (ex.: worktree parada há 30 dias)?", the user answered "Só PR mergeado (Recomendado)". Asked "R-02: quando você aprova um script do repositório ('Always Run This Command'), a aprovação vale para quê?", the user answered "Esse projeto + esse comando (Recomendado)".
+
+### AD-019: The R-02 screens keep the existing app and put Worktree under Agents
+
+- **Status**: active (AD-019)
+- **Date**: 2026-12-21
+- **Feature**: worktree-lifecycle
+- **Decision**: the inspector draws Agents, Worktree, then Source Control; the R-02 captures draw Worktree above Agents. The R-02 captures bind only the parts R-02 adds (the Worktrees settings page, the "This Project" group, the setup approval card, the "Preparing worktree" steps, the Worktree section, the "Waiting to run setup" row subtitle and the "Starts after setup" agent words); the sidebar's other rows, the transcript's messages and status line, the composer, the bottom bar and the Settings nav's other entries stay wai's existing ones.
+- **Rationale**: Asked "R-02: o mockup desenha a seção 'Worktree' (Branch, From, Path, Copied, Setup) no TOPO do painel da direita, acima de 'Agents'. No R-03 você escolheu deixar Agents em cima de Source Control. Onde fica a seção Worktree?", the user answered "Agents, Worktree, Source Control (Recomendado)". Asked "R-02: os mockups também desenham partes do app que já existem e que o R-02 não muda: barra lateral, chat, caixa de mensagem e a lista de páginas das configurações. Onde o app atual for diferente do desenho, qual vale?", the user answered "Vale o app atual (Recomendado)".
+
 ## Handoff
