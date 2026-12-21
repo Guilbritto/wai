@@ -23,6 +23,7 @@ pub(crate) fn timed_out(timeout: Duration) -> String {
 }
 
 /// "Timed out after 10m".
+#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) fn timed_out_minutes(timeout: Duration) -> String {
     format!("Timed out after {}m", timeout.as_secs() / 60)
 }
