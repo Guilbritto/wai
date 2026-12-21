@@ -1474,6 +1474,7 @@ impl Workspace {
             long_context: self.long_context.clone(),
             rail_order: self.rail_order.clone(),
             hidden_sessions: self.hidden_sessions.clone(),
+            ..AppState::default()
         };
         // ponytail: a few hundred bytes on the UI thread; move to the background executor if
         // it ever shows in a frame.

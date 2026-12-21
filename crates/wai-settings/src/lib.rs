@@ -645,6 +645,31 @@ pub struct AppState {
     /// Ids of the sessions that answered a hidden ask (a commit or pull request draft), last 200.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_sessions: Vec<String>,
+    /// Script commands the user approved, by the repository's main checkout.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub approved_scripts: BTreeMap<PathBuf, BTreeSet<String>>,
+    /// How each worktree wai prepared was made, by the worktree's root.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub worktrees: BTreeMap<PathBuf, WorktreeRecord>,
+}
+
+/// How a worktree was prepared: its base branch, the files copied and the setup script's state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorktreeRecord {
+    pub from: String,
+    /// `None` when `copy` was not set.
+    pub copied: Option<usize>,
+    /// `None` when `setup` was not set.
+    pub setup: Option<SetupState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum SetupState {
+    Waiting,
+    Running,
+    Done,
+    Failed,
+    Skipped,
 }
 
 /// A named group of open sessions.
@@ -828,6 +853,8 @@ impl Default for AppState {
             rail_order: Vec::new(),
             long_context: BTreeSet::new(),
             hidden_sessions: Vec::new(),
+            approved_scripts: BTreeMap::new(),
+            worktrees: BTreeMap::new(),
         }
     }
 }
@@ -1531,6 +1558,53 @@ mod tests {
     }
 
     #[test]
+    fn wt_state_keeps_approvals_and_records() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("state.json");
+        let state = AppState {
+            approved_scripts: [(
+                PathBuf::from("/p/repo"),
+                ["pnpm install".to_string(), "touch ready".to_string()].into(),
+            )]
+            .into(),
+            worktrees: [
+                (
+                    PathBuf::from("/p/repo/.worktrees/a"),
+                    WorktreeRecord {
+                        from: "main".into(),
+                        copied: Some(2),
+                        setup: Some(SetupState::Waiting),
+                    },
+                ),
+                (
+                    PathBuf::from("/p/repo/.worktrees/b"),
+                    WorktreeRecord {
+                        from: "dev".into(),
+                        copied: None,
+                        setup: None,
+                    },
+                ),
+            ]
+            .into(),
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        assert_eq!(AppState::load(&path), state);
+    }
+
+    #[test]
+    fn wt_state_without_them_loads() {
+        let old = r#"{"hidden_sessions": ["h"]}"#;
+        let state: AppState = serde_json::from_str(old).unwrap();
+        assert!(state.approved_scripts.is_empty() && state.worktrees.is_empty());
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(
+            !json.contains("approved_scripts") && !json.contains("worktrees"),
+            "{json}"
+        );
+    }
+
+    #[test]
     fn state_roundtrip_and_corrupt_falls_back() {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("wai").join("state.json");
@@ -1599,6 +1673,8 @@ mod tests {
             rail_order: vec!["wai.search".to_string()],
             long_context: BTreeSet::new(),
             hidden_sessions: Vec::new(),
+            approved_scripts: BTreeMap::new(),
+            worktrees: BTreeMap::new(),
         };
         state.save(&path).unwrap();
         assert_eq!(AppState::load(&path), state);

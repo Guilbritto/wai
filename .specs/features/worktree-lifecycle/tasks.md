@@ -150,9 +150,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `tests::wt_state_keeps_approvals_and_records` (a JSON round trip) and `tests::wt_state_without_them_loads` (an older file loads; empty maps are not written) pass
-- [ ] Gate check passes: `cargo test -p wai-settings -- wt_` and `CEF_PATH=$HOME/.local/share/cef cargo build -p wai`
-- [ ] Test count: 9 `wt_` tests pass in `wai-settings` (no silent deletions)
+- [x] `tests::wt_state_keeps_approvals_and_records` (a JSON round trip) and `tests::wt_state_without_them_loads` (an older file loads; empty maps are not written) pass
+- [x] Gate check passes: `cargo test -p wai-settings -- wt_` and `CEF_PATH=$HOME/.local/share/cef cargo build -p wai`
+- [x] Test count: 9 `wt_` tests pass in `wai-settings` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
