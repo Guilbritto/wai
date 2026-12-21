@@ -36,6 +36,7 @@ use crate::update::UpdateStatus;
 
 pub(crate) mod account;
 pub(crate) mod claude;
+pub(crate) mod worktrees;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Section {
@@ -47,6 +48,7 @@ pub enum Section {
     Browser,
     Updates,
     Extensions,
+    Worktrees,
     Plugins,
     Mcp,
     Skills,
@@ -69,6 +71,7 @@ impl Section {
             Section::Browser => "Browser",
             Section::Updates => "Updates",
             Section::Extensions => "Extensions",
+            Section::Worktrees => "Worktrees",
             Section::Plugins => "Plugins",
             Section::Mcp => "MCP Servers",
             Section::Skills => "Skills",
@@ -91,6 +94,7 @@ impl Section {
             Section::Browser => "browser",
             Section::Updates => "updates",
             Section::Extensions => "extensions",
+            Section::Worktrees => "worktrees",
             Section::Plugins => "plugins",
             Section::Mcp => "mcp",
             Section::Skills => "skills",
@@ -123,6 +127,7 @@ impl Section {
             Section::Extensions => {
                 "Extensions add panels, commands, agents and MCP servers to wai. They run with your permissions."
             }
+            Section::Worktrees => "Each session can work in its own worktree of this project.",
             Section::Plugins => {
                 "What Claude loads from ~/.claude/plugins: commands, skills, agents, hooks and MCP servers. A change applies to new Claude sessions."
             }
@@ -165,6 +170,7 @@ impl Section {
             Section::Browser => (Teal, Lucide::Globe),
             Section::Updates => (Green, Lucide::RefreshCw),
             Section::Extensions => (Orange, Lucide::Blocks),
+            Section::Worktrees => (Green, Lucide::GitBranch),
             Section::Plugins => (Indigo, Lucide::Plug),
             Section::Mcp => (Teal, Lucide::Server),
             Section::Skills => (Purple, Lucide::WandSparkles),
@@ -206,6 +212,7 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
             Section::Extensions,
         ],
     ),
+    ("This Project", &[Section::Worktrees]),
     (
         "Claude",
         &[
@@ -529,6 +536,8 @@ pub struct SettingsData {
     pub ext_pages: Vec<ExtPage>,
     /// Settings > Account's state; none in previews.
     pub account: Option<Entity<crate::account::Account>>,
+    /// Settings > Worktrees: what the workspace read for the open project.
+    pub worktrees: worktrees::WorktreesPage,
 }
 
 pub enum SettingsEvent {
@@ -565,6 +574,9 @@ pub enum SettingsEvent {
         key: String,
         value: Option<String>,
     },
+    /// The Worktrees page was opened: the workspace reads the project's list.
+    ShowWorktrees,
+    Worktree(worktrees::WorktreeAction),
 }
 
 #[derive(Clone)]
@@ -1993,6 +2005,7 @@ impl SettingsView {
                     .flatten(),
             )
             .children(advanced)
+            .children((section == Section::Worktrees).then(|| self.worktrees_page(cx)))
     }
 
     /// One nav row: the section's tile and name, then its tag or count.
@@ -2072,6 +2085,10 @@ impl SettingsView {
             }))
             .on_click(cx.listener(move |this, _, window, cx| match s {
                 Section::Extensions => cx.emit(SettingsEvent::OpenExtensions),
+                Section::Worktrees => {
+                    this.show(s, window, cx);
+                    cx.emit(SettingsEvent::ShowWorktrees);
+                }
                 _ => this.show(s, window, cx),
             }))
             .test_support()
@@ -2589,6 +2606,7 @@ mod tests {
             icon_themes: Vec::new(),
             ext_pages: Vec::new(),
             account: None,
+            worktrees: Default::default(),
         }
     }
 
@@ -2959,6 +2977,7 @@ mod tests {
                     Extensions,
                 ],
             ),
+            ("This Project", &[Worktrees]),
             (
                 "Claude",
                 &[Plugins, Mcp, Skills, Instructions, Agents, Hooks],
@@ -2966,6 +2985,40 @@ mod tests {
             ("Other Agents", &[Codex, Copilot, Antigravity]),
         ];
         assert_eq!(super::NAV, want);
+    }
+
+    #[test]
+    fn wt_nav_has_this_project_group() {
+        let names: Vec<_> = super::NAV.iter().map(|(g, _)| *g).collect();
+        assert_eq!(names[..2], ["wai", "This Project"]);
+        assert_eq!(super::NAV[1].1, [Section::Worktrees]);
+        assert_eq!(Section::Worktrees.title(), "Worktrees");
+        assert_eq!(
+            Section::Worktrees.tile().1.path(),
+            gpui_kit::assets::IconName::GitBranch.path()
+        );
+    }
+
+    #[gpui_kit::test]
+    fn wt_opening_worktrees_asks_for_the_list(cx: &mut TestAppContext) {
+        let (workspace, cx, _dir) = settings_ws(cx);
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Ai, None, window, cx)
+        });
+        let view = view(&workspace, cx);
+        let asked = Rc::new(RefCell::new(0));
+        let sink = asked.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&view, move |_, event: &super::SettingsEvent, _| {
+                if matches!(event, super::SettingsEvent::ShowWorktrees) {
+                    *sink.borrow_mut() += 1;
+                }
+            })
+            .detach()
+        });
+        click("settings-nav-worktrees", cx);
+        assert_eq!(*asked.borrow(), 1);
+        view.read_with(cx, |v, _| assert_eq!(v.section(), Section::Worktrees));
     }
 
     #[gpui_kit::test]

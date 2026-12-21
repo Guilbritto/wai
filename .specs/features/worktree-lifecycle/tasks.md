@@ -431,10 +431,10 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `settings_view::tests::wt_nav_has_this_project_group` (group order "wai", "This Project", then the agent groups; "Worktrees" with the git branch icon) and `wt_opening_worktrees_asks_for_the_list` pass
-- [ ] `settings_view::tests::nav_groups_match_the_spec` passes with the new group
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ settings_view::`
-- [ ] Test count: 40 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `settings_view::tests::wt_nav_has_this_project_group` (group order "wai", "This Project", then the agent groups; "Worktrees" with the git branch icon) and `wt_opening_worktrees_asks_for_the_list` pass
+- [x] `settings_view::tests::nav_groups_match_the_spec` passes with the new group
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ settings_view::`
+- [x] Test count: 40 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -1104,7 +1104,7 @@ Proof: `grep -q "Settings row with status line" docs/design-system.md && grep -q
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** (orchestrator) `#[allow(dead_code)]` marked `ponytail:` on helpers without a caller yet; each goes when its caller lands, and none remain after T34. `save_state` fills the new `AppState` fields from `..AppState::default()` until T24 keeps them.
-**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, returned 1d0a9b8; batch 2 (Phase 2, T9-T16) from 1d0a9b8, 2026-12-21.
+**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, returned 1d0a9b8; batch 2 (Phase 2, T9-T16) from 1d0a9b8, returned 50a4e3f; batch 3 (Phase 3, T17-T24) from 50a4e3f, 2026-12-21.
 **Walked:** not yet.
 
 ---

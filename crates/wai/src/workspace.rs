@@ -4668,6 +4668,7 @@ impl Workspace {
             project_default: wai_settings::project_default_agent(&self.project)
                 .filter(|p| Some(p) == self.settings.default_agent.as_ref()),
             account: Some(self.account.clone()),
+            worktrees: Default::default(),
         }
     }
 
@@ -4833,6 +4834,7 @@ impl Workspace {
                 SettingsEvent::ExtSetting { ext, key, value } => {
                     this.set_ext_setting(ext, key, value.clone(), window, cx)
                 }
+                SettingsEvent::ShowWorktrees | SettingsEvent::Worktree(_) => {}
             },
         )
         .detach();
