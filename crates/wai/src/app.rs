@@ -1714,6 +1714,7 @@ fn source_control_repo(state: &str) -> PathBuf {
     );
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "init"]);
+    git(&["branch", "main"]); // the default branch, so the PR items do not read "On the default branch"
     git(&["init", "-q", "--bare", origin.to_str().unwrap()]);
     git(&["remote", "add", "origin", origin.to_str().unwrap()]);
     git(&["push", "-q", "-u", "origin", "fix/updater-502"]);
