@@ -2527,6 +2527,7 @@ mod tests {
     }
 
     /// `repo` with an empty bare `origin` next to it.
+    #[cfg(unix)]
     fn add_origin(repo: &std::path::Path) -> std::path::PathBuf {
         let bare = repo.parent().unwrap().join("origin.git");
         crate::git::tests::git(

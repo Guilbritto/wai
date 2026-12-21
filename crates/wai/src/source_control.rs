@@ -744,6 +744,7 @@ pub(crate) mod tests {
         format!("--reply-file {}", wai_agent::quote(&file))
     }
 
+    #[cfg(unix)]
     fn linked(
         session: &Entity<ChatSession>,
         cx: &mut VisualTestContext,

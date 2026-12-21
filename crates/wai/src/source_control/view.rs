@@ -196,6 +196,7 @@ fn primary_view(
     let this = cx.entity().downgrade();
     let groups = groups.to_vec();
     let (ink, note) = (aurora::tinta(cx), aurora::nevoa(cx));
+    let note_size = fonts::ui(cx, 11.);
     // The menu is as wide as the split, under it.
     let measure = {
         let this = this.clone();
@@ -255,7 +256,7 @@ fn primary_view(
                                         .min_w_0()
                                         .truncate()
                                         .text_right()
-                                        .text_size(px(11.))
+                                        .text_size(note_size)
                                         .opacity(0.7)
                                         .text_color(note)
                                         .child(hint),
