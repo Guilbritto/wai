@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
@@ -12,9 +14,12 @@ use wai_ext::panel::Tone;
 use wai_settings::Change;
 use wai_settings::worktree::WorktreeConfig;
 
-use super::{SettingsEvent, SettingsView, card, named, setting, titled};
+use super::{SettingsEvent, SettingsView, card, named, pill_button, setting, titled};
 use crate::appearance::fonts;
-use crate::worktrees::{Page, RowFacts, delete_block, status_line};
+use crate::worktrees::{
+    CLEANUP_OPTIONS, Page, RowFacts, cleanup_label, copy_field, delete_block, parse_copy,
+    script_note, status_line,
+};
 use crate::{campo, path_field};
 
 /// What the workspace read for the open project.
@@ -58,6 +63,52 @@ const NOTE: [(&str, bool); 5] = [
         false,
     ),
 ];
+
+/// The three text fields: Copy files, Setup script and Archive script.
+pub(super) struct Fields {
+    inputs: [Entity<InputState>; 3],
+    /// Per input: it holds edits not committed yet (Enter or blur): a reload leaves it alone.
+    editing: [bool; 3],
+    /// Per input: the text last saved or shown, so an input that holds it again has no edit.
+    shown: [String; 3],
+    _subs: Vec<Subscription>,
+}
+
+impl Fields {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
+        let make = |hint: &str, window: &mut Window, cx: &mut Context<SettingsView>| {
+            let hint = hint.to_string();
+            cx.new(|cx| InputState::new(window, cx).placeholder(hint))
+        };
+        let inputs = [
+            make(".env, config/*.json", window, cx),
+            make("pnpm install", window, cx),
+            make("git push", window, cx),
+        ];
+        let _subs = inputs
+            .iter()
+            .enumerate()
+            .map(|(ix, input)| {
+                cx.subscribe(input, move |this, _, event: &InputEvent, cx| match event {
+                    InputEvent::Change => {
+                        let text = this.wt.inputs[ix].read(cx).value();
+                        this.wt.editing[ix] = text.trim() != this.wt.shown[ix];
+                    }
+                    InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                        this.commit_worktree(ix, cx)
+                    }
+                    _ => {}
+                })
+            })
+            .collect();
+        Self {
+            inputs,
+            editing: [false; 3],
+            shown: Default::default(),
+            _subs,
+        }
+    }
+}
 
 fn emit(view: &WeakEntity<SettingsView>, action: WorktreeAction, cx: &mut App) {
     view.update(cx, |_, cx| cx.emit(SettingsEvent::Worktree(action)))
@@ -131,6 +182,120 @@ fn row_menu_items(menu: PopupMenu, row: &RowFacts, view: &WeakEntity<SettingsVie
 }
 
 impl SettingsView {
+    /// The fields show the project file's `[worktree]` table, but for the one being edited.
+    pub(super) fn sync_worktrees(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let config = self.data.worktrees.config.clone().unwrap_or_default();
+        let texts = [
+            copy_field(&config.copy),
+            config.setup.unwrap_or_default(),
+            config.on_archive.unwrap_or_default(),
+        ];
+        for (ix, text) in texts.into_iter().enumerate() {
+            let input = self.wt.inputs[ix].clone();
+            if !input.focus_handle(cx).is_focused(window) {
+                self.wt.editing[ix] = false;
+                self.wt.shown[ix] = text.clone();
+                input.update(cx, |i, cx| i.set_value(text, window, cx));
+            }
+        }
+    }
+
+    /// Enter or blur: the text becomes a `[worktree]` change, if it was edited.
+    fn commit_worktree(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.wt.editing[ix]) {
+            return;
+        }
+        let text = self.wt.inputs[ix].read(cx).value().trim().to_string();
+        self.wt.shown[ix] = text.clone();
+        let script = (!text.is_empty()).then(|| text.clone());
+        let change = match ix {
+            0 => Change::WorktreeCopy(parse_copy(&text)),
+            1 => Change::WorktreeSetup(script),
+            _ => Change::WorktreeOnArchive(script),
+        };
+        cx.emit(SettingsEvent::Worktree(WorktreeAction::Save(change)));
+    }
+
+    /// An input of a settings card, with its id and label for the tests.
+    fn wt_input(&self, ix: usize, label: &'static str, cx: &App) -> AnyElement {
+        div()
+            .id(format!("wt-input-{label}"))
+            .aria_label(label)
+            .w(px(280.))
+            .font_family(fonts::editor_family(cx))
+            .child(campo::field(
+                Input::new(&self.wt.inputs[ix]).small(),
+                false,
+                cx,
+            ))
+            .test_support()
+            .into_any_element()
+    }
+
+    /// A script's field with the note under it.
+    fn wt_script(&self, ix: usize, label: &'static str, approved: bool, cx: &App) -> AnyElement {
+        let config = self.data.worktrees.config.as_ref().ok();
+        let command = config.and_then(|c| match ix {
+            1 => c.setup.as_deref(),
+            _ => c.on_archive.as_deref(),
+        });
+        let note = script_note(command, approved).map(|n| {
+            let text = n.text;
+            h_flex()
+                .id(format!("wt-note-{label}"))
+                .aria_label(text)
+                .gap_1()
+                .items_center()
+                .justify_end()
+                .text_size(fonts::ui(cx, 12.))
+                .text_color(cx.theme().muted_foreground)
+                .children(n.icon.map(|icon| {
+                    Icon::new(icon)
+                        .with_size(px(12.))
+                        .text_color(campo::tone_color(n.tone, cx))
+                }))
+                .child(text)
+                .test_support()
+        });
+        v_flex()
+            .gap_1()
+            .items_end()
+            .child(self.wt_input(ix, label, cx))
+            .children(note)
+            .into_any_element()
+    }
+
+    /// The Clean Up popup: the saved days as the button's label, the options in its menu.
+    fn wt_cleanup(&self, cx: &mut Context<Self>) -> AnyElement {
+        let days =
+            (self.data.worktrees.config.as_ref().ok()).and_then(|c| c.remove_merged_after_days);
+        let label = cleanup_label(days);
+        let view = cx.entity().downgrade();
+        let button = pill_button(
+            Button::new("wt-cleanup-button")
+                .label(label.clone())
+                .icon(Lucide::ChevronDown),
+            cx,
+        )
+        .dropdown_menu(move |menu, _, _| {
+            CLEANUP_OPTIONS.iter().fold(menu, |menu, (text, value)| {
+                let (view, value) = (view.clone(), *value);
+                menu.item(PopupMenuItem::new(*text).checked(value == days).on_click(
+                    move |_, _, cx| {
+                        let save = WorktreeAction::Save(Change::WorktreeRemoveMerged(value));
+                        emit(&view, save, cx)
+                    },
+                ))
+            })
+        });
+        div()
+            .id("wt-cleanup")
+            .aria_label(label)
+            .child(button)
+            .test_support()
+            .into_any_element()
+    }
+
     /// The line under the page's title.
     pub(super) fn worktrees_lead(&self) -> String {
         match &self.data.worktrees.page {
@@ -186,13 +351,26 @@ impl SettingsView {
                 .collect();
             v_flex().gap_2().child(heading).child(card(rows, cx))
         });
-        let off = |label: &'static str, hint: &'static str, cx: &App| {
+        let off = |label: &'static str, hint: &'static str, control: AnyElement, cx: &App| {
             let left = named(label, Some(hint.into()), "", cx)
                 .id(format!("wt-setting-{label}"))
                 .aria_label(label)
                 .test_support();
-            setting(left, div())
+            setting(left, control)
         };
+        let config = self.data.worktrees.config.clone().unwrap_or_default();
+        let (setup_ok, archive_ok) = self.data.worktrees.approved;
+        let remove_on_archive = cx.entity().downgrade();
+        let switch = div()
+            .child(
+                Switch::new("wt-remove-switch")
+                    .checked(config.remove_on_archive)
+                    .on_click(move |on: &bool, _, cx| {
+                        let save = WorktreeAction::Save(Change::WorktreeRemoveOnArchive(*on));
+                        emit(&remove_on_archive, save, cx)
+                    }),
+            )
+            .into_any_element();
         let titled = |title: &'static str, body: Div, cx: &App| {
             div()
                 .id(format!("wt-card-{title}"))
@@ -205,9 +383,15 @@ impl SettingsView {
                 off(
                     "Copy files",
                     "Untracked files the new worktree needs, such as secrets.",
+                    self.wt_input(0, "Copy files", cx),
                     cx,
                 ),
-                off("Setup script", "Runs in the new worktree, once.", cx),
+                off(
+                    "Setup script",
+                    "Runs in the new worktree, once.",
+                    self.wt_script(1, "Setup script", setup_ok, cx),
+                    cx,
+                ),
             ],
             cx,
         );
@@ -216,11 +400,13 @@ impl SettingsView {
                 off(
                     "Archive script",
                     "Runs in the worktree when its session is archived.",
+                    self.wt_script(2, "Archive script", archive_ok, cx),
                     cx,
                 ),
                 off(
                     "Remove the worktree",
                     "Only when it has no uncommitted changes.",
+                    switch,
                     cx,
                 ),
             ],
@@ -230,6 +416,7 @@ impl SettingsView {
             [off(
                 "Remove worktrees whose pull request merged",
                 "Never while a session still uses it.",
+                self.wt_cleanup(cx),
                 cx,
             )],
             cx,
@@ -354,6 +541,9 @@ mod tests {
     use std::path::PathBuf;
     use std::rc::Rc;
 
+    use wai_settings::Change;
+    use wai_settings::worktree::WorktreeConfig;
+
     use super::{Page, RowFacts, WorktreeAction, WorktreesPage};
     use crate::settings_view::{Section, SettingsView};
     use crate::workspace::tests::{click, open};
@@ -384,6 +574,16 @@ mod tests {
         page: Option<Page>,
         cx: &mut TestAppContext,
     ) -> (&mut VisualTestContext, Entity<SettingsView>) {
+        show_with(page, WorktreeConfig::default(), (false, false), cx)
+    }
+
+    /// The page with the project's `[worktree]` table and whether its scripts are approved.
+    pub(super) fn show_with(
+        page: Option<Page>,
+        config: WorktreeConfig,
+        approved: (bool, bool),
+        cx: &mut TestAppContext,
+    ) -> (&mut VisualTestContext, Entity<SettingsView>) {
         let (workspace, cx) = open(cx, Settings::default());
         workspace.update_in(cx, |w, window, cx| {
             w.open_settings(Section::Worktrees, None, window, cx)
@@ -394,8 +594,10 @@ mod tests {
         view.update(cx, |v, cx| {
             v.data.worktrees = WorktreesPage {
                 page,
-                ..Default::default()
+                config: Ok(config),
+                approved,
             };
+            v.stale = true;
             cx.notify();
         });
         cx.run_until_parked();
@@ -710,5 +912,156 @@ mod tests {
             vec![facts("wai", true), used],
             cx,
         );
+    }
+
+    fn config() -> WorktreeConfig {
+        WorktreeConfig {
+            copy: vec![".env".into(), "config/*.json".into()],
+            setup: Some("pnpm install".into()),
+            on_archive: Some("git push".into()),
+            remove_on_archive: true,
+            remove_merged_after_days: Some(14),
+        }
+    }
+
+    /// The text of the page's three inputs.
+    fn texts(view: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Vec<String> {
+        view.read_with(cx, |v, cx| {
+            v.wt.inputs
+                .iter()
+                .map(|i| i.read(cx).value().to_string())
+                .collect()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn wt_fields_show_the_config(cx: &mut TestAppContext) {
+        let (cx, view) = show_with(Some(listed(vec![])), config(), (true, false), cx);
+        assert_eq!(
+            texts(&view, cx),
+            [".env, config/*.json", "pnpm install", "git push"]
+        );
+        for label in ["Copy files", "Setup script", "Archive script"] {
+            assert!(find(&format!("wt-input-{label}"), cx).is_some(), "{label}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn wt_script_fields_show_their_note(cx: &mut TestAppContext) {
+        let (cx, _view) = show_with(Some(listed(vec![])), config(), (true, false), cx);
+        let note = |label: &str, cx: &mut VisualTestContext| {
+            find(&format!("wt-note-{label}"), cx).map(|n| n.label().unwrap_or_default().to_string())
+        };
+        assert_eq!(note("Setup script", cx).as_deref(), Some("Approved by you"));
+        assert_eq!(
+            note("Archive script", cx).as_deref(),
+            Some("Not approved yet. wai asks before the first run")
+        );
+        let (cx, _view) = show(Some(listed(vec![])), cx);
+        assert_eq!(note("Setup script", cx).as_deref(), Some("Not set"));
+        assert_eq!(note("Archive script", cx).as_deref(), Some("Not set"));
+    }
+
+    #[gpui_kit::test]
+    fn wt_switch_and_popup_show_the_config(cx: &mut TestAppContext) {
+        let (cx, _view) = show_with(Some(listed(vec![])), config(), (false, false), cx);
+        assert_eq!(find("wt-remove-switch", cx).unwrap().checked(), Some(true));
+        assert_eq!(
+            find("wt-cleanup", cx).unwrap().label(),
+            Some("After 14 Days")
+        );
+        let (cx, _view) = show(Some(listed(vec![])), cx);
+        assert_eq!(find("wt-remove-switch", cx).unwrap().checked(), Some(false));
+        assert_eq!(find("wt-cleanup", cx).unwrap().label(), Some("Never"));
+        click("wt-cleanup", cx);
+        let labels = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let mut items = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            items.sort_by(|a, b| {
+                a.bounds()
+                    .origin
+                    .y
+                    .partial_cmp(&b.bounds().origin.y)
+                    .unwrap()
+            });
+            items
+                .iter()
+                .filter_map(|i| i.label().map(str::to_string))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            labels,
+            [
+                "Never",
+                "Right Away",
+                "After 1 Day",
+                "After 7 Days",
+                "After 30 Days"
+            ]
+        );
+    }
+
+    /// Types `text` into input `ix`, replacing what it held.
+    fn type_into(view: &Entity<SettingsView>, ix: usize, text: &str, cx: &mut VisualTestContext) {
+        let input = view.read_with(cx, |v, _| v.wt.inputs[ix].clone());
+        input.update_in(cx, |i, window, cx| {
+            i.focus(window, cx);
+            i.set_value("", window, cx);
+        });
+        cx.update(|window, cx| window.render_frame(cx));
+        cx.run_until_parked();
+        if !text.is_empty() {
+            cx.simulate_input(text);
+        } else {
+            cx.simulate_keystrokes("a backspace");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn wt_fields_emit_their_change(cx: &mut TestAppContext) {
+        let (cx, view) = show(Some(listed(vec![])), cx);
+        cx.update(|window, _| window.activate_window());
+        let seen = actions(&view, cx);
+        let save = |c| WorktreeAction::Save(c);
+        type_into(&view, 0, " .env , config/*.json,, ", cx);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            seen.borrow().last(),
+            Some(&save(Change::WorktreeCopy(vec![
+                ".env".into(),
+                "config/*.json".into()
+            ])))
+        );
+        type_into(&view, 1, "pnpm install", cx);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            seen.borrow().last(),
+            Some(&save(Change::WorktreeSetup(Some("pnpm install".into()))))
+        );
+        // Blur commits too: leaving the field ends the edit.
+        type_into(&view, 2, "git push", cx);
+        cx.simulate_keystrokes("tab");
+        assert_eq!(
+            seen.borrow().last(),
+            Some(&save(Change::WorktreeOnArchive(Some("git push".into()))))
+        );
+        type_into(&view, 1, "", cx);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            seen.borrow().last(),
+            Some(&save(Change::WorktreeSetup(None)))
+        );
+        click("wt-remove-switch", cx);
+        assert_eq!(
+            seen.borrow().last(),
+            Some(&save(Change::WorktreeRemoveOnArchive(true)))
+        );
+        click("wt-cleanup", cx);
+        pick("After 7 Days", cx);
+        assert_eq!(
+            seen.borrow().last(),
+            Some(&save(Change::WorktreeRemoveMerged(Some(7))))
+        );
+        assert_eq!(seen.borrow().len(), 6, "each gesture saves once");
     }
 }

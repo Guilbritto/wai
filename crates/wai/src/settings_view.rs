@@ -744,6 +744,8 @@ pub struct SettingsView {
     models: BTreeMap<String, Entity<SelectState<Vec<ModelChoice>>>>,
     pub(crate) shell: Entity<InputState>,
     repo: Entity<InputState>,
+    /// The Worktrees page's text fields.
+    wt: worktrees::Fields,
     /// The unfolded Advanced row's command; Enter asks to run it.
     pub(crate) command: Entity<InputState>,
     /// The agent whose Advanced is unfolded.
@@ -872,6 +874,7 @@ impl SettingsView {
                 _ => {}
             }),
         );
+        let wt = worktrees::Fields::new(window, cx);
         let mut this = Self {
             section,
             focus: cx.focus_handle(),
@@ -888,6 +891,7 @@ impl SettingsView {
             models: BTreeMap::new(),
             shell,
             repo,
+            wt,
             command,
             advanced: None,
             editing: [false; 3],
@@ -1244,6 +1248,7 @@ impl SettingsView {
             let text = row.command.clone();
             (self.command).update(cx, |i, cx| i.set_value(text, window, cx));
         }
+        self.sync_worktrees(window, cx);
         self.sync_ext(window, cx);
     }
 

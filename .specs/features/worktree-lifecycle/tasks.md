@@ -492,9 +492,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `settings_view::worktrees::tests::wt_fields_show_the_config`, `wt_script_fields_show_their_note`, `wt_switch_and_popup_show_the_config` (14 shows "After 14 Days") and `wt_fields_emit_their_change` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 56 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `settings_view::worktrees::tests::wt_fields_show_the_config`, `wt_script_fields_show_their_note`, `wt_switch_and_popup_show_the_config` (14 shows "After 14 Days") and `wt_fields_emit_their_change` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 56 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
