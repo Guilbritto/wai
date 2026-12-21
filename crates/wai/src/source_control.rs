@@ -939,12 +939,22 @@ pub(crate) mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let repo = repo_with(&tmp.path().join("repo"), &[]);
         let (_w, _session, sc, cx) = in_repo(&repo, cx);
-        let before = sc.read_with(cx, |sc, _| sc.runs());
-        for _ in 0..10 {
-            sc.update(cx, |sc, cx| sc.refresh(cx));
-        }
         settle(600, &sc, cx);
-        assert_eq!(sc.read_with(cx, |sc, _| sc.runs()), before + 1);
+        let before = sc.read_with(cx, |sc, _| sc.runs());
+        // A run starts; the test executor holds it until the next park, so the refreshes land
+        // while it is in flight.
+        sc.update(cx, |sc, cx| {
+            sc.run(cx);
+            for _ in 0..10 {
+                sc.refresh(cx);
+            }
+        });
+        settle(600, &sc, cx);
+        assert_eq!(
+            sc.read_with(cx, |sc, _| sc.runs()),
+            before + 2,
+            "the run in flight, then one more"
+        );
     }
 
     #[gpui_kit::test]
