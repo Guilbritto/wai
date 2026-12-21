@@ -211,9 +211,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `git::tests::wt_remove_refuses_uncommitted_files` (a worktree with an edited file stays, the error is Git's first line; a clean one with ignored files goes) and `wt_delete_branch_refused_when_checked_out` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 6 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `git::tests::wt_remove_refuses_uncommitted_files` (a worktree with an edited file stays, the error is Git's first line; a clean one with ignored files goes) and `wt_delete_branch_refused_when_checked_out` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 6 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: quick

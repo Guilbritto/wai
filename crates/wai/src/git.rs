@@ -473,6 +473,24 @@ pub(crate) fn contains(root: &Path, default: &str, branch: &str) -> bool {
     ok(root, &["merge-base", "--is-ancestor", branch, default])
 }
 
+/// Removes the worktree at `path`, never with `--force`: Git's first error line when it refuses.
+pub(crate) fn remove_worktree(root: &Path, path: &Path) -> Result<(), String> {
+    let path = path.to_string_lossy();
+    // A big `node_modules` takes a while to go.
+    run_with(
+        root,
+        &["worktree", "remove", &path],
+        Duration::from_secs(600),
+        None,
+    )
+    .map(drop)
+}
+
+/// Deletes the local branch, merged or not.
+pub(crate) fn delete_branch(root: &Path, branch: &str) -> Result<(), String> {
+    run(root, &["branch", "-D", branch]).map(drop)
+}
+
 pub(crate) fn worktree_blocked(repo: &Repo) -> Option<&'static str> {
     repo.submodules.then_some(SUBMODULE_HINT)
 }
@@ -2098,5 +2116,70 @@ pub(crate) mod tests {
         git(&root, &["merge", "wai/x"]);
         assert_eq!(ahead(&root, "main", "wai/x"), 0);
         assert!(contains(&root, "main", "wai/x"));
+    }
+
+    #[test]
+    fn wt_remove_refuses_uncommitted_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(&tmp.path().join("repo"), &[]);
+        let add = |name: &str| {
+            let path = tmp.path().join(name);
+            git(
+                &root,
+                &[
+                    "worktree",
+                    "add",
+                    "-b",
+                    &format!("wai/{name}"),
+                    path.to_str().unwrap(),
+                ],
+            );
+            path
+        };
+        let dirty = add("dirty");
+        std::fs::write(dirty.join("a.txt"), "edited").unwrap();
+        let err = remove_worktree(&root, &dirty).unwrap_err();
+        assert!(
+            err.contains("contains modified or untracked files"),
+            "{err}"
+        );
+        assert!(!err.contains('\n') && dirty.exists());
+        let clean = add("clean");
+        std::fs::write(root.join(".gitignore"), "*.log\nnode_modules/\n").unwrap();
+        commit_all(&root, 1, "ignore");
+        git(&clean, &["merge", "main"]);
+        std::fs::create_dir_all(clean.join("node_modules")).unwrap();
+        std::fs::write(clean.join("node_modules/x"), "x").unwrap();
+        std::fs::write(clean.join("debug.log"), "x").unwrap();
+        remove_worktree(&root, &clean).unwrap();
+        assert!(!clean.exists());
+        let listed: Vec<_> = worktree_list(&root)
+            .unwrap()
+            .into_iter()
+            .filter_map(|e| e.branch)
+            .collect();
+        assert_eq!(listed, ["main", "wai/dirty"]);
+    }
+
+    #[test]
+    fn wt_delete_branch_refused_when_checked_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(&tmp.path().join("repo"), &[]);
+        let wt = tmp.path().join("wt");
+        git(
+            &root,
+            &["worktree", "add", "-b", "wai/x", wt.to_str().unwrap()],
+        );
+        assert!(delete_branch(&root, "wai/x").is_err());
+        assert!(ok(
+            &root,
+            &["rev-parse", "--verify", "--quiet", "refs/heads/wai/x"]
+        ));
+        remove_worktree(&root, &wt).unwrap();
+        delete_branch(&root, "wai/x").unwrap();
+        assert!(!ok(
+            &root,
+            &["rev-parse", "--verify", "--quiet", "refs/heads/wai/x"]
+        ));
     }
 }
