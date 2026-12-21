@@ -1676,14 +1676,15 @@ async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), 
     executor.timer(Duration::from_millis(300)).await;
 }
 
-/// A throwaway repository for `WAI_SHOT_SOURCE_CONTROL`: branch `fix/updater-502`, a committed
-/// `updater.rs` and `CHANGELOG.md`, `CHANGELOG.md` edited (+2 -2) and `.wai/notes.md` untracked;
-/// with `staged`, also `updater.rs` edited (+38 -6) and `ext_host/tests.rs` added (+54), both staged.
+/// A throwaway repository for `WAI_SHOT_SOURCE_CONTROL`: branch `fix/updater-502` pushed to a
+/// bare `origin`, a committed `updater.rs` and `CHANGELOG.md`. `staged` and `menu` add
+/// `CHANGELOG.md` edited (+2 -2) and `.wai/notes.md` untracked, `updater.rs` edited (+38 -6) and
+/// `updater/tests.rs` added (+54), both staged; `pr` the first two only; `failed` leaves it clean.
+/// `menu` also has one commit not pushed, so Push and Undo Last Commit are live.
 #[cfg(feature = "screenshot")]
-fn source_control_repo(staged: bool) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("wai-shot-sc-{}", std::process::id()))
-        .join("wai");
+fn source_control_repo(state: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("wai-shot-sc-{}", std::process::id()));
+    let (dir, origin) = (root.join("wai"), root.join("origin.git"));
     std::fs::create_dir_all(&dir).unwrap();
     let git = |args: &[&str]| {
         let done = std::process::Command::new("git")
@@ -1713,6 +1714,17 @@ fn source_control_repo(staged: bool) -> PathBuf {
     );
     git(&["add", "."]);
     git(&["commit", "-q", "-m", "init"]);
+    git(&["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(&["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(&["push", "-q", "-u", "origin", "fix/updater-502"]);
+    if state == "menu" {
+        write("crates/wai/src/net.rs", lines("    let net =", 1, 12));
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "net"]);
+    }
+    if state == "failed" {
+        return dir;
+    }
     write(
         "CHANGELOG.md",
         format!(
@@ -1724,7 +1736,7 @@ fn source_control_repo(staged: bool) -> PathBuf {
         ".wai/notes.md",
         "# Notes\n\n- retry three times\n- backoff 1s, 2s, 4s\n".into(),
     );
-    if staged {
+    if state != "pr" {
         write(
             "crates/wai/src/updater.rs",
             format!(
@@ -1734,7 +1746,7 @@ fn source_control_repo(staged: bool) -> PathBuf {
             ),
         );
         write(
-            "crates/wai/src/ext_host/tests.rs",
+            "crates/wai/src/updater/tests.rs",
             lines("    let case =", 1, 54),
         );
         git(&["add", "crates"]);
@@ -1798,11 +1810,7 @@ async fn source_control_shot(
         executor.timer(Duration::from_millis(50)).await;
     }
     executor.timer(Duration::from_millis(3000)).await;
-    let repo = match failed {
-        // Outside a repository: no Source Control, as in the capture.
-        true => std::env::temp_dir(),
-        false => source_control_repo(state != "pr"),
-    };
+    let repo = source_control_repo(state);
     let titles = [
         "Fix flaky ext_host tests",
         "Release notes for 0.34",
@@ -2013,7 +2021,7 @@ async fn source_control_shot(
                         });
                         s.model.items.push(tool(
                             "t4c",
-                            "Editing updater.rs",
+                            "Edit updater.rs",
                             "edit",
                             "",
                             wai_agent::ToolStatus::InProgress,
@@ -2082,6 +2090,12 @@ async fn source_control_shot(
             panes: vec![ids[15].clone()],
             focused: 0,
         }];
+        if failed {
+            // The capture lists Updater first under Working, without Palette and Remote QR.
+            w.sessions.swap(3, 4);
+            w.sessions
+                .retain(|s| ![&ids[2], &ids[9]].contains(&&s.read(cx).id));
+        }
         cx.notify();
     });
     let focus = sessions[4].clone();
