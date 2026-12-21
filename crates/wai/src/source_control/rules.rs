@@ -282,9 +282,14 @@ impl Facts {
         self.status.files.iter().any(|f| f.conflicted)
     }
 
-    /// Staged files and a message: what every Commit item needs.
+    /// Staged files and a message, with no conflict and nothing running: what every Commit item
+    /// needs.
     fn can_commit(&self) -> bool {
-        self.staged() && self.has_message()
+        self.staged()
+            && self.has_message()
+            && !self.conflicted()
+            && self.running.is_none()
+            && !self.creating_pr
     }
 
     fn on_default_branch(&self) -> bool {
@@ -1066,6 +1071,31 @@ mod tests {
         for f in [no_message, nothing_staged] {
             for label in commits {
                 assert!(!find(&menu(&f), label).enabled, "{label} without one");
+            }
+        }
+    }
+
+    #[test]
+    fn cpr_menu_commit_items_wait_for_conflicts_and_running_actions() {
+        let conflict = File {
+            conflicted: true,
+            ..file("c.rs", None, None)
+        };
+        let conflicted = Facts {
+            message: "fix: it".into(),
+            ..facts(vec![conflict, staged_file()])
+        };
+        let running = Facts {
+            running: Some("Pushing\u{2026}".into()),
+            ..ready()
+        };
+        let creating = Facts {
+            creating_pr: true,
+            ..ready()
+        };
+        for f in [conflicted, running, creating] {
+            for label in ["Commit", "Commit & Push", "Commit, Push & Create PR"] {
+                assert!(!find(&menu(&f), label).enabled, "{label}: {f:?}");
             }
         }
     }
