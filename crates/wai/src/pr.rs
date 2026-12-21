@@ -212,7 +212,7 @@ pub(crate) struct ChecksLine {
     pub summary: Option<String>,
     /// Checks run and none has failed.
     pub spinner: bool,
-    /// Time since the first running check started.
+    /// Time since the first running check started, as a clock: `0:40`.
     pub since: Option<String>,
     pub failed: Vec<FailedCheck>,
     pub review: Option<String>,
@@ -269,7 +269,7 @@ pub(crate) fn checks_line(pr: &PullRequest, now: i64) -> ChecksLine {
         line.since = first
             .filter_map(|c| c.started)
             .min()
-            .map(|t| duration(now - t));
+            .map(|t| crate::sidebar::clock_age(Duration::from_secs((now - t).max(0) as u64)));
     } else if passed > 0 {
         line.summary = Some(format!("{passed} checks passed"));
     } else {
@@ -637,10 +637,8 @@ pub(crate) fn ext_json(pr: &PullRequest) -> serde_json::Value {
     })
 }
 
-/// Creating the pull request: the title and body come from the agent or from `gh` itself.
-const CREATE_TIMEOUT: Duration = Duration::from_secs(60);
-/// Reading it over the network.
-const READ_TIMEOUT: Duration = Duration::from_secs(120);
+/// Every `gh` call goes over the network: creating the pull request and reading it (SC-64).
+const GH_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The pull request a session is linked to.
 #[derive(Debug, Clone, PartialEq)]
@@ -692,7 +690,7 @@ fn current(gh: &Path, root: &Path) -> Result<Link, String> {
         gh,
         root,
         &["pr", "view", "--json", "number,url,title"],
-        READ_TIMEOUT,
+        GH_TIMEOUT,
         None,
     )?;
     let v: Value = serde_json::from_str(&json).map_err(|e| format!("gh pr view: {e}"))?;
@@ -725,14 +723,14 @@ pub(crate) fn create(
                 "--body-file",
                 "-",
             ],
-            CREATE_TIMEOUT,
+            GH_TIMEOUT,
             Some(body.as_bytes()),
         ),
         None => gh_run(
             gh,
             root,
             &["pr", "create", "--base", base, "--fill"],
-            CREATE_TIMEOUT,
+            GH_TIMEOUT,
             None,
         ),
     };
@@ -761,7 +759,7 @@ pub(crate) fn read(gh: &Path, root: &Path, number: u64) -> Result<Read, String> 
         gh,
         root,
         &["pr", "view", &n, "--json", VIEW_FIELDS],
-        READ_TIMEOUT,
+        GH_TIMEOUT,
         None,
     )?;
     let lines = gh_run(
@@ -771,7 +769,7 @@ pub(crate) fn read(gh: &Path, root: &Path, number: u64) -> Result<Read, String> 
             "api",
             &format!("repos/{{owner}}/{{repo}}/pulls/{n}/comments"),
         ],
-        READ_TIMEOUT,
+        GH_TIMEOUT,
         None,
     )?;
     parse_view(&view, &lines)
@@ -783,7 +781,7 @@ pub(crate) fn me(gh: &Path, root: &Path) -> Result<String, String> {
         gh,
         root,
         &["api", "user", "--jq", ".login"],
-        READ_TIMEOUT,
+        GH_TIMEOUT,
         None,
     )?;
     Ok(out.trim().to_string())
@@ -921,6 +919,11 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn cpr_gh_calls_time_out_at_120s() {
+        assert_eq!(proc::timed_out(GH_TIMEOUT), "Timed out after 120s");
+    }
+
+    #[test]
     fn cpr_checks_line_running_counts_and_times() {
         let line = checks_line(
             &pr(vec![
@@ -932,7 +935,7 @@ pub(crate) mod tests {
         );
         assert_eq!(line.summary.as_deref(), Some("2 checks running"));
         assert!(line.spinner);
-        assert_eq!(line.since.as_deref(), Some("2m 5s"));
+        assert_eq!(line.since.as_deref(), Some("2:05"));
         assert!(line.failed.is_empty());
     }
 

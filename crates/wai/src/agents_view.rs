@@ -28,6 +28,20 @@ pub struct AgentsView {
     _watching: Vec<Subscription>,
     /// The cards' working spinner: see `Spinning`.
     spinning: Entity<Spinning>,
+    /// The running checks' spinner, grey.
+    checks_spinning: Entity<ChecksSpinning>,
+}
+
+/// The Pull Request section's spinner while checks run: grey, as the capture draws it. Its own view
+/// for the reason of `Spinning`.
+struct ChecksSpinning;
+
+impl Render for ChecksSpinning {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        gpui_kit::component::spinner::Spinner::new()
+            .xsmall()
+            .color(aurora::nevoa(cx))
+    }
 }
 
 impl EventEmitter<ShowSession> for AgentsView {}
@@ -118,6 +132,7 @@ impl AgentsView {
             sessions: Vec::new(),
             _watching: Vec::new(),
             spinning: cx.new(|_| Spinning),
+            checks_spinning: cx.new(|_| ChecksSpinning),
         }
     }
 
@@ -364,7 +379,9 @@ impl Workspace {
         }
         let inspector = v_flex().id("inspector").size_full();
         let spinning = self.agents.read(cx).spinning.clone();
-        let pull_request = session.and_then(|s| pull_request_section(s.read(cx), &spinning, cx));
+        let checks_spinning = self.agents.read(cx).checks_spinning.clone();
+        let pull_request =
+            session.and_then(|s| pull_request_section(s.read(cx), &checks_spinning, cx));
         let watching = session.and_then(|s| watching_section(s, cx.entity().downgrade(), cx));
         // A snoozed session shows its Snoozed section and nothing else.
         if let Some(snoozed) = snoozed {
@@ -639,7 +656,7 @@ fn source_control_section(sc: &Entity<SourceControl>, cx: &App) -> Stateful<Div>
 /// it. `None` until the session has a PR.
 fn pull_request_section(
     s: &ChatSession,
-    spinning: &Entity<Spinning>,
+    spinning: &Entity<ChecksSpinning>,
     cx: &App,
 ) -> Option<Stateful<Div>> {
     let pr = s.pr.as_ref()?;
@@ -750,8 +767,13 @@ fn pull_request_section(
         } else {
             None
         };
+        // After the failed checks, "passed" goes to the right, as a figure.
+        let (text, figure) = match summary.strip_suffix(" other checks passed") {
+            Some(n) => (format!("{n} other checks"), Some("passed".to_string())),
+            None => (summary.clone(), line.since.clone()),
+        };
         rows.push(
-            row(glyph, summary.clone(), line.since.clone(), "pr-since")
+            row(glyph, text, figure, "pr-since")
                 .id("pr-checks")
                 .test_support()
                 .aria_label(summary)
@@ -1583,8 +1605,29 @@ mod tests {
         );
         assert!(sc_found("pr-spinner", cx));
         let since = sc_label("pr-since", cx).unwrap();
-        let secs: i64 = since.trim_end_matches('s').parse().unwrap_or(0);
-        assert!((40..55).contains(&secs), "{since}"); // 40 s, plus a slow runner's lag
+        let (m, s) = since.split_once(':').unwrap_or_default();
+        let secs = m.parse::<i64>().unwrap_or(-1) * 60 + s.parse::<i64>().unwrap_or(0);
+        assert!((40..55).contains(&secs), "{since}"); // 0:40, plus a slow runner's lag
+    }
+
+    #[gpui_kit::test]
+    fn cpr_failed_checks_summarise_the_passed_ones(cx: &mut TestAppContext) {
+        use wai_settings::{Check, CheckStatus};
+        let (_tmp, _w, cx) = with_pr(cx, |pr| {
+            let check = |name: &str, status| Check {
+                name: name.into(),
+                status,
+                ..Default::default()
+            };
+            pr.checks = vec![check("clippy", CheckStatus::Failed)];
+            pr.checks
+                .extend((0..5).map(|n| check(&format!("c{n}"), CheckStatus::Passed)));
+        });
+        assert_eq!(
+            sc_label("pr-checks", cx).as_deref(),
+            Some("5 other checks passed")
+        );
+        assert_eq!(sc_label("pr-since", cx).as_deref(), Some("passed"));
     }
 
     #[gpui_kit::test]
