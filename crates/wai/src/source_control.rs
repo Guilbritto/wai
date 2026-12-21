@@ -840,6 +840,20 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[gpui_kit::test]
+    fn cpr_pr_draft_from_a_failing_agent_falls_back_to_fill(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _bare, dir, gh) = pr_repo(tmp.path());
+        let (_workspace, session, sc, cx) = in_repo_gh("", Some(gh), &repo, cx);
+        sc.update(cx, |sc, _| sc.agent = "nobody".into()); // no such agent: the ask fails
+        sc.update(cx, |sc, cx| sc.create_pr(false, cx));
+        assert_eq!(linked(&session, cx).number, 42);
+        let log = std::fs::read_to_string(dir.join("log")).unwrap();
+        let line = log.lines().find(|l| l.starts_with("pr create")).unwrap();
+        assert!(line.starts_with("pr create --base main --fill"), "{line}");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
     fn cpr_existing_pr_is_linked(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let (repo, _bare, dir, gh) = pr_repo(tmp.path());
