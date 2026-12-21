@@ -2,16 +2,19 @@
 
 use std::path::PathBuf;
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::Button;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use wai_ext::panel::Tone;
 use wai_settings::Change;
 use wai_settings::worktree::WorktreeConfig;
 
-use super::{SettingsView, card, named, setting, titled};
+use super::{SettingsEvent, SettingsView, card, named, setting, titled};
 use crate::appearance::fonts;
-use crate::worktrees::{Page, RowFacts, status_line};
+use crate::worktrees::{Page, RowFacts, delete_block, status_line};
 use crate::{campo, path_field};
 
 /// What the workspace read for the open project.
@@ -35,6 +38,7 @@ impl Default for WorktreesPage {
 }
 
 /// A gesture on the page the workspace carries out.
+#[derive(Debug, Clone, PartialEq)]
 pub enum WorktreeAction {
     Reveal(PathBuf),
     Terminal(PathBuf),
@@ -54,6 +58,77 @@ const NOTE: [(&str, bool); 5] = [
         false,
     ),
 ];
+
+fn emit(view: &WeakEntity<SettingsView>, action: WorktreeAction, cx: &mut App) {
+    view.update(cx, |_, cx| cx.emit(SettingsEvent::Worktree(action)))
+        .ok();
+}
+
+/// A row's menu. Delete says why it is off in a tooltip.
+fn row_menu_items(menu: PopupMenu, row: &RowFacts, view: &WeakEntity<SettingsView>) -> PopupMenu {
+    let item =
+        |text: &'static str, icon: Lucide, off: bool, action: fn(PathBuf) -> WorktreeAction| {
+            let (view, path) = (view.clone(), row.path.clone());
+            if off {
+                return PopupMenuItem::element(move |_, _| {
+                    h_flex()
+                        .id("wt-goto-off")
+                        .aria_label(text)
+                        .gap_2()
+                        .items_center()
+                        .child(Icon::new(icon.clone()).with_size(px(16.)))
+                        .child(text)
+                        .test_support()
+                })
+                .disabled(true);
+            }
+            PopupMenuItem::new(text)
+                .icon(icon)
+                .on_click(move |_, _, cx| emit(&view, action(path.clone()), cx))
+        };
+    let delete = match delete_block(row) {
+        None => item(
+            "Delete Worktree…",
+            Lucide::Trash,
+            false,
+            WorktreeAction::Delete,
+        ),
+        Some(why) => PopupMenuItem::element(move |_, _| {
+            let tip = why.clone();
+            h_flex()
+                .id("wt-delete-off")
+                .aria_label("Delete Worktree…")
+                .aria_description(tip.clone())
+                .gap_2()
+                .items_center()
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(Icon::new(Lucide::Trash).with_size(px(16.)))
+                .child("Delete Worktree…")
+                .test_support()
+        })
+        .disabled(true),
+    };
+    menu.item(item(
+        "Show in Finder",
+        Lucide::FolderOpen,
+        false,
+        WorktreeAction::Reveal,
+    ))
+    .item(item(
+        "Open in Terminal",
+        Lucide::Terminal,
+        false,
+        WorktreeAction::Terminal,
+    ))
+    .item(item(
+        "Go to Its Session",
+        Lucide::MessagesSquare,
+        !row.used,
+        WorktreeAction::GoToSession,
+    ))
+    .separator()
+    .item(delete)
+}
 
 impl SettingsView {
     /// The line under the page's title.
@@ -245,24 +320,43 @@ impl SettingsView {
                     )
             }
         };
-        let delete = row
-            .merged
-            .is_some()
-            .then(|| campo::danger(Button::new(format!("wt-delete-{name}")).label("Delete"), cx));
+        let delete = row.merged.is_some().then(|| {
+            let (view, path) = (cx.entity().downgrade(), row.path.clone());
+            campo::danger(Button::new(format!("wt-delete-{name}")).label("Delete"), cx)
+                .on_click(move |_, _, cx| emit(&view, WorktreeAction::Delete(path.clone()), cx))
+        });
+        let label = format!("Actions for {name}");
+        let (view, row_menu) = (cx.entity().downgrade(), row.clone());
+        let actions = campo::icon(
+            Button::new(format!("wt-actions-button-{name}"))
+                .icon(Lucide::Ellipsis)
+                .tooltip(label.clone())
+                .accessibility_label(label.clone()),
+        )
+        .dropdown_menu(move |menu, _, _| row_menu_items(menu, &row_menu, &view));
+        let actions = div()
+            .id(format!("wt-actions-{name}"))
+            .aria_label(label)
+            .child(actions)
+            .test_support();
         let body = (body.id(format!("wt-row-{name}")).aria_label(name.clone())).test_support();
-        setting(body, h_flex().gap_2().children(delete))
+        setting(body, h_flex().gap_2().children(delete).child(actions))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use wai_settings::Settings;
 
-    use super::{Page, RowFacts, WorktreesPage};
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use super::{Page, RowFacts, WorktreeAction, WorktreesPage};
     use crate::settings_view::{Section, SettingsView};
-    use crate::workspace::tests::open;
+    use crate::workspace::tests::{click, open};
 
     pub(super) fn facts(name: &str, main: bool) -> RowFacts {
         RowFacts {
@@ -443,5 +537,178 @@ mod tests {
             Some("This project is not a Git repository.")
         );
         assert!(find("wt-count", cx).is_none());
+    }
+
+    /// The page's `Worktree` events from now on.
+    fn actions(
+        view: &Entity<SettingsView>,
+        cx: &mut VisualTestContext,
+    ) -> Rc<RefCell<Vec<WorktreeAction>>> {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(
+                view,
+                move |_, event: &crate::settings_view::SettingsEvent, _| {
+                    if let crate::settings_view::SettingsEvent::Worktree(a) = event {
+                        sink.borrow_mut().push(a.clone());
+                    }
+                },
+            )
+            .detach()
+        });
+        seen
+    }
+
+    /// Opens `name`'s menu: its items top to bottom, with whether each is off.
+    fn menu(name: &str, cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+        click(format!("wt-actions-{name}"), cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let mut items = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            items.sort_by(|a, b| {
+                a.bounds()
+                    .origin
+                    .y
+                    .partial_cmp(&b.bounds().origin.y)
+                    .unwrap()
+            });
+            items
+                .iter()
+                .filter_map(|i| Some((i.label()?.to_string(), i.disabled() == Some(true))))
+                .collect()
+        })
+    }
+
+    /// Clicks the open menu's item labelled `label`.
+    fn pick(label: &str, cx: &mut VisualTestContext) {
+        let at = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window
+                .find_all_by_label(label)
+                .into_iter()
+                .find(|l| l.role() == Some(gpui_kit::Role::MenuItem))
+                .expect("a menu item")
+                .bounds()
+                .center()
+        });
+        cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+        cx.simulate_click(at, gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    fn rows(
+        rows: Vec<RowFacts>,
+        cx: &mut TestAppContext,
+    ) -> (&mut VisualTestContext, Entity<SettingsView>) {
+        show(Some(listed(rows)), cx)
+    }
+
+    #[gpui_kit::test]
+    fn wt_row_menu_lists_the_actions(cx: &mut TestAppContext) {
+        let (cx, _view) = rows(vec![facts("wai", true), facts("one", false)], cx);
+        let button = find("wt-actions-one", cx).unwrap();
+        assert_eq!(button.label(), Some("Actions for one"));
+        let items = menu("one", cx);
+        let names: Vec<_> = items.iter().map(|(l, _)| l.as_str()).collect();
+        assert!(
+            names.starts_with(&["Show in Finder", "Open in Terminal"]),
+            "{names:?}"
+        );
+        assert!(
+            find("wt-goto-off", cx).is_some(),
+            "Go to Its Session is listed, off for an unused worktree"
+        );
+        assert!(
+            find("wt-delete-off", cx).is_none(),
+            "a free worktree deletes"
+        );
+        assert!(names.contains(&"Delete Worktree…"));
+        assert!(
+            items
+                .iter()
+                .filter(|(l, _)| l == "Delete Worktree…")
+                .all(|(_, off)| !off)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn wt_show_in_finder_reveals_the_folder(cx: &mut TestAppContext) {
+        let (cx, view) = rows(vec![facts("wai", true), facts("one", false)], cx);
+        let seen = actions(&view, cx);
+        menu("one", cx);
+        pick("Show in Finder", cx);
+        assert_eq!(
+            *seen.borrow(),
+            [WorktreeAction::Reveal(PathBuf::from("/work/one"))]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn wt_go_to_its_session_disabled_when_unused(cx: &mut TestAppContext) {
+        let mut used = facts("used", false);
+        used.used = true;
+        let (cx, view) = rows(vec![facts("wai", true), facts("idle", false), used], cx);
+        let seen = actions(&view, cx);
+        menu("idle", cx);
+        let off = find("wt-goto-off", cx).expect("Go to Its Session is off");
+        cx.simulate_click(off.bounds().center(), gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+        assert!(seen.borrow().is_empty());
+        cx.simulate_keystrokes("escape");
+        menu("used", cx);
+        assert!(find("wt-goto-off", cx).is_none());
+        pick("Go to Its Session", cx);
+        assert_eq!(
+            *seen.borrow(),
+            [WorktreeAction::GoToSession(PathBuf::from("/work/used"))]
+        );
+    }
+
+    /// Opens `name`'s menu and checks Delete is off with `tip`, and does nothing when clicked.
+    fn delete_off(name: &str, tip: &str, rows: Vec<RowFacts>, cx: &mut TestAppContext) {
+        let (cx, view) = show(Some(listed(rows)), cx);
+        let seen = actions(&view, cx);
+        menu(name, cx);
+        let item = find("wt-delete-off", cx).expect("Delete Worktree… is off");
+        assert_eq!(item.description(), Some(tip));
+        let at = item.bounds().center();
+        cx.simulate_click(at, gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+        assert!(seen.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn wt_delete_disabled_with_uncommitted_files(cx: &mut TestAppContext) {
+        let mut dirty = facts("dirty", false);
+        dirty.uncommitted = 2;
+        delete_off(
+            "dirty",
+            "Commit or discard its 2 files first",
+            vec![facts("wai", true), dirty],
+            cx,
+        );
+    }
+
+    #[gpui_kit::test]
+    fn wt_delete_disabled_on_the_main_checkout(cx: &mut TestAppContext) {
+        delete_off(
+            "wai",
+            "Git does not allow removing the main worktree.",
+            vec![facts("wai", true)],
+            cx,
+        );
+    }
+
+    #[gpui_kit::test]
+    fn wt_delete_disabled_while_a_session_uses_it(cx: &mut TestAppContext) {
+        let mut used = facts("used", false);
+        used.used = true;
+        delete_off(
+            "used",
+            "Archive its session first",
+            vec![facts("wai", true), used],
+            cx,
+        );
     }
 }

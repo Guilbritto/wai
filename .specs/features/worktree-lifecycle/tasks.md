@@ -472,9 +472,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `settings_view::worktrees::tests::wt_row_menu_lists_the_actions`, `wt_show_in_finder_reveals_the_folder` (the event carries the row's path), `wt_go_to_its_session_disabled_when_unused`, `wt_delete_disabled_with_uncommitted_files`, `wt_delete_disabled_on_the_main_checkout` and `wt_delete_disabled_while_a_session_uses_it` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 52 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `settings_view::worktrees::tests::wt_row_menu_lists_the_actions`, `wt_show_in_finder_reveals_the_folder` (the event carries the row's path), `wt_go_to_its_session_disabled_when_unused`, `wt_delete_disabled_with_uncommitted_files`, `wt_delete_disabled_on_the_main_checkout` and `wt_delete_disabled_while_a_session_uses_it` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 52 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
