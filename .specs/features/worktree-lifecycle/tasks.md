@@ -170,10 +170,10 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `proc::tests::wt_run_until_stops_on_cancel` (a `sleep 30` child set to cancel at 100 ms ends with `Cancelled` before 1 s) and `wt_timed_out_reads_minutes` (600 s gives "Timed out after 10m") pass
-- [ ] The existing `proc::tests::` tests pass unchanged
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ proc::`
-- [ ] Test count: 2 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `proc::tests::wt_run_until_stops_on_cancel` (a `sleep 30` child set to cancel at 100 ms ends with `Cancelled` before 1 s) and `wt_timed_out_reads_minutes` (600 s gives "Timed out after 10m") pass
+- [x] The existing `proc::tests::` tests pass unchanged
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ proc::`
+- [x] Test count: 2 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

@@ -2,6 +2,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -13,11 +14,17 @@ const CAPTURE_BYTES: u64 = 16 * 1024 * 1024;
 pub(crate) enum RunError {
     Spawn(String),
     TimedOut,
+    Cancelled,
 }
 
 /// "Timed out after 120s".
 pub(crate) fn timed_out(timeout: Duration) -> String {
     format!("Timed out after {}s", timeout.as_secs())
+}
+
+/// "Timed out after 10m".
+pub(crate) fn timed_out_minutes(timeout: Duration) -> String {
+    format!("Timed out after {}m", timeout.as_secs() / 60)
 }
 
 /// Sends what the pipe holds when it closes. The receiver waits a bounded time: a grandchild may
@@ -47,9 +54,19 @@ fn kill(child: &mut Child) {
 
 /// Runs `cmd` with both outputs captured and `stdin` fed (null without it); kills it at `timeout`.
 pub(crate) fn run(
+    cmd: Command,
+    timeout: Duration,
+    stdin: Option<&[u8]>,
+) -> Result<Output, RunError> {
+    run_until(cmd, timeout, stdin, &AtomicBool::new(false))
+}
+
+/// `run`, and kills the child when `cancel` is set: `Cancelled`.
+pub(crate) fn run_until(
     mut cmd: Command,
     timeout: Duration,
     stdin: Option<&[u8]>,
+    cancel: &AtomicBool,
 ) -> Result<Output, RunError> {
     // Its own group, so the deadline reaches the processes it starts.
     #[cfg(target_os = "macos")]
@@ -74,12 +91,17 @@ pub(crate) fn run(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            Ok(None) if cancel.load(Ordering::Relaxed) => {
+                kill(&mut child);
+                child.wait().ok();
+                return Err(RunError::Cancelled);
+            }
             Ok(None) if Instant::now() >= deadline => {
                 kill(&mut child);
                 child.wait().ok();
                 return Err(RunError::TimedOut);
             }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => {
                 kill(&mut child);
                 return Err(RunError::Spawn(e.to_string()));
@@ -151,5 +173,29 @@ mod tests {
     fn cpr_timed_out_reads_the_seconds() {
         assert_eq!(timed_out(Duration::from_secs(120)), "Timed out after 120s");
         assert_eq!(timed_out(Duration::from_secs(60)), "Timed out after 60s");
+    }
+
+    #[test]
+    fn wt_run_until_stops_on_cancel() {
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 30"]);
+        let start = Instant::now();
+        let got = run_until(cmd, Duration::from_secs(30), None, &cancel);
+        assert!(matches!(got, Err(RunError::Cancelled)), "{got:?}");
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn wt_timed_out_reads_minutes() {
+        assert_eq!(
+            timed_out_minutes(Duration::from_secs(600)),
+            "Timed out after 10m"
+        );
     }
 }
