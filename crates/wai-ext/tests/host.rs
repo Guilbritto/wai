@@ -217,6 +217,37 @@ fn session_state_carries_lifecycle() {
     });
 }
 
+/// PR-54: `event/session_pr` reaches an extension with `sessions:read` and no other.
+#[test]
+fn cpr_session_pr_needs_sessions_read() {
+    let (reader_dir, blind_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let basic = vec![Permission::Process, Permission::Notify];
+    let with_read = [basic.clone(), vec![Permission::SessionsRead]].concat();
+    let reader = installed(reader_dir.path(), &[], with_read);
+    let blind = installed(blind_dir.path(), &[], basic);
+    let event = || HostEvent::SessionPr {
+        agent: "claude".into(),
+        session: "s1".into(),
+        pr: json!({"number": 42}),
+    };
+    run(Duration::from_secs(10), async {
+        let (reader, reader_rx) = ExtHandle::spawn(&reader, reader_dir.path(), json!({}));
+        let (blind, blind_rx) = ExtHandle::spawn(&blind, blind_dir.path(), json!({}));
+        reported(&reader_rx, "initialize").await;
+        reported(&blind_rx, "initialize").await;
+        reader.notify_event(event());
+        blind.notify_event(event());
+        assert_eq!(
+            reported(&reader_rx, "event/session_pr").await,
+            json!({"agent": "claude", "session": "s1", "pr": {"number": 42}})
+        );
+        blind.run_command("probe");
+        let events = until(&blind_rx, |e| title(e) == Some("command/run")).await;
+        let titles: Vec<_> = events.iter().filter_map(title).collect();
+        assert_eq!(titles, ["command/run"], "sent without sessions:read");
+    });
+}
+
 /// Two processes of one extension (two wai windows) get different instances, so their files
 /// in the shared data folder do not collide.
 #[test]
