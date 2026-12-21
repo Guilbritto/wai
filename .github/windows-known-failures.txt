@@ -43,3 +43,15 @@ chat::view::tests::rev_
 # v0.51.0 run (twice): with the 7 topbar rev_ tests (they start agents) still running, the same 9 workspace agent
 # tests timed out right after them; e7a943f, without them, was green.
 topbar::tests::rev_
+# commit and pull request (2026-12-21): these cpr_ tests open a workspace with fake agents, the load that
+# made later workspace agent tests time out on the Windows runner (inbox_, rev_). They run on macOS; the
+# git, pr, rules, proc and settings cpr_ tests start no agent and still run here.
+agents_view::tests::cpr_
+source_control::tests::cpr_
+sidebar::tests::cpr_
+topbar::tests::cpr_
+ext_host::tests::cpr_
+chat::render::tests::cpr_
+pr_watch::tests::cpr_
+hidden_ask::tests::cpr_
+review::tests::cpr_
