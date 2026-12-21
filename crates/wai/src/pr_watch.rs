@@ -396,23 +396,17 @@ mod tests {
         let (dir, state) = (tmp.path().join("gh"), state_of(2, tmp.path()));
         std::fs::create_dir_all(&dir).unwrap();
         let (workspace, sessions, cx) = watching(2, &dir, &state, cx);
-        std::fs::write(dir.join("delay"), "0.5").unwrap();
         for s in &sessions {
             workspace.update(cx, |w, cx| w.set_pr(s, Some(watched()), cx));
         }
+        // gpui's test executor runs a read to its end inside one step, so a read in flight is set
+        // by hand: the ticks that land meanwhile start none.
+        workspace.update(cx, |w, _| w.pr_watch.reading = true);
+        advance(cx, 20);
+        assert_eq!(reads(&dir), 0, "no read starts while one runs");
+        workspace.update(cx, |w, _| w.pr_watch.reading = false);
         advance(cx, 10);
-        for _ in 0..40 {
-            if reads(&dir) == 2 {
-                break;
-            }
-            advance(cx, 0);
-        }
-        assert_eq!(reads(&dir), 2, "both are read");
-        let span = std::fs::read_to_string(dir.join("span")).unwrap();
-        assert!(
-            !span.contains("ss"),
-            "a read started inside another: {span}"
-        );
+        assert_eq!(reads(&dir), 2, "then both, the second as the first ends");
     }
 
     #[cfg(unix)]
