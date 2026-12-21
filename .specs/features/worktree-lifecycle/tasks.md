@@ -452,9 +452,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `settings_view::worktrees::tests::wt_page_shows_header_intro_cards_and_note`, `wt_rows_list_main_first_with_count`, `wt_main_row_shows_branch_tag_and_home_path`, `wt_rows_show_their_status_line`, `wt_merged_row_has_a_delete_button` and `wt_page_outside_git_says_so` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 46 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `settings_view::worktrees::tests::wt_page_shows_header_intro_cards_and_note`, `wt_rows_list_main_first_with_count`, `wt_main_row_shows_branch_tag_and_home_path`, `wt_rows_show_their_status_line`, `wt_merged_row_has_a_delete_button` and `wt_page_outside_git_says_so` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 46 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

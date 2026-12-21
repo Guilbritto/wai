@@ -2350,6 +2350,7 @@ impl Render for SettingsView {
             false if ext_shown.is_some() => "What this extension lets you set. Secrets go to \
                 the system's credential store, never to settings.toml."
                 .to_string(),
+            false if section == Section::Worktrees => self.worktrees_lead(),
             false => section.description().to_string(),
         };
         let actions = (!searching && ext_shown.is_none())
@@ -2360,11 +2361,14 @@ impl Render for SettingsView {
             .gap_4()
             .child(
                 div()
+                    .id("settings-lead")
+                    .aria_label(lead.clone())
                     .flex_1()
                     .min_w_0()
                     .text_size(fonts::ui(cx, 14.))
                     .text_color(cx.theme().muted_foreground)
-                    .child(lead),
+                    .child(lead)
+                    .test_support(),
             )
             .children(actions);
         let results: Vec<_> = match searching {
@@ -2475,6 +2479,7 @@ impl Render for SettingsView {
             .child(
                 div()
                     .id("settings-title")
+                    .aria_label(title.clone())
                     .flex_1()
                     .min_w_0()
                     .text_size(fonts::ui(cx, 15.))
