@@ -41,6 +41,16 @@ pub enum Change {
         key: String,
         value: Option<String>,
     },
+    /// `[worktree] copy`; an empty list removes the key.
+    WorktreeCopy(Vec<String>),
+    /// `[worktree] setup`; `None` removes the key.
+    WorktreeSetup(Option<String>),
+    /// `[worktree] on_archive`; `None` removes the key.
+    WorktreeOnArchive(Option<String>),
+    /// `[worktree] remove_on_archive`; `false` removes the key.
+    WorktreeRemoveOnArchive(bool),
+    /// `[worktree] remove_merged_after_days`; `None` removes the key.
+    WorktreeRemoveMerged(Option<u32>),
 }
 
 /// The area of the settings a font key belongs to.
@@ -231,6 +241,34 @@ pub fn write_change(user_dir: &Path, change: &Change) -> Result<(), SettingsErro
             }
             if exts.is_empty() {
                 root.remove("extensions");
+            }
+        }
+        Change::WorktreeCopy(_)
+        | Change::WorktreeSetup(_)
+        | Change::WorktreeOnArchive(_)
+        | Change::WorktreeRemoveOnArchive(_)
+        | Change::WorktreeRemoveMerged(_) => {
+            let t = table(root, "worktree");
+            match change {
+                Change::WorktreeCopy(list) => set(
+                    t,
+                    "copy",
+                    (!list.is_empty()).then(|| value(list.iter().collect::<toml_edit::Array>())),
+                ),
+                Change::WorktreeSetup(c) => set(t, "setup", c.as_deref().map(value)),
+                Change::WorktreeOnArchive(c) => set(t, "on_archive", c.as_deref().map(value)),
+                Change::WorktreeRemoveOnArchive(on) => {
+                    set(t, "remove_on_archive", on.then(|| value(true)))
+                }
+                Change::WorktreeRemoveMerged(days) => set(
+                    t,
+                    "remove_merged_after_days",
+                    days.map(|d| value(i64::from(d))),
+                ),
+                _ => unreachable!(),
+            }
+            if t.is_empty() {
+                root.remove("worktree");
             }
         }
     }
@@ -540,5 +578,106 @@ mod tests {
             std::fs::read_to_string(d.path().join("settings.toml")).unwrap(),
             "theme = ["
         );
+    }
+
+    #[test]
+    fn wt_writes_worktree_keys_keeping_comments() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("settings.toml");
+        std::fs::write(
+            &p,
+            "# mine
+theme = \"light\" # keep
+",
+        )
+        .unwrap();
+        write_change(
+            d.path(),
+            &Change::WorktreeCopy(vec![".env".into(), ".env.local".into()]),
+        )
+        .unwrap();
+        write_change(
+            d.path(),
+            &Change::WorktreeSetup(Some("pnpm install".into())),
+        )
+        .unwrap();
+        write_change(
+            d.path(),
+            &Change::WorktreeOnArchive(Some("make clean".into())),
+        )
+        .unwrap();
+        write_change(d.path(), &Change::WorktreeRemoveOnArchive(true)).unwrap();
+        write_change(d.path(), &Change::WorktreeRemoveMerged(Some(7))).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            text.starts_with("# mine\ntheme = \"light\" # keep\n"),
+            "{text}"
+        );
+        let t: toml::Table = toml::from_str(&text).unwrap();
+        assert_eq!(t["theme"].as_str(), Some("light"));
+        let w = &t["worktree"];
+        assert_eq!(
+            w["copy"].as_array().unwrap(),
+            &[".env".into(), ".env.local".into()] as &[toml::Value]
+        );
+        assert!(text.contains("copy = [\".env\", \".env.local\"]"), "{text}");
+        assert!(text.contains("setup = \"pnpm install\""), "{text}");
+        assert_eq!(w["on_archive"].as_str(), Some("make clean"));
+        assert_eq!(w["remove_on_archive"].as_bool(), Some(true));
+        assert_eq!(w["remove_merged_after_days"].as_integer(), Some(7));
+    }
+
+    #[test]
+    fn wt_empty_value_removes_the_key() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("settings.toml");
+        std::fs::write(
+            &p,
+            "# mine\ntheme = \"light\"\n[worktree]\ncopy = [\".env\"]\nsetup = \"x\"\n",
+        )
+        .unwrap();
+        write_change(d.path(), &Change::WorktreeCopy(Vec::new())).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            !text.contains("copy") && text.contains("setup = \"x\""),
+            "{text}"
+        );
+        write_change(d.path(), &Change::WorktreeSetup(None)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "# mine\ntheme = \"light\"\n"
+        );
+        write_change(d.path(), &Change::WorktreeRemoveOnArchive(true)).unwrap();
+        write_change(d.path(), &Change::WorktreeRemoveMerged(Some(30))).unwrap();
+        write_change(d.path(), &Change::WorktreeRemoveOnArchive(false)).unwrap();
+        write_change(d.path(), &Change::WorktreeRemoveMerged(None)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&p).unwrap(),
+            "# mine\ntheme = \"light\"\n"
+        );
+    }
+
+    #[test]
+    fn wt_creates_the_project_file() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join(".wai");
+        assert!(!dir.exists());
+        write_change(&dir, &Change::WorktreeSetup(Some("touch ready".into()))).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.toml")).unwrap(),
+            "[worktree]\nsetup = \"touch ready\"\n"
+        );
+    }
+
+    #[test]
+    fn wt_refuses_a_file_that_does_not_parse() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("settings.toml");
+        std::fs::write(&p, "[worktree\ncopy = [").unwrap();
+        assert!(matches!(
+            write_change(d.path(), &Change::WorktreeCopy(vec![".env".into()])),
+            Err(SettingsError::Parse { .. })
+        ));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "[worktree\ncopy = [");
     }
 }

@@ -130,9 +130,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `edit::tests::wt_writes_worktree_keys_keeping_comments` (a commented file keeps its comments and other keys; `copy = [".env", ".env.local"]`, `setup = "pnpm install"`), `wt_empty_value_removes_the_key` (and the empty table), `wt_creates_the_project_file` (no `.wai` folder before) and `wt_refuses_a_file_that_does_not_parse` (the bytes on disk unchanged) pass
-- [ ] Gate check passes: `cargo test -p wai-settings -- wt_`
-- [ ] Test count: 7 `wt_` tests pass in `wai-settings` (no silent deletions)
+- [x] `edit::tests::wt_writes_worktree_keys_keeping_comments` (a commented file keeps its comments and other keys; `copy = [".env", ".env.local"]`, `setup = "pnpm install"`), `wt_empty_value_removes_the_key` (and the empty table), `wt_creates_the_project_file` (no `.wai` folder before) and `wt_refuses_a_file_that_does_not_parse` (the bytes on disk unchanged) pass
+- [x] Gate check passes: `cargo test -p wai-settings -- wt_`
+- [x] Test count: 7 `wt_` tests pass in `wai-settings` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
