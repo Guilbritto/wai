@@ -231,9 +231,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `git::tests::wt_copy_copies_matches_without_overwriting` (`.env` ignored and `.env.local` untracked copied; a tracked file never; an existing `.env` in the worktree kept), `wt_copy_skips_absolute_and_parent_patterns` (`/etc/hosts`, `../x` and `a/../../b` copy nothing) and `wt_copy_folder_pattern_copies_its_files` (`config/` copies the files under it) pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 9 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `git::tests::wt_copy_copies_matches_without_overwriting` (`.env` ignored and `.env.local` untracked copied; a tracked file never; an existing `.env` in the worktree kept), `wt_copy_skips_absolute_and_parent_patterns` (`/etc/hosts`, `../x` and `a/../../b` copy nothing) and `wt_copy_folder_pattern_copies_its_files` (`config/` copies the files under it) pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 9 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: quick

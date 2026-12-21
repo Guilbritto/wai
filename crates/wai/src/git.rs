@@ -491,6 +491,58 @@ pub(crate) fn delete_branch(root: &Path, branch: &str) -> Result<(), String> {
     run(root, &["branch", "-D", branch]).map(drop)
 }
 
+/// Copies the main checkout's untracked and ignored files matching the pathspec `patterns` to
+/// the same paths in `worktree`, never over a file there. Absolute patterns and ones holding
+/// `..` are skipped. Returns the relative paths copied, sorted.
+pub(crate) fn copy_untracked(main: &Path, worktree: &Path, patterns: &[String]) -> Vec<String> {
+    let patterns: Vec<&str> = patterns
+        .iter()
+        .map(String::as_str)
+        .filter(|p| {
+            !p.starts_with(['/', '\\'])
+                && !Path::new(p).is_absolute()
+                && !p.split(['/', '\\']).any(|c| c == "..")
+        })
+        .collect();
+    if patterns.is_empty() {
+        return Vec::new();
+    }
+    let mut found = std::collections::BTreeSet::new();
+    for extra in [&[][..], &["--ignored", "--exclude-standard"][..]] {
+        let out = command(main)
+            .args(["ls-files", "--others", "-z"])
+            .args(extra)
+            .arg("--")
+            .args(&patterns)
+            .output();
+        if let Some(out) = out.ok().filter(|o| o.status.success()) {
+            found.extend(
+                String::from_utf8_lossy(&out.stdout)
+                    .split('\0')
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_string),
+            );
+        }
+    }
+    found
+        .into_iter()
+        .filter(|rel| copy_new(&main.join(rel), &worktree.join(rel)).is_ok())
+        .collect()
+}
+
+/// Copies `from` to `to`, creating its folders; an existing `to` is an error.
+fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut src = std::fs::File::open(from)?;
+    let mut dst = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(to)?;
+    std::io::copy(&mut src, &mut dst).map(drop)
+}
+
 pub(crate) fn worktree_blocked(repo: &Repo) -> Option<&'static str> {
     repo.submodules.then_some(SUBMODULE_HINT)
 }
@@ -2181,5 +2233,76 @@ pub(crate) mod tests {
             &root,
             &["rev-parse", "--verify", "--quiet", "refs/heads/wai/x"]
         ));
+    }
+
+    fn main_and_worktree(tmp: &Path) -> (PathBuf, PathBuf) {
+        let root = repo_with(&tmp.join("repo"), &[]);
+        std::fs::write(root.join(".gitignore"), ".env\nbuild/\n").unwrap();
+        commit_all(&root, 1, "ignore");
+        let wt = tmp.join("wt");
+        git(
+            &root,
+            &["worktree", "add", "-b", "wai/x", wt.to_str().unwrap()],
+        );
+        (root, wt)
+    }
+
+    #[test]
+    fn wt_copy_copies_matches_without_overwriting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, wt) = main_and_worktree(tmp.path());
+        std::fs::write(root.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(root.join(".env.local"), "LOCAL=1").unwrap();
+        let patterns: Vec<String> = [".env", ".env.local", "a.txt"].map(String::from).into();
+        assert_eq!(
+            copy_untracked(&root, &wt, &patterns),
+            [".env", ".env.local"]
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join(".env")).unwrap(),
+            "SECRET=1"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join(".env.local")).unwrap(),
+            "LOCAL=1"
+        );
+        // The tracked file is the worktree's own checkout, never a copy of the main's edit.
+        std::fs::write(root.join("a.txt"), "edited in main").unwrap();
+        std::fs::write(wt.join(".env"), "mine").unwrap();
+        assert!(copy_untracked(&root, &wt, &patterns).is_empty());
+        assert_eq!(std::fs::read_to_string(wt.join(".env")).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "a");
+    }
+
+    #[test]
+    fn wt_copy_skips_absolute_and_parent_patterns() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, wt) = main_and_worktree(tmp.path());
+        std::fs::write(root.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(tmp.path().join("x"), "outside").unwrap();
+        let patterns: Vec<String> = ["/etc/hosts", "../x", "a/../../b"].map(String::from).into();
+        assert!(copy_untracked(&root, &wt, &patterns).is_empty());
+        assert!(!wt.join(".env").exists() && !tmp.path().join("b").exists());
+        // A skipped pattern does not stop the valid ones beside it.
+        let mixed: Vec<String> = [".env", "../x"].map(String::from).into();
+        assert_eq!(copy_untracked(&root, &wt, &mixed), [".env"]);
+        assert!(!wt.join("x").exists());
+    }
+
+    #[test]
+    fn wt_copy_folder_pattern_copies_its_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, wt) = main_and_worktree(tmp.path());
+        std::fs::create_dir_all(root.join("config/deep")).unwrap();
+        std::fs::write(root.join("config/a.json"), "1").unwrap();
+        std::fs::write(root.join("config/deep/b.json"), "2").unwrap();
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        std::fs::write(root.join("build/out.js"), "3").unwrap();
+        let got = copy_untracked(&root, &wt, &["config/".to_string(), "build/".to_string()]);
+        assert_eq!(got, ["build/out.js", "config/a.json", "config/deep/b.json"]);
+        assert_eq!(
+            std::fs::read_to_string(wt.join("config/deep/b.json")).unwrap(),
+            "2"
+        );
     }
 }
