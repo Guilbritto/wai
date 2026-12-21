@@ -3,7 +3,9 @@
 #![allow(dead_code)] // ponytail: no caller until the settings page and start flow land; drop then
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::process::Command;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as Lucide;
 use wai_ext::panel::Tone;
@@ -284,6 +286,68 @@ pub(crate) fn cleanup_selection(
         })
         .map(|r| r.path.clone())
         .collect()
+}
+
+/// Longest a repository script may run.
+pub(crate) const SCRIPT_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ScriptOutcome {
+    Done(Duration),
+    /// `failure_text` of what went wrong.
+    Failed(String),
+    Cancelled,
+}
+
+/// Runs `command` through the shell in `folder` with `WAI_ROOT_PATH` and `WAI_WORKTREE_PATH`
+/// set. The shell is the `shell` setting, else `$SHELL`, else `/bin/sh`. Blocking: background
+/// executor.
+pub(crate) fn run_script(
+    command: &str,
+    folder: &Path,
+    root: &Path,
+    shell: Option<&str>,
+    env: &[(String, String)],
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> ScriptOutcome {
+    let shell = shell
+        .map(str::to_string)
+        .or_else(|| std::env::var("SHELL").ok())
+        .unwrap_or_else(|| "/bin/sh".into());
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", command]);
+        c
+    } else {
+        let mut c = Command::new(&shell);
+        c.args(["-c", command]);
+        c
+    };
+    cmd.current_dir(folder)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .env("WAI_ROOT_PATH", root)
+        .env("WAI_WORKTREE_PATH", folder);
+    let started = Instant::now();
+    match proc::run_until(cmd, timeout, None, cancel) {
+        Err(proc::RunError::Cancelled) => ScriptOutcome::Cancelled,
+        Err(proc::RunError::TimedOut) => {
+            ScriptOutcome::Failed(failure_text(Failure::Timeout(timeout), ""))
+        }
+        Err(proc::RunError::Spawn(e)) => {
+            ScriptOutcome::Failed(format!("Could not run {shell}: {e}"))
+        }
+        Ok(out) if out.status.success() => ScriptOutcome::Done(started.elapsed()),
+        Ok(out) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let code = out.status.code().unwrap_or(-1);
+            ScriptOutcome::Failed(failure_text(Failure::Code(code), &text))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -637,5 +701,108 @@ mod tests {
     fn wt_cleanup_never_selects_nothing() {
         let rows = [merged_row("old", 90)];
         assert!(cleanup_selection(&rows, Path::new("/p/repo"), None, NOW).is_empty());
+    }
+
+    #[cfg(unix)]
+    fn run(command: &str, dir: &Path, timeout: Duration, cancel: &AtomicBool) -> ScriptOutcome {
+        run_script(
+            command,
+            dir,
+            Path::new("/root"),
+            Some("/bin/sh"),
+            &[],
+            timeout,
+            cancel,
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_script_runs_in_the_worktree_with_its_env() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, tree) = (
+            tmp.path().join("repo"),
+            tmp.path().join("repo/.worktrees/a"),
+        );
+        std::fs::create_dir_all(&tree).unwrap();
+        let (root, tree) = (
+            wai_settings::canonical(&root),
+            wai_settings::canonical(&tree),
+        );
+        let out = run_script(
+            "printf '%s\\n%s\\n%s\\n%s\\n' \"$(pwd -P)\" \"$WAI_ROOT_PATH\" \"$WAI_WORKTREE_PATH\" \"$EXTRA\" > out",
+            &tree,
+            &root,
+            Some("/bin/sh"),
+            &[("EXTRA".into(), "yes".into())],
+            Duration::from_secs(10),
+            &AtomicBool::new(false),
+        );
+        assert!(matches!(out, ScriptOutcome::Done(_)), "{out:?}");
+        assert_eq!(
+            std::fs::read_to_string(tree.join("out")).unwrap(),
+            format!(
+                "{}\n{}\n{}\nyes\n",
+                tree.display(),
+                root.display(),
+                tree.display()
+            )
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_script_failure_reports_code_and_tail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = run(
+            "echo building; echo broken >&2; exit 3",
+            tmp.path(),
+            Duration::from_secs(10),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(
+            out,
+            ScriptOutcome::Failed("Exited with code 3\nbuilding\nbroken".into())
+        );
+        let quiet = run(
+            "exit 4",
+            tmp.path(),
+            Duration::from_secs(10),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(quiet, ScriptOutcome::Failed("Exited with code 4".into()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_script_timeout_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = run(
+            "sleep 30",
+            tmp.path(),
+            Duration::from_millis(200),
+            &AtomicBool::new(false),
+        );
+        let ScriptOutcome::Failed(text) = out else {
+            panic!("{out:?}");
+        };
+        assert!(text.starts_with("Timed out after "), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_script_cancel_kills_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        let out = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(150));
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            });
+            run("sleep 30", tmp.path(), Duration::from_secs(30), &cancel)
+        });
+        assert_eq!(out, ScriptOutcome::Cancelled);
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

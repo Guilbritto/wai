@@ -371,9 +371,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `worktrees::tests::wt_script_runs_in_the_worktree_with_its_env` (`pwd`, `$WAI_ROOT_PATH` and `$WAI_WORKTREE_PATH` written to a file match), `wt_script_failure_reports_code_and_tail` (`exit 3` after output), `wt_script_timeout_fails` (a 200 ms timeout on `sleep 30`) and `wt_script_cancel_kills_it` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 32 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `worktrees::tests::wt_script_runs_in_the_worktree_with_its_env` (`pwd`, `$WAI_ROOT_PATH` and `$WAI_WORKTREE_PATH` written to a file match), `wt_script_failure_reports_code_and_tail` (`exit 3` after output), `wt_script_timeout_fails` (a 200 ms timeout on `sleep 30`) and `wt_script_cancel_kills_it` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 32 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
