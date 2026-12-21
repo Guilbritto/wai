@@ -513,6 +513,9 @@ wai cannot commit. After an agent finishes, the user leaves wai for a terminal o
 | The selected Active row's title in bold | Bold only while the session needs the user | y - AD-007 |
 | `r03-source-control-pr`: Stop Watching and Open in Browser under the checks, no Watching section | The Watching section under Pull Request, holding both buttons, as `r03-pr` draws | y - AD-015 |
 | Toolbar capsule without a globe | wai's globe (browser) button stays between terminal and search | y - AD-009 |
+| The mockups' chat transcript (messages, Edits card, tool rows, "Esc to stop" footer), composer and bottom bar | wai's existing transcript, composer and bottom bar, which R-03 does not change | y - AD-017 |
+| Working and Drafts row subtitles in the mockup's words | The screenshot agent's text ("Thinking...", "New session") | y - AD-017 |
+| `r03-source-control-menu` header "↑0" | "↑1": the shot repository holds an unpushed commit so Push and Undo Last Commit are live | y - AD-017 |
 
 ## Sources
 

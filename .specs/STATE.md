@@ -130,4 +130,12 @@
 - **Decision**: drafts (commit message, PR title and body) and any later hidden question open a new ACP session on the asking session's agent, prompt it, collect its text, and close it. Its id is kept in the state file and left out of History; its events never reach a transcript or extensions. No agent-specific command line (`claude -p`) is used.
 - **Rationale**: Asked to choose between "1. Sessão escondida do próprio agente da sessão, pelo ACP (recomendo)" and "2. Linha de comando do agente, como o Orca faz (`claude -p`)", the user answered "1".
 
+### AD-017: The R-03 screens accept the existing app and the shot data where they differ from the captures
+
+- **Status**: active (AD-017)
+- **Date**: 2026-12-21
+- **Feature**: commit-pr
+- **Decision**: the R-03 pictures are judged with three accepted differences: the chat transcript (its messages, Edits card, tool rows and "Esc to stop" footer), the composer and the bottom bar are wai's existing ones, which R-03 does not change; the sidebar's Working and Drafts subtitles are the screenshot agent's text ("Thinking...", "New session"); the `r03-source-control-menu` header reads "↑1" because the shot repository holds an unpushed commit, so Push and Undo Last Commit are live. The file-row differences were fixed instead (b8c81bc).
+- **Rationale**: Asked "As outras diferenças das telas não são do painel novo: o histórico do chat e a caixa de mensagem (o app atual, que esta entrega não mexeu), textos do agente de teste na barra lateral e o '↑1' na tela do menu (o repositório de teste precisa de um commit não enviado para Push e Undo ficarem ativos). Registro essas como diferenças aceitas para fechar a verificação?", the user answered "Aceitar (Recomendado)". Asked about the file list ("o nome do arquivo é cortado ... Arquivos de código mostram um ícone de código ... Corrijo?"), the user answered "Corrigir os dois (Recomendado)".
+
 ## Handoff
