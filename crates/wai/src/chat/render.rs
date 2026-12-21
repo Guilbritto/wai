@@ -691,7 +691,8 @@ impl ChatSession {
                 cx.notify();
             }))
             // Registers the id so tests can find and click it.
-            .test_support();
+            .test_support()
+            .aria_label(title);
         v_flex()
             .id(("wake-row", ix))
             .gap_1()
@@ -1352,6 +1353,10 @@ mod tests {
         let (workspace, cx) = open_at(cx, fake_settings(""), None);
         let ix = with_wake(&workspace, cx);
         assert!(shows(("wake", ix), cx), "an event row");
+        assert_eq!(
+            crate::sidebar::tests::label(("wake", ix), cx).as_deref(),
+            Some("Checks failed on #42, wai woke fake")
+        );
         assert!(!shows(("user-message", ix), cx), "not the user's bubble");
         assert!(
             shows("wake-meta-2 failed", cx),
