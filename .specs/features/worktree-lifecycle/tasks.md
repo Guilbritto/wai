@@ -411,9 +411,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `worktrees::tests::wt_remove_deletes_the_branch_only_when_merged` (merged into main: folder and branch gone; unmerged: folder gone, branch kept; PR merged by squash: branch gone), `wt_cleanup_removes_merged_clean_unused` and `wt_cleanup_without_gh_removes_nothing` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 38 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `worktrees::tests::wt_remove_deletes_the_branch_only_when_merged` (merged into main: folder and branch gone; unmerged: folder gone, branch kept; PR merged by squash: branch gone), `wt_cleanup_removes_merged_clean_unused` and `wt_cleanup_without_gh_removes_nothing` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 38 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

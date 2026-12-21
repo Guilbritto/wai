@@ -409,6 +409,51 @@ pub(crate) fn read_page(project: &Path, gh: Option<&Path>) -> Page {
     }
 }
 
+/// Removes the worktree, without force, then its branch when the default branch contains it
+/// or its pull request merged. A branch Git refuses (checked out elsewhere) stays.
+pub(crate) fn remove(root: &Path, row: &RowFacts, default: &str) -> Result<(), String> {
+    git::remove_worktree(root, &row.path)?;
+    if let Some(branch) = &row.branch
+        && branch_goes(git::contains(root, default, branch), row.merged.is_some())
+    {
+        git::delete_branch(root, branch).ok();
+    }
+    Ok(())
+}
+
+/// Removes the clean, unused worktrees under `.worktrees/` whose pull request merged at least
+/// `days` days ago; `used` holds the open sessions' folders. Returns the removed names, none
+/// when `gh` is missing or fails. Blocking: background executor.
+pub(crate) fn cleanup_merged(
+    project: &Path,
+    gh: Option<&Path>,
+    days: Option<u32>,
+    used: &[PathBuf],
+    now: i64,
+) -> Vec<String> {
+    if days.is_none() || gh.is_none() {
+        return Vec::new();
+    }
+    let Page::Listed {
+        default, mut rows, ..
+    } = read_page(project, gh)
+    else {
+        return Vec::new();
+    };
+    let Some(root) = rows.first().map(|r| r.path.clone()) else {
+        return Vec::new();
+    };
+    for r in &mut rows {
+        r.used = used.iter().any(|u| u.starts_with(&r.path));
+    }
+    cleanup_selection(&rows, &root, days, now)
+        .iter()
+        .filter_map(|path| rows.iter().find(|r| &r.path == path))
+        .filter(|r| remove(&root, r, &default).is_ok())
+        .map(|r| r.name.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -951,5 +996,118 @@ mod tests {
     fn wt_read_page_outside_git_is_not_git() {
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(read_page(tmp.path(), None), Page::NotGit);
+    }
+
+    #[cfg(unix)]
+    fn branches(root: &Path) -> Vec<String> {
+        crate::git::tests::git(root, &["branch", "--format=%(refname:short)"])
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_remove_deletes_the_branch_only_when_merged() {
+        use crate::git::tests::{commit_all, git, repo_with};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(&tmp.path().join("repo"), &[]);
+        let mut rows = Vec::new();
+        for (i, n) in ["merged", "unmerged", "squashed"].into_iter().enumerate() {
+            let path = root.join(".worktrees").join(n);
+            git(
+                &root,
+                &[
+                    "worktree",
+                    "add",
+                    "-b",
+                    &format!("wai/{n}"),
+                    path.to_str().unwrap(),
+                ],
+            );
+            std::fs::write(path.join(n), n).unwrap();
+            commit_all(&path, 20 + i, n);
+            rows.push(RowFacts {
+                path,
+                name: n.into(),
+                branch: Some(format!("wai/{n}")),
+                ..row()
+            });
+        }
+        git(&root, &["merge", "--no-edit", "wai/merged"]);
+        rows[2].merged = Some((9, NOW));
+        for r in &rows {
+            assert_eq!(remove(&root, r, "main"), Ok(()));
+            assert!(!r.path.exists());
+        }
+        assert_eq!(branches(&root), ["main", "wai/unmerged"]);
+    }
+
+    #[cfg(unix)]
+    fn merged_json(branches: &[&str]) -> String {
+        let prs: Vec<_> = branches
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                format!(
+                    r#"{{"number":{},"headRefName":"{b}","mergedAt":"2026-12-01T10:00:00Z"}}"#,
+                    i + 1
+                )
+            })
+            .collect();
+        format!("[{}]", prs.join(","))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_cleanup_removes_merged_clean_unused() {
+        use crate::git::tests::git;
+        use crate::pr::tests::{answer, fake_gh};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with_worktrees(tmp.path());
+        git(&root, &["worktree", "add", "-b", "wai/d", ".worktrees/d"]);
+        git(&root, &["worktree", "add", "-b", "wai/e", ".worktrees/e"]);
+        let gh = fake_gh(tmp.path());
+        answer(
+            tmp.path(),
+            "api",
+            &merged_json(&["wai/a", "wai/b", "wai/c", "wai/d"]),
+            "",
+            0,
+        );
+        // 2026-12-01 is far past 7 days before NOW (2027-01-15).
+        let used = [root.join(".worktrees/d/src")];
+        let mut removed = cleanup_merged(&root, Some(&gh), Some(7), &used, NOW);
+        removed.sort();
+        // b has an uncommitted file, d is in use, e has no merged pull request.
+        assert_eq!(removed, ["a", "c"]);
+        assert!(!root.join(".worktrees/a").exists() && !root.join(".worktrees/c").exists());
+        assert!(
+            ["b", "d", "e"]
+                .iter()
+                .all(|n| root.join(".worktrees").join(n).exists())
+        );
+        assert_eq!(branches(&root), ["main", "wai/b", "wai/d", "wai/e"]);
+        let log = std::fs::read_to_string(tmp.path().join("log")).unwrap();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        // Never selects nothing.
+        assert!(cleanup_merged(&root, Some(&gh), None, &[], NOW).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_cleanup_without_gh_removes_nothing() {
+        use crate::pr::tests::{answer, fake_gh};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with_worktrees(tmp.path());
+        assert!(cleanup_merged(&root, None, Some(0), &[], NOW).is_empty());
+        let gh = fake_gh(tmp.path());
+        answer(tmp.path(), "api", "", "gh: not logged in", 1);
+        assert!(cleanup_merged(&root, Some(&gh), Some(0), &[], NOW).is_empty());
+        assert!(
+            ["a", "b", "c"]
+                .iter()
+                .all(|n| root.join(".worktrees").join(n).exists())
+        );
     }
 }
