@@ -748,6 +748,9 @@ pub struct PullRequest {
     pub until_checks: bool,
     /// A wake message waiting for the turn to end.
     pub held: Option<String>,
+    /// Merged or closed while the session worked or waited on the user: it moves to Done when the
+    /// turn ends, after a relaunch too.
+    pub settling: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1486,6 +1489,7 @@ mod tests {
             baselined: true,
             until_checks: true,
             held: Some("wai: checks failed".into()),
+            settling: true,
         };
         let state = AppState {
             open_sessions: vec![OpenSession {
