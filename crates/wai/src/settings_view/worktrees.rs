@@ -66,8 +66,8 @@ const NOTE: [(&str, bool); 5] = [
 ];
 
 /// The three text fields: Copy files, Setup script and Archive script.
-pub(super) struct Fields {
-    inputs: [Entity<InputState>; 3],
+pub(crate) struct Fields {
+    pub(crate) inputs: [Entity<InputState>; 3],
     /// Per input: it holds edits not committed yet (Enter or blur): a reload leaves it alone.
     editing: [bool; 3],
     /// Per input: the text last saved or shown, so an input that holds it again has no edit.
@@ -533,7 +533,7 @@ impl SettingsView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use wai_settings::Settings;
@@ -586,9 +586,13 @@ mod tests {
         cx: &mut TestAppContext,
     ) -> (&mut VisualTestContext, Entity<SettingsView>) {
         let (workspace, cx) = open(cx, Settings::default());
+        // Saves write `<project>/.wai/settings.toml`: never the shared temp folder's.
+        let project = tempfile::tempdir().unwrap();
         workspace.update_in(cx, |w, window, cx| {
+            w.project = project.path().into();
             w.open_settings(Section::Worktrees, None, window, cx)
         });
+        std::mem::forget(project);
         let view = workspace
             .read_with(cx, |w, _| w.settings_view())
             .expect("the settings modal");
@@ -605,7 +609,7 @@ mod tests {
         (cx, view)
     }
 
-    pub(super) fn find(
+    pub(crate) fn find(
         id: &str,
         cx: &mut VisualTestContext,
     ) -> Option<gpui_kit::test::ElementSnapshot> {
@@ -784,7 +788,7 @@ mod tests {
     }
 
     /// Clicks the open menu's item labelled `label`.
-    fn pick(label: &str, cx: &mut VisualTestContext) {
+    pub(crate) fn pick(label: &str, cx: &mut VisualTestContext) {
         let at = cx.update(|window, cx| {
             window.render_frame(cx);
             window
@@ -1003,7 +1007,12 @@ mod tests {
     }
 
     /// Types `text` into input `ix`, replacing what it held.
-    fn type_into(view: &Entity<SettingsView>, ix: usize, text: &str, cx: &mut VisualTestContext) {
+    pub(crate) fn type_into(
+        view: &Entity<SettingsView>,
+        ix: usize,
+        text: &str,
+        cx: &mut VisualTestContext,
+    ) {
         let input = view.read_with(cx, |v, _| v.wt.inputs[ix].clone());
         input.update_in(cx, |i, window, cx| {
             i.focus(window, cx);

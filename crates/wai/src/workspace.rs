@@ -480,6 +480,10 @@ pub struct Workspace {
     /// The agent commands and shells the user allowed; kept in `state.json`, never in
     /// `settings.toml`.
     pub approved: BTreeSet<String>,
+    /// Script commands the user approved, by the repository's main checkout.
+    pub(crate) approved_scripts: BTreeMap<PathBuf, BTreeSet<String>>,
+    /// How each worktree wai prepared was made, by the worktree's root.
+    pub(crate) worktree_records: BTreeMap<PathBuf, wai_settings::WorktreeRecord>,
     /// The shell the terminal runs: the settings' once approved, else the last approved one.
     pub shell: Option<String>,
     /// The values waiting for an answer, the first one's dialog open.
@@ -529,6 +533,10 @@ impl Workspace {
             _ => seed_approved(&settings),
         };
         let remembered = state.flatten();
+        let (approved_scripts, worktree_records) = remembered
+            .as_ref()
+            .map(|s| (s.approved_scripts.clone(), s.worktrees.clone()))
+            .unwrap_or_default();
         let configs = approved_configs(&Settings::default().agents, &settings, &approved);
         let registry = cx.new(|_| AgentRegistry::new(configs));
         let shell = settings
@@ -765,6 +773,8 @@ impl Workspace {
             long_context: BTreeSet::new(),
             rail_order: Vec::new(),
             approved,
+            approved_scripts,
+            worktree_records,
             shell,
             asking: Vec::new(),
             edits: Vec::new(),
@@ -1155,6 +1165,7 @@ impl Workspace {
     ) {
         if touches(batch, &self.project.join(".wai").join("settings.toml")) {
             self.reload_settings(window, cx);
+            self.reload_worktree_config(cx);
         }
         let touched = |path: &Path| touches(batch, path);
         for pane in &self.panes {
@@ -1477,7 +1488,8 @@ impl Workspace {
             long_context: self.long_context.clone(),
             rail_order: self.rail_order.clone(),
             hidden_sessions: self.hidden_sessions.clone(),
-            ..AppState::default()
+            approved_scripts: self.approved_scripts.clone(),
+            worktrees: self.worktree_records.clone(),
         };
         // ponytail: a few hundred bytes on the UI thread; move to the background executor if
         // it ever shows in a frame.
@@ -4812,8 +4824,90 @@ impl Workspace {
                 }
             }
             A::Delete(path) => self.ask_delete_worktree(path, window, cx),
-            A::Save(_) => {}
+            A::Save(change) => self.save_worktree_setting(change, window, cx),
         }
+    }
+
+    /// The repository's main checkout: the key of its approved scripts.
+    fn main_checkout(&self) -> PathBuf {
+        match &self.worktrees.page {
+            Some(crate::worktrees::Page::Listed { rows, .. }) => {
+                rows.iter().find(|r| r.main).map(|r| r.path.clone())
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| self.project.clone())
+    }
+
+    pub(crate) fn script_approved(&self, main: &Path, command: &str) -> bool {
+        self.approved_scripts
+            .get(main)
+            .is_some_and(|set| set.contains(command))
+    }
+
+    pub(crate) fn approve_script(&mut self, main: &Path, command: &str, cx: &mut Context<Self>) {
+        self.approved_scripts
+            .entry(main.into())
+            .or_default()
+            .insert(command.into());
+        self.save_state(cx);
+    }
+
+    #[allow(dead_code)] // ponytail: no caller until a worktree is prepared (Phase 4); drop then
+    pub(crate) fn record_worktree(
+        &mut self,
+        root: PathBuf,
+        record: wai_settings::WorktreeRecord,
+        cx: &mut Context<Self>,
+    ) {
+        self.worktree_records.insert(root, record);
+        self.save_state(cx);
+    }
+
+    pub(crate) fn drop_record(&mut self, root: &Path, cx: &mut Context<Self>) {
+        if self.worktree_records.remove(root).is_some() {
+            self.save_state(cx);
+        }
+    }
+
+    /// Puts the project file's `[worktree]` table, and which of its scripts are approved, on
+    /// the page.
+    fn reload_worktree_config(&mut self, cx: &mut Context<Self>) {
+        let config = wai_settings::worktree::read(&self.project);
+        let main = self.main_checkout();
+        let approved =
+            |c: &Option<String>| c.as_deref().is_some_and(|c| self.script_approved(&main, c));
+        let flags = config
+            .as_ref()
+            .map(|c| (approved(&c.setup), approved(&c.on_archive)))
+            .unwrap_or_default();
+        self.worktrees.config = config;
+        self.worktrees.approved = flags;
+        self.sync_settings_view(cx);
+    }
+
+    /// Writes one change to `<project>/.wai/settings.toml`. What the user typed there is
+    /// approved for this repository; the page shows what the file holds afterwards.
+    fn save_worktree_setting(
+        &mut self,
+        change: Change,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match write_change(&self.project.join(".wai"), &change) {
+            Ok(()) => {
+                if let Change::WorktreeSetup(Some(c)) | Change::WorktreeOnArchive(Some(c)) = &change
+                {
+                    let main = self.main_checkout();
+                    self.approve_script(&main, c, cx);
+                }
+            }
+            Err(e) => {
+                let text = format!("Could not save settings: {e}");
+                window.push_notification(campo::toast::warn(text, cx), cx);
+            }
+        }
+        self.reload_worktree_config(cx);
     }
 
     fn ask_delete_worktree(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -4834,13 +4928,16 @@ impl Workspace {
             move |this, window, cx| {
                 let (root, row, default) = (this.project.clone(), row.clone(), default.clone());
                 cx.spawn_in(window, async move |this, cx| {
-                    let name = row.name.clone();
+                    let (name, path) = (row.name.clone(), row.path.clone());
                     let result = cx
                         .background_spawn(
                             async move { crate::worktrees::remove(&root, &row, &default) },
                         )
                         .await;
                     this.update_in(cx, |this, window, cx| {
+                        if result.is_ok() {
+                            this.drop_record(&path, cx);
+                        }
                         if let Err(e) = result {
                             let first = e.lines().next().unwrap_or_default().to_string();
                             let toast = campo::toast::fail(format!("Could not delete {name}"), cx)
@@ -4941,7 +5038,10 @@ impl Workspace {
                 SettingsEvent::ExtSetting { ext, key, value } => {
                     this.set_ext_setting(ext, key, value.clone(), window, cx)
                 }
-                SettingsEvent::ShowWorktrees => this.read_worktrees(cx),
+                SettingsEvent::ShowWorktrees => {
+                    this.reload_worktree_config(cx);
+                    this.read_worktrees(cx)
+                }
                 SettingsEvent::Worktree(action) => this.worktree_action(action.clone(), window, cx),
             },
         )
@@ -12578,5 +12678,138 @@ pub(crate) mod tests {
         });
         assert!(dir.exists());
         assert!(wt_row("a", cx));
+    }
+
+    #[cfg(unix)]
+    fn project_file(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> PathBuf {
+        workspace.read_with(cx, |w, _| w.project.join(".wai/settings.toml"))
+    }
+
+    #[cfg(unix)]
+    fn type_setting(
+        workspace: &Entity<Workspace>,
+        ix: usize,
+        text: &str,
+        cx: &mut VisualTestContext,
+    ) {
+        let view = workspace.read_with(cx, |w, _| w.settings_view().unwrap());
+        cx.update(|window, _| window.activate_window());
+        crate::settings_view::worktrees::tests::type_into(&view, ix, text, cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_enter_writes_the_project_file(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        type_setting(&workspace, 0, " .env , config/*.json,, ", cx);
+        let text = std::fs::read_to_string(project_file(&workspace, cx)).unwrap();
+        assert!(
+            text.contains("copy = [\".env\", \"config/*.json\"]"),
+            "{text}"
+        );
+        let config = workspace.read_with(cx, |w, _| w.worktrees.config.clone().unwrap());
+        assert_eq!(config.copy, [".env", "config/*.json"]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_saving_a_script_approves_it(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        let main = workspace.read_with(cx, |w, _| w.main_checkout());
+        assert!(!workspace.read_with(cx, |w, _| w.script_approved(&main, "pnpm install")));
+        type_setting(&workspace, 1, "pnpm install", cx);
+        type_setting(&workspace, 2, "git push", cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(w.script_approved(&main, "pnpm install"));
+            assert!(w.script_approved(&main, "git push"));
+            assert!(!w.script_approved(&main, "rm -rf /"));
+            assert_eq!(w.worktrees.approved, (true, true));
+        });
+        for id in ["wt-note-Setup script", "wt-note-Archive script"] {
+            let note = crate::settings_view::worktrees::tests::find(id, cx).expect("a note");
+            assert_eq!(note.label(), Some("Approved by you"));
+        }
+        // It survives a restart: the state file carries it.
+        let state = _tmp.path().join("state.json");
+        workspace.update(cx, |w, cx| {
+            w.state_path = Some(state.clone());
+            w.save_state(cx);
+        });
+        let saved = AppState::load(&state);
+        assert!(saved.approved_scripts[&main].contains("pnpm install"));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_switch_writes_remove_on_archive(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        click("wt-remove-switch", cx);
+        let text = std::fs::read_to_string(project_file(&workspace, cx)).unwrap();
+        assert!(text.contains("remove_on_archive = true"), "{text}");
+        click("wt-remove-switch", cx);
+        let text = std::fs::read_to_string(project_file(&workspace, cx)).unwrap_or_default();
+        assert!(!text.contains("remove_on_archive"), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_popup_writes_remove_merged_after_days(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        click("wt-cleanup", cx);
+        crate::settings_view::worktrees::tests::pick("After 7 Days", cx);
+        let text = std::fs::read_to_string(project_file(&workspace, cx)).unwrap();
+        assert!(text.contains("remove_merged_after_days = 7"), "{text}");
+        workspace.read_with(cx, |w, _| {
+            assert_eq!(
+                w.worktrees.config.clone().unwrap().remove_merged_after_days,
+                Some(7)
+            );
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_disk_change_shows_within_two_seconds(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        let file = project_file(&workspace, cx);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            "[worktree]\nsetup = \"make\"\nremove_merged_after_days = 14\n",
+        )
+        .unwrap();
+        disk_event(&workspace, vec![file], cx);
+        cx.run_until_parked();
+        workspace.read_with(cx, |w, _| {
+            let c = w.worktrees.config.clone().unwrap();
+            assert_eq!(c.setup.as_deref(), Some("make"));
+            assert_eq!(c.remove_merged_after_days, Some(14));
+            assert!(!w.worktrees.approved.0, "typed elsewhere: not approved");
+        });
+        let view = workspace.read_with(cx, |w, _| w.settings_view().unwrap());
+        cx.update(|window, cx| window.render_frame(cx));
+        let shown = view.read_with(cx, |v, cx| v.wt.inputs[1].read(cx).value().to_string());
+        assert_eq!(shown, "make");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_bad_project_file_shows_a_toast(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        let file = project_file(&workspace, cx);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let bad = "[worktree\nsetup = ";
+        std::fs::write(&file, bad).unwrap();
+        type_setting(&workspace, 1, "make", cx);
+        assert!(cx.update(|window, cx| !window.notifications(cx).is_empty()));
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            bad,
+            "the bytes stay"
+        );
+        let main = workspace.read_with(cx, |w, _| w.main_checkout());
+        assert!(!workspace.read_with(cx, |w, _| w.script_approved(&main, "make")));
     }
 }

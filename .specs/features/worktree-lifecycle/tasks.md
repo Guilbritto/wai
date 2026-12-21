@@ -572,9 +572,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `workspace::tests::wt_enter_writes_the_project_file`, `wt_saving_a_script_approves_it`, `wt_switch_writes_remove_on_archive`, `wt_popup_writes_remove_merged_after_days`, `wt_disk_change_shows_within_two_seconds` and `wt_bad_project_file_shows_a_toast` (the bytes on disk unchanged) pass
-- [ ] Gate check passes: `Run wai` and `Run settings`
-- [ ] Test count: 70 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `workspace::tests::wt_enter_writes_the_project_file`, `wt_saving_a_script_approves_it`, `wt_switch_writes_remove_on_archive`, `wt_popup_writes_remove_merged_after_days`, `wt_disk_change_shows_within_two_seconds` and `wt_bad_project_file_shows_a_toast` (the bytes on disk unchanged) pass
+- [x] Gate check passes: `Run wai` and `Run settings`
+- [x] Test count: 70 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

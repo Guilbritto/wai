@@ -745,7 +745,7 @@ pub struct SettingsView {
     pub(crate) shell: Entity<InputState>,
     repo: Entity<InputState>,
     /// The Worktrees page's text fields.
-    wt: worktrees::Fields,
+    pub(crate) wt: worktrees::Fields,
     /// The unfolded Advanced row's command; Enter asks to run it.
     pub(crate) command: Entity<InputState>,
     /// The agent whose Advanced is unfolded.
