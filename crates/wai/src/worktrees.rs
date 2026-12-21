@@ -3,11 +3,12 @@
 #![allow(dead_code)] // ponytail: no caller until the settings page and start flow land; drop then
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::assets::IconName as Lucide;
 use wai_ext::panel::Tone;
 
-use crate::pr;
+use crate::{pr, proc};
 
 /// What the page knows about one worktree.
 #[derive(Debug, Clone, PartialEq)]
@@ -154,6 +155,64 @@ pub(crate) fn cleanup_label(days: Option<u32>) -> String {
         Some(0) => "Right Away".into(),
         Some(1) => "After 1 Day".into(),
         Some(n) => format!("After {n} Days"),
+    }
+}
+
+/// `git worktree add .worktrees/<name> -b wai/<name>`, the first step's title.
+pub(crate) fn add_title(name: &str) -> String {
+    format!("git worktree add .worktrees/{name} -b wai/{name}")
+}
+
+/// "0.4s" under 10 s, else "45s" or "2m 3s".
+pub(crate) fn step_duration(d: Duration) -> String {
+    if d < Duration::from_secs(10) {
+        let ms = d.as_millis();
+        format!("{}.{}s", ms / 1000, ms % 1000 / 100)
+    } else {
+        pr::duration(d.as_secs() as i64)
+    }
+}
+
+/// "Copied `a`, `b` and `c`"; past three names "Copied `a`, `b`, `c` and <N> more".
+pub(crate) fn copied_title(names: &[String]) -> String {
+    let code: Vec<_> = names.iter().map(|n| format!("`{n}`")).collect();
+    match code.as_slice() {
+        [] => "Copied no files".into(),
+        [a] => format!("Copied {a}"),
+        [a, b] => format!("Copied {a} and {b}"),
+        [a, b, c] => format!("Copied {a}, {b} and {c}"),
+        [a, b, c, rest @ ..] => format!("Copied {a}, {b}, {c} and {} more", rest.len()),
+    }
+}
+
+/// The group's head and its counter; `steps` holds whether each step is done.
+pub(crate) fn prepare_head(name: &str, steps: &[bool]) -> (String, String) {
+    let done = steps.iter().filter(|d| **d).count();
+    (
+        format!("Preparing worktree {name}"),
+        format!("{done} of {} done", steps.len()),
+    )
+}
+
+/// How a script ended badly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Failure {
+    Code(i32),
+    Timeout(Duration),
+}
+
+/// "Exited with code <N>" or "Timed out after 10m", then the last 40 lines of the output.
+pub(crate) fn failure_text(failure: Failure, output: &str) -> String {
+    let head = match failure {
+        Failure::Code(n) => format!("Exited with code {n}"),
+        Failure::Timeout(d) => proc::timed_out_minutes(d),
+    };
+    let lines: Vec<_> = output.trim_end().lines().collect();
+    let tail = &lines[lines.len().saturating_sub(40)..];
+    if tail.is_empty() {
+        head
+    } else {
+        format!("{head}\n{}", tail.join("\n"))
     }
 }
 
@@ -324,5 +383,58 @@ mod tests {
         );
         assert!(got.iter().all(|(l, _, w)| l == w));
         assert_eq!(cleanup_label(Some(14)), "After 14 Days");
+    }
+
+    #[test]
+    fn wt_step_duration_words() {
+        let ms = Duration::from_millis;
+        assert_eq!(
+            add_title("dock"),
+            "git worktree add .worktrees/dock -b wai/dock"
+        );
+        assert_eq!(step_duration(ms(400)), "0.4s");
+        assert_eq!(step_duration(ms(9950)), "9.9s");
+        assert_eq!(step_duration(Duration::from_secs(45)), "45s");
+        assert_eq!(step_duration(Duration::from_secs(123)), "2m 3s");
+    }
+
+    #[test]
+    fn wt_copied_title_words() {
+        let names = |n: usize| -> Vec<String> {
+            ["a", "b", "c", "d", "e"][..n]
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        };
+        assert_eq!(copied_title(&names(0)), "Copied no files");
+        assert_eq!(copied_title(&names(1)), "Copied `a`");
+        assert_eq!(copied_title(&names(2)), "Copied `a` and `b`");
+        assert_eq!(copied_title(&names(3)), "Copied `a`, `b` and `c`");
+        assert_eq!(copied_title(&names(5)), "Copied `a`, `b`, `c` and 2 more");
+    }
+
+    #[test]
+    fn wt_prepare_head_counts_done() {
+        assert_eq!(
+            prepare_head("dock", &[true, false, false]),
+            ("Preparing worktree dock".into(), "1 of 3 done".into())
+        );
+        assert_eq!(prepare_head("dock", &[true, true]).1, "2 of 2 done");
+    }
+
+    #[test]
+    fn wt_failure_text_keeps_the_last_40_lines() {
+        let out: String = (1..=60).map(|n| format!("line {n}\n")).collect();
+        let text = failure_text(Failure::Code(3), &out);
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines[0], "Exited with code 3");
+        assert_eq!(lines.len(), 41);
+        assert_eq!(lines[1], "line 21");
+        assert_eq!(lines[40], "line 60");
+        assert_eq!(failure_text(Failure::Code(3), ""), "Exited with code 3");
+        assert_eq!(
+            failure_text(Failure::Timeout(Duration::from_secs(600)), "hi\n"),
+            "Timed out after 10m\nhi"
+        );
     }
 }
