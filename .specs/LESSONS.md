@@ -288,6 +288,72 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: C81 / F13 (ui-layout)
 - last seen: 2026-12-20T13:43:07Z
 
+### L-047 - gpui tests run background tasks inline, so test a one-at-a-time guard by holding work in flight (a hand-set state or a delayed task) before the second call
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `gpui-tests` · harmful: 0
+- features: commit-pr
+- evidence: verification.md F1 (C103) (gpui-tests)
+- last seen: 2026-12-21T09:58:42Z
+
+### L-048 - Test a coalescing guard on both paths: calls inside the debounce window and calls while a run is in flight
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `coalescing` · harmful: 0
+- features: commit-pr
+- evidence: verification.md F2 (C23) (coalescing)
+- last seen: 2026-12-21T09:58:42Z
+
+### L-049 - Assert what crosses the boundary (the prompt sent, the label drawn, which extension receives the event), not only the end result
+- signal: `weak_test` · recurrence: 1 feature(s) · harmful: 0
+- features: commit-pr
+- evidence: verification.md F5 (C67), F7 (C90), F8 (C119)
+- last seen: 2026-12-21T09:58:42Z
+
+### L-050 - In-memory state that decides a later transition is persisted or rebuilt at launch, and tested across a relaunch
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `state` · harmful: 0
+- features: commit-pr
+- evidence: verification.md F3 (C111) (state)
+- last seen: 2026-12-21T09:58:42Z
+
+### L-051 - Test every failure mode a fallback covers (timeout, error, unparseable reply), not one
+- signal: `ac_gap` · recurrence: 1 feature(s) · harmful: 0
+- features: commit-pr
+- evidence: verification.md F6 (C68)
+- last seen: 2026-12-21T09:58:42Z
+
+### L-052 - Every entry point to an action (menu item, button, shortcut) goes through the same enable rule, tested on each entry point
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `source-control` · harmful: 0
+- features: commit-pr
+- evidence: verification.md F9 (source-control)
+- last seen: 2026-12-21T09:58:42Z
+
+### L-053 - A limit the spec names lives in one constant that every caller uses, and its value matches the spec
+- signal: `spec_precision_gap` · recurrence: 1 feature(s) · harmful: 0
+- features: commit-pr
+- evidence: verification.md F10 (C64)
+- last seen: 2026-12-21T09:58:42Z
+
+### L-054 - Format times and counts as the binding capture draws them, or confirm a Differences row before building
+- signal: `spec_deviation` · recurrence: 1 feature(s) · harmful: 0
+- features: commit-pr
+- evidence: verification.md F4 (C75)
+- last seen: 2026-12-21T09:58:42Z
+
+### L-055 - A deadline on a child process kills its process group, not only the direct child
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `proc` · harmful: 0
+- features: commit-pr
+- evidence: verification.md F12 (proc)
+- last seen: 2026-12-21T09:58:42Z
+
+### L-056 - A row with a name and a secondary path keeps the name whole and truncates the path
+- signal: `spec_deviation` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: commit-pr
+- evidence: screens.md round 2, r03-source-control-light rows 33-34 (ui)
+- last seen: 2026-12-21T09:58:42Z
+
+### L-057 - Screenshot fixtures hold the capture's data state (branch names, ahead counts, file names), or the picture differs on shot data
+- signal: `spec_deviation` · recurrence: 1 feature(s) · scope: `screenshots` · harmful: 0
+- features: commit-pr
+- evidence: screens.md round 2, r03-source-control-menu header (screenshots)
+- last seen: 2026-12-21T09:58:42Z
+
 ## Quarantined (failed when applied - ignore)
 
 A confirmed lesson that recurred alongside failure. Kept for the maintainer to review.

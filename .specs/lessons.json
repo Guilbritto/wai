@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 47,
+  "next_id": 58,
   "lessons": [
     {
       "id": "L-001",
@@ -834,6 +834,204 @@
       ],
       "created": "2026-12-20T13:43:07Z",
       "last_seen": "2026-12-20T13:43:07Z"
+    },
+    {
+      "id": "L-047",
+      "key": "weak_test::gpui tests run background tasks inline so test a one at a time guard by holding work in flight a hand set state or a delayed task before the second call",
+      "text": "gpui tests run background tasks inline, so test a one-at-a-time guard by holding work in flight (a hand-set state or a delayed task) before the second call",
+      "signal": "weak_test",
+      "scope": "gpui-tests",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F1 (C103) (gpui-tests)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-048",
+      "key": "weak_test::test a coalescing guard on both paths calls inside the debounce window and calls while a run is in flight",
+      "text": "Test a coalescing guard on both paths: calls inside the debounce window and calls while a run is in flight",
+      "signal": "weak_test",
+      "scope": "coalescing",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F2 (C23) (coalescing)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-049",
+      "key": "weak_test::assert what crosses the boundary the prompt sent the label drawn which extension receives the event not only the end result",
+      "text": "Assert what crosses the boundary (the prompt sent, the label drawn, which extension receives the event), not only the end result",
+      "signal": "weak_test",
+      "scope": "",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F5 (C67), F7 (C90), F8 (C119)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-050",
+      "key": "ac_gap::in memory state that decides a later transition is persisted or rebuilt at launch and tested across a relaunch",
+      "text": "In-memory state that decides a later transition is persisted or rebuilt at launch, and tested across a relaunch",
+      "signal": "ac_gap",
+      "scope": "state",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F3 (C111) (state)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-051",
+      "key": "ac_gap::test every failure mode a fallback covers timeout error unparseable reply not one",
+      "text": "Test every failure mode a fallback covers (timeout, error, unparseable reply), not one",
+      "signal": "ac_gap",
+      "scope": "",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F6 (C68)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-052",
+      "key": "ac_gap::every entry point to an action menu item button shortcut goes through the same enable rule tested on each entry point",
+      "text": "Every entry point to an action (menu item, button, shortcut) goes through the same enable rule, tested on each entry point",
+      "signal": "ac_gap",
+      "scope": "source-control",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F9 (source-control)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-053",
+      "key": "spec_precision_gap::a limit the spec names lives in one constant that every caller uses and its value matches the spec",
+      "text": "A limit the spec names lives in one constant that every caller uses, and its value matches the spec",
+      "signal": "spec_precision_gap",
+      "scope": "",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F10 (C64)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-054",
+      "key": "spec_deviation::format times and counts as the binding capture draws them or confirm a differences row before building",
+      "text": "Format times and counts as the binding capture draws them, or confirm a Differences row before building",
+      "signal": "spec_deviation",
+      "scope": "",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F4 (C75)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-055",
+      "key": "ac_gap::a deadline on a child process kills its process group not only the direct child",
+      "text": "A deadline on a child process kills its process group, not only the direct child",
+      "signal": "ac_gap",
+      "scope": "proc",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F12 (proc)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-056",
+      "key": "spec_deviation::a row with a name and a secondary path keeps the name whole and truncates the path",
+      "text": "A row with a name and a secondary path keeps the name whole and truncates the path",
+      "signal": "spec_deviation",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "screens.md round 2, r03-source-control-light rows 33-34 (ui)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-057",
+      "key": "spec_deviation::screenshot fixtures hold the capture s data state branch names ahead counts file names or the picture differs on shot data",
+      "text": "Screenshot fixtures hold the capture's data state (branch names, ahead counts, file names), or the picture differs on shot data",
+      "signal": "spec_deviation",
+      "scope": "screenshots",
+      "status": "candidate",
+      "features": [
+        "commit-pr"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "screens.md round 2, r03-source-control-menu header (screenshots)"
+      ],
+      "created": "2026-12-21T09:58:42Z",
+      "last_seen": "2026-12-21T09:58:42Z"
     }
   ]
 }
