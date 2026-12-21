@@ -331,9 +331,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `worktrees::tests::wt_inspector_path_relative_or_home`, `wt_inspector_rows_follow_the_record` (no record: Branch and Path; a record without copy or setup: no Copied or Setup; each SetupState word) and `wt_inspector_none_for_main_or_non_git` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 26 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `worktrees::tests::wt_inspector_path_relative_or_home`, `wt_inspector_rows_follow_the_record` (no record: Branch and Path; a record without copy or setup: no Copied or Setup; each SetupState word) and `wt_inspector_none_for_main_or_non_git` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 26 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

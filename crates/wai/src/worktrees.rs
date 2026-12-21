@@ -2,12 +2,14 @@
 //! composes Git, `gh` and repository scripts.
 #![allow(dead_code)] // ponytail: no caller until the settings page and start flow land; drop then
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as Lucide;
 use wai_ext::panel::Tone;
+use wai_settings::{SetupState, WorktreeRecord};
 
+use crate::git::Head;
 use crate::{pr, proc};
 
 /// What the page knows about one worktree.
@@ -214,6 +216,48 @@ pub(crate) fn failure_text(failure: Failure, output: &str) -> String {
     } else {
         format!("{head}\n{}", tail.join("\n"))
     }
+}
+
+/// The inspector's Worktree rows; `None` for a main checkout or a folder not in Git.
+pub(crate) fn inspector_rows(
+    head: Option<&Head>,
+    record: Option<&WorktreeRecord>,
+    home: &Path,
+) -> Option<Vec<(&'static str, String)>> {
+    let head = head.filter(|h| h.worktree)?;
+    let path = match head.root.strip_prefix(&head.folder) {
+        Ok(rel) if !rel.as_os_str().is_empty() => rel.display().to_string(),
+        _ => wai_settings::claude::short(&head.root, home),
+    };
+    let mut rows = vec![(
+        "Branch",
+        head.branch
+            .clone()
+            .unwrap_or_else(|| "Detached HEAD".into()),
+    )];
+    if let Some(r) = record {
+        rows.push(("From", r.from.clone()));
+    }
+    rows.push(("Path", path));
+    if let Some(r) = record {
+        if let Some(n) = r.copied {
+            rows.push(("Copied", files(n)));
+        }
+        if let Some(state) = r.setup {
+            rows.push((
+                "Setup",
+                match state {
+                    SetupState::Waiting => "Waiting for you",
+                    SetupState::Running => "Running",
+                    SetupState::Done => "Done",
+                    SetupState::Failed => "Failed",
+                    SetupState::Skipped => "Skipped",
+                }
+                .into(),
+            ));
+        }
+    }
+    Some(rows)
 }
 
 #[cfg(test)]
@@ -435,6 +479,83 @@ mod tests {
         assert_eq!(
             failure_text(Failure::Timeout(Duration::from_secs(600)), "hi\n"),
             "Timed out after 10m\nhi"
+        );
+    }
+
+    fn head(root: &str, worktree: bool) -> Head {
+        Head {
+            root: root.into(),
+            folder: "/home/me/repo".into(),
+            branch: Some("wai/dock".into()),
+            worktree,
+        }
+    }
+
+    #[test]
+    fn wt_inspector_path_relative_or_home() {
+        let home = Path::new("/home/me");
+        let path = |h: &Head| inspector_rows(Some(h), None, home).unwrap()[1].clone();
+        assert_eq!(
+            path(&head("/home/me/repo/.worktrees/dock-dark", true)),
+            ("Path", ".worktrees/dock-dark".into())
+        );
+        assert_eq!(
+            path(&head("/home/me/trees/dock", true)),
+            ("Path", "~/trees/dock".into())
+        );
+        assert_eq!(
+            path(&head("/srv/trees/dock", true)),
+            ("Path", "/srv/trees/dock".into())
+        );
+    }
+
+    #[test]
+    fn wt_inspector_rows_follow_the_record() {
+        let home = Path::new("/home/me");
+        let h = head("/home/me/repo/.worktrees/dock", true);
+        let rows = |r: Option<&WorktreeRecord>| inspector_rows(Some(&h), r, home).unwrap();
+        let keys = |r: Option<&WorktreeRecord>| rows(r).iter().map(|(k, _)| *k).collect::<Vec<_>>();
+        assert_eq!(
+            rows(None),
+            [
+                ("Branch", "wai/dock".to_string()),
+                ("Path", ".worktrees/dock".to_string())
+            ]
+        );
+        let mut r = WorktreeRecord {
+            from: "main".into(),
+            copied: None,
+            setup: None,
+        };
+        assert_eq!(keys(Some(&r)), ["Branch", "From", "Path"]);
+        r.copied = Some(1);
+        assert_eq!(rows(Some(&r))[3], ("Copied", "1 file".to_string()));
+        r.copied = Some(3);
+        assert_eq!(rows(Some(&r))[3], ("Copied", "3 files".to_string()));
+        for (state, word) in [
+            (SetupState::Waiting, "Waiting for you"),
+            (SetupState::Running, "Running"),
+            (SetupState::Done, "Done"),
+            (SetupState::Failed, "Failed"),
+            (SetupState::Skipped, "Skipped"),
+        ] {
+            r.setup = Some(state);
+            assert_eq!(
+                keys(Some(&r)),
+                ["Branch", "From", "Path", "Copied", "Setup"]
+            );
+            assert_eq!(rows(Some(&r))[4], ("Setup", word.to_string()));
+        }
+        assert_eq!(rows(Some(&r))[1], ("From", "main".to_string()));
+    }
+
+    #[test]
+    fn wt_inspector_none_for_main_or_non_git() {
+        let home = Path::new("/home/me");
+        assert_eq!(inspector_rows(None, None, home), None);
+        assert_eq!(
+            inspector_rows(Some(&head("/home/me/repo", false)), None, home),
+            None
         );
     }
 }
