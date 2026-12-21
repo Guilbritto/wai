@@ -260,6 +260,32 @@ pub(crate) fn inspector_rows(
     Some(rows)
 }
 
+/// The worktrees under `<root>/.worktrees/` that are clean, unused and whose branch's pull
+/// request merged at least `days` days ago. `None` selects nothing.
+pub(crate) fn cleanup_selection(
+    rows: &[RowFacts],
+    root: &Path,
+    days: Option<u32>,
+    now: i64,
+) -> Vec<PathBuf> {
+    let Some(days) = days else {
+        return Vec::new();
+    };
+    let folder = root.join(".worktrees");
+    rows.iter()
+        .filter(|r| {
+            !r.main
+                && r.branch.is_some()
+                && r.uncommitted == 0
+                && !r.used
+                && r.path.starts_with(&folder)
+                && r.merged
+                    .is_some_and(|(_, at)| now - at >= i64::from(days) * 86_400)
+        })
+        .map(|r| r.path.clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,5 +583,59 @@ mod tests {
             inspector_rows(Some(&head("/home/me/repo", false)), None, home),
             None
         );
+    }
+
+    fn merged_row(name: &str, days_ago: i64) -> RowFacts {
+        RowFacts {
+            path: format!("/p/repo/.worktrees/{name}").into(),
+            name: name.into(),
+            merged: Some((1, NOW - days_ago * 86_400)),
+            ..row()
+        }
+    }
+
+    #[test]
+    fn wt_cleanup_selection_follows_the_rules() {
+        let root = Path::new("/p/repo");
+        let picked = |rows: &[RowFacts], days| cleanup_selection(rows, root, Some(days), NOW);
+        let two = merged_row("two", 2);
+        assert_eq!(
+            picked(std::slice::from_ref(&two), 1),
+            std::slice::from_ref(&two.path)
+        );
+        assert!(picked(std::slice::from_ref(&two), 7).is_empty());
+        let today = merged_row("today", 0);
+        assert_eq!(
+            picked(std::slice::from_ref(&today), 0),
+            std::slice::from_ref(&today.path)
+        );
+        let dirty = RowFacts {
+            uncommitted: 1,
+            ..merged_row("dirty", 9)
+        };
+        let used = RowFacts {
+            used: true,
+            ..merged_row("used", 9)
+        };
+        let outside = RowFacts {
+            path: "/elsewhere/outside".into(),
+            ..merged_row("outside", 9)
+        };
+        let main = RowFacts {
+            main: true,
+            path: "/p/repo".into(),
+            ..merged_row("main", 9)
+        };
+        let unmerged = RowFacts {
+            merged: None,
+            ..merged_row("unmerged", 9)
+        };
+        assert!(picked(&[dirty, used, outside, main, unmerged], 1).is_empty());
+    }
+
+    #[test]
+    fn wt_cleanup_never_selects_nothing() {
+        let rows = [merged_row("old", 90)];
+        assert!(cleanup_selection(&rows, Path::new("/p/repo"), None, NOW).is_empty());
     }
 }
