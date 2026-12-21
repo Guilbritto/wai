@@ -532,9 +532,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `workspace::tests::wt_page_lists_within_two_seconds`, `wt_open_in_terminal_opens_a_tab_in_the_worktree` and `wt_go_to_its_session_shows_the_session` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 60 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `workspace::tests::wt_page_lists_within_two_seconds`, `wt_open_in_terminal_opens_a_tab_in_the_worktree` and `wt_go_to_its_session_shows_the_session` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 60 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

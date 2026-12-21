@@ -341,6 +341,8 @@ pub struct Workspace {
     pub(crate) claude_program: Option<PathBuf>,
     /// The `gh` that creates and reads pull requests; none when PATH has no such program.
     pub(crate) gh: Option<PathBuf>,
+    /// What Settings > This Project > Worktrees shows.
+    pub(crate) worktrees: crate::settings_view::worktrees::WorktreesPage,
     /// The pull request watch's schedule (`pr_watch`).
     pub(crate) pr_watch: crate::pr_watch::Watch,
     pub registry: Entity<AgentRegistry>,
@@ -680,6 +682,7 @@ impl Workspace {
             rate_wake: None,
             claude_program: None,
             gh: wai_settings::find_program(Path::new("gh")),
+            worktrees: Default::default(),
             pr_watch: Default::default(),
             registry,
             agents,
@@ -4668,7 +4671,7 @@ impl Workspace {
             project_default: wai_settings::project_default_agent(&self.project)
                 .filter(|p| Some(p) == self.settings.default_agent.as_ref()),
             account: Some(self.account.clone()),
-            worktrees: Default::default(),
+            worktrees: self.worktrees.clone(),
         }
     }
 
@@ -4751,6 +4754,67 @@ impl Workspace {
     }
 
     /// The open Settings page, if any.
+    /// Reads the project's worktrees off the UI thread and shows them on the page.
+    fn read_worktrees(&mut self, cx: &mut Context<Self>) {
+        let used: Vec<PathBuf> = (self.sessions.iter())
+            .filter_map(|s| s.read(cx).head.as_ref().map(|h| h.root.clone()))
+            .collect();
+        let (project, gh) = (self.project.clone(), self.gh.clone());
+        cx.spawn(async move |this, cx| {
+            let page = cx
+                .background_spawn(async move {
+                    let mut page = crate::worktrees::read_page(&project, gh.as_deref());
+                    if let crate::worktrees::Page::Listed { rows, .. } = &mut page {
+                        for row in rows {
+                            row.used = used.contains(&row.path);
+                        }
+                    }
+                    page
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.worktrees.page = Some(page);
+                this.sync_settings_view(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn worktree_action(
+        &mut self,
+        action: crate::settings_view::worktrees::WorktreeAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::settings_view::worktrees::WorktreeAction as A;
+        match action {
+            A::Reveal(path) => {
+                // the test platform does not implement reveal_path
+                #[cfg(not(test))]
+                cx.reveal_path(&path);
+                #[cfg(test)]
+                let _ = path;
+            }
+            A::Terminal(path) => {
+                self.close_settings(window, cx);
+                self.open_terminal_in(path, window, cx);
+            }
+            A::GoToSession(path) => {
+                // the session on that worktree that changed state last
+                let session = (self.sessions.iter())
+                    .filter(|s| s.read(cx).head.as_ref().is_some_and(|h| h.root == path))
+                    .max_by_key(|s| s.read(cx).since)
+                    .cloned();
+                if let Some(session) = session {
+                    self.close_settings(window, cx);
+                    self.show(session, false, window, cx);
+                }
+            }
+            A::Delete(_) | A::Save(_) => {}
+        }
+    }
+
     pub(crate) fn settings_view(&self) -> Option<Entity<SettingsView>> {
         self.settings_view.clone()
     }
@@ -4834,7 +4898,8 @@ impl Workspace {
                 SettingsEvent::ExtSetting { ext, key, value } => {
                     this.set_ext_setting(ext, key, value.clone(), window, cx)
                 }
-                SettingsEvent::ShowWorktrees | SettingsEvent::Worktree(_) => {}
+                SettingsEvent::ShowWorktrees => this.read_worktrees(cx),
+                SettingsEvent::Worktree(action) => this.worktree_action(action.clone(), window, cx),
             },
         )
         .detach();
@@ -12258,5 +12323,110 @@ pub(crate) mod tests {
             "its comments left with it"
         );
         assert!(left.open_sessions.is_empty());
+    }
+
+    #[cfg(unix)]
+    fn emit_worktree(
+        workspace: &Entity<Workspace>,
+        action: crate::settings_view::worktrees::WorktreeAction,
+        cx: &mut VisualTestContext,
+    ) {
+        let view = workspace.read_with(cx, |w, _| w.settings_view().expect("Settings is open"));
+        view.update(cx, |_, cx| {
+            cx.emit(crate::settings_view::SettingsEvent::Worktree(action))
+        });
+        cx.run_until_parked();
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_page_lists_within_two_seconds(cx: &mut TestAppContext) {
+        use crate::settings_view::Section;
+        use gpui_kit::test::TestWindowExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::worktrees::tests::repo_with_worktrees(tmp.path());
+        cx.executor().allow_parking();
+        let (workspace, cx) = open(cx, Settings::default());
+        workspace.update_in(cx, |w, window, cx| {
+            w.project = repo.clone();
+            w.open_settings(Section::Worktrees, None, window, cx)
+        });
+        click("settings-nav-worktrees", cx);
+        wait_until(cx, "the worktree rows", |cx| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window
+                    .try_find(gpui_kit::ElementId::Name("wt-row-a".into()))
+                    .is_some()
+            })
+        });
+        for n in ["a", "b", "c"] {
+            let id = gpui_kit::ElementId::Name(format!("wt-row-{n}").into());
+            assert!(cx.update(|window, _| window.try_find(id).is_some()));
+        }
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_open_in_terminal_opens_a_tab_in_the_worktree(cx: &mut TestAppContext) {
+        use crate::settings_view::{Section, worktrees::WorktreeAction};
+        cx.executor().allow_parking();
+        let (workspace, cx) = open(cx, Settings::default());
+        let dir = tempfile::tempdir().unwrap();
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Worktrees, None, window, cx)
+        });
+        emit_worktree(&workspace, WorktreeAction::Terminal(dir.path().into()), cx);
+        workspace.read_with(cx, |w, cx| {
+            assert!(w.settings_view().is_none(), "Settings closed");
+            assert_eq!(w.terminals.len(), 1);
+            assert_eq!(w.terminals[0].view.read(cx).cwd, dir.path());
+            assert!(w.terminal_visible);
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_go_to_its_session_shows_the_session(cx: &mut TestAppContext) {
+        use crate::settings_view::{Section, worktrees::WorktreeAction};
+        let (workspace, cx) = crate::sidebar::tests::with_sessions(3, cx);
+        let root = std::path::PathBuf::from("/wt/dock");
+        let head = |root: &Path| crate::git::Head {
+            root: root.into(),
+            folder: "/wt".into(),
+            branch: None,
+            worktree: true,
+        };
+        let (older, newer, other) = workspace.read_with(cx, |w, _| {
+            (
+                w.sessions[0].clone(),
+                w.sessions[1].clone(),
+                w.sessions[2].clone(),
+            )
+        });
+        let now = Instant::now();
+        older.update(cx, |s, _| {
+            s.head = Some(head(&root));
+            s.since = Some(now - Duration::from_secs(60));
+        });
+        newer.update(cx, |s, _| {
+            s.head = Some(head(&root));
+            s.since = Some(now);
+        });
+        other.update(cx, |s, _| {
+            s.head = Some(head(Path::new("/wt/other")));
+            s.since = Some(now + Duration::from_secs(60));
+        });
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Worktrees, None, window, cx)
+        });
+        emit_worktree(&workspace, WorktreeAction::GoToSession(root), cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(w.settings_view().is_none(), "Settings closed");
+            assert!(
+                matches!(&w.panes[w.focused_pane], Pane::Session(s) if s == &newer),
+                "the most recently active session on the worktree is shown"
+            );
+        });
     }
 }

@@ -421,7 +421,6 @@ fn main_folder(dir: &Path, common: &str) -> Option<String> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) struct WorktreeEntry {
     pub path: PathBuf,
     /// `None` for a detached `HEAD`.
@@ -431,7 +430,6 @@ pub(crate) struct WorktreeEntry {
 
 /// The repository's worktrees, after pruning those whose folder is gone: the main one first,
 /// then Git's order. Blocking: background executor.
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) fn worktree_list(root: &Path) -> Result<Vec<WorktreeEntry>, String> {
     run(root, &["worktree", "prune"])?;
     let list = run(root, &["worktree", "list", "--porcelain"])?;
@@ -455,13 +453,11 @@ pub(crate) fn worktree_list(root: &Path) -> Result<Vec<WorktreeEntry>, String> {
 }
 
 /// Lines of `status --porcelain`, untracked files included.
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) fn uncommitted(path: &Path) -> usize {
     run(path, &["status", "--porcelain"]).map_or(0, |s| s.lines().count())
 }
 
 /// Commits `branch` holds that `default` does not.
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) fn ahead(root: &Path, default: &str, branch: &str) -> usize {
     run(
         root,
@@ -473,13 +469,11 @@ pub(crate) fn ahead(root: &Path, default: &str, branch: &str) -> usize {
 }
 
 /// Whether `default` holds every commit of `branch`.
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) fn contains(root: &Path, default: &str, branch: &str) -> bool {
     ok(root, &["merge-base", "--is-ancestor", branch, default])
 }
 
 /// Removes the worktree at `path`, never with `--force`: Git's first error line when it refuses.
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) fn remove_worktree(root: &Path, path: &Path) -> Result<(), String> {
     let path = path.to_string_lossy();
     // A big `node_modules` takes a while to go.
@@ -493,7 +487,6 @@ pub(crate) fn remove_worktree(root: &Path, path: &Path) -> Result<(), String> {
 }
 
 /// Deletes the local branch, merged or not.
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) fn delete_branch(root: &Path, branch: &str) -> Result<(), String> {
     run(root, &["branch", "-D", branch]).map(drop)
 }

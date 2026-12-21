@@ -23,6 +23,7 @@ use crate::worktrees::{
 use crate::{campo, path_field};
 
 /// What the workspace read for the open project.
+#[derive(Clone)]
 pub struct WorktreesPage {
     /// None until the first read ends.
     pub page: Option<Page>,
@@ -127,7 +128,7 @@ fn row_menu_items(menu: PopupMenu, row: &RowFacts, view: &WeakEntity<SettingsVie
                         .aria_label(text)
                         .gap_2()
                         .items_center()
-                        .child(Icon::new(icon.clone()).with_size(px(16.)))
+                        .child(Icon::new(icon).with_size(px(16.)))
                         .child(text)
                         .test_support()
                 })

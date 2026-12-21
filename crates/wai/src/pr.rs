@@ -790,7 +790,6 @@ pub(crate) fn me(gh: &Path, root: &Path) -> Result<String, String> {
 
 /// A merged pull request: its head branch and when it merged, in Unix seconds.
 #[derive(Debug, Clone, PartialEq)]
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) struct MergedPr {
     pub number: u64,
     pub head: String,
@@ -798,7 +797,6 @@ pub(crate) struct MergedPr {
 }
 
 /// The repository's last 200 merged pull requests, in one call.
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) fn merged(gh: &Path, root: &Path) -> Result<Vec<MergedPr>, String> {
     let json = gh_run(
         gh,

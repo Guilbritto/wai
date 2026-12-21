@@ -455,7 +455,7 @@ pub(crate) fn cleanup_merged(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const NOW: i64 = 1_800_000_000;
@@ -913,7 +913,7 @@ mod tests {
     /// A repository with the worktrees `a` (clean), `b` (an uncommitted file) and `c` (two
     /// commits ahead), each on `wai/<name>`.
     #[cfg(unix)]
-    fn repo_with_worktrees(tmp: &Path) -> PathBuf {
+    pub(crate) fn repo_with_worktrees(tmp: &Path) -> PathBuf {
         use crate::git::tests::{commit_all, git, repo_with};
         let root = repo_with(&tmp.join("repo"), &[]);
         for n in ["a", "b", "c"] {
