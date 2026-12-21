@@ -271,9 +271,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `worktrees::tests::wt_status_line_follows_the_ladder` (each rung, the first that applies; "1 uncommitted file", "4 uncommitted files", "1 commit ahead of main", "No commits ahead of main"; icons and tones), `wt_merged_age_words`, `wt_delete_block_tooltips` ("Git does not allow removing the main worktree.", "Commit or discard its 4 files first", "Commit or discard its 1 file first", "Archive its session first", none), `wt_delete_dialog_words` and `wt_branch_goes_only_when_merged` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 16 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `worktrees::tests::wt_status_line_follows_the_ladder` (each rung, the first that applies; "1 uncommitted file", "4 uncommitted files", "1 commit ahead of main", "No commits ahead of main"; icons and tones), `wt_merged_age_words`, `wt_delete_block_tooltips` ("Git does not allow removing the main worktree.", "Commit or discard its 4 files first", "Commit or discard its 1 file first", "Archive its session first", none), `wt_delete_dialog_words` and `wt_branch_goes_only_when_merged` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 16 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
@@ -1103,8 +1103,8 @@ Proof: `grep -q "Settings row with status line" docs/design-system.md && grep -q
 
 The feature's live state, written as it happens - a compaction gives no warning.
 
-**Settled mid-build:** none.
-**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, 2026-12-21.
+**Settled mid-build:** (orchestrator) `#[allow(dead_code)]` marked `ponytail:` on helpers without a caller yet; each goes when its caller lands, and none remain after T34. `save_state` fills the new `AppState` fields from `..AppState::default()` until T24 keeps them.
+**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, returned 1d0a9b8; batch 2 (Phase 2, T9-T16) from 1d0a9b8, 2026-12-21.
 **Walked:** not yet.
 
 ---

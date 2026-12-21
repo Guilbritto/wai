@@ -53,6 +53,7 @@ mod terminals;
 mod topbar;
 mod update;
 mod workspace;
+mod worktrees;
 
 use std::path::{Path, PathBuf};
 
