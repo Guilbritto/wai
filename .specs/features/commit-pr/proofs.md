@@ -1,14 +1,14 @@
 # commit-pr proofs
 
-**HEAD**: a495e78
+**HEAD**: ab88499
 **Tree**: clean
 **Shell**: /bin/sh
 **Result**: 118 pass, 6 fail
 
 | Check | Proof | Result |
 | --- | --- | --- |
-| C1 | `browser captures/r03-source-control-light.running.png` | **not judged** (screens.md) |
-| C2 | `browser captures/r03-source-control-dark.running.png` | **not judged** (screens.md) |
+| C1 | `browser captures/r03-source-control-light.running.png` | **diverges** (screens.md) |
+| C2 | `browser captures/r03-source-control-dark.running.png` | **diverges** (screens.md) |
 | C3 | `run wai / agents_view::tests::cpr_outside_git_shows_proposed_changes ... ok` | pass |
 | C4 | `run wai / agents_view::tests::cpr_branch_line_has_the_ahead_behind_tooltip ... ok` | pass |
 | C5 | `run wai / source_control::rules::tests::cpr_branch_line_reads_detached_at_hash ... ok` | pass |
@@ -54,7 +54,7 @@
 | C45 | `run wai / agents_view::tests::cpr_commit_click_and_cmd_enter_commit_with_hooks ... ok` | pass |
 | C46 | `run wai / agents_view::tests::cpr_successful_commit_empties_box_and_grows_ahead ... ok` | pass |
 | C47 | `run wai / agents_view::tests::cpr_failed_commit_keeps_the_message ... ok` | pass |
-| C48 | `browser captures/r03-source-control-menu.running.png` | **not judged** (screens.md) |
+| C48 | `browser captures/r03-source-control-menu.running.png` | **diverges** (screens.md) |
 | C49 | `run wai / source_control::rules::tests::cpr_menu_commit_items_need_staged_files_and_a_message ... ok` | pass |
 | C50 | `run wai / source_control::rules::tests::cpr_menu_pull_needs_behind ... ok` | pass |
 | C51 | `run wai / source_control::rules::tests::cpr_menu_push_needs_ahead ... ok` | pass |
@@ -79,7 +79,7 @@
 | C70 | `run wai / source_control::tests::cpr_existing_pr_is_linked ... ok` | pass |
 | C71 | `run wai / source_control::rules::tests::cpr_primary_gh_missing_disables_create_pr ... ok` | pass |
 | C72 | `run wai / source_control::rules::tests::cpr_menu_default_branch_disables_create_pr_chain ... ok` | pass |
-| C73 | `browser captures/r03-source-control-pr.running.png` | **not judged** (screens.md) |
+| C73 | `browser captures/r03-source-control-pr.running.png` | **diverges** (screens.md) |
 | C74 | `run wai / agents_view::tests::cpr_pull_request_section_shows_number_title_and_branches ... ok` | pass |
 | C75 | `run wai / agents_view::tests::cpr_checks_running_shows_spinner_and_time ... ok` | pass |
 | C76 | `run wai / pr::tests::cpr_checks_line_lists_failed_then_others ... ok` | pass |
@@ -88,10 +88,10 @@
 | C79 | `run wai / pr::tests::cpr_checks_line_merged_or_closed ... ok` | pass |
 | C80 | `run wai / agents_view::tests::cpr_open_in_browser_opens_the_url ... ok` | pass |
 | C81 | `run wai / pr_watch::tests::cpr_pr_link_survives_relaunch ... ok` | pass |
-| C82 | `browser captures/r03-pr-dark.running.png` | **not judged** (screens.md) |
+| C82 | `browser captures/r03-pr-dark.running.png` | **diverges** (screens.md) |
 | C83 | `run wai / pr_watch::tests::cpr_first_read_within_10s_then_every_2_minutes ... ok` | pass |
 | C84 | `run wai / pr::tests::cpr_first_read_wakes_nothing ... ok` | pass |
-| C85 | `browser captures/r03-pr-light.running.png` | **not judged** (screens.md) |
+| C85 | `browser captures/r03-pr-light.running.png` | **diverges** (screens.md) |
 | C86 | `run wai / pr_watch::tests::cpr_failed_check_wakes_the_agent_once ... ok` | pass |
 | C87 | `run wai / pr::tests::cpr_reviews_and_comments_by_others_wake_but_not_mine ... ok` | pass |
 | C88 | `run wai / pr::tests::cpr_turning_conflicted_wakes_once ... ok` | pass |
@@ -141,16 +141,16 @@ test topbar::tests::cpr_toolbar_shows_title_then_buttons_only ... ok
 test source_control::tests::cpr_refresh_triggers_show_the_new_state_within_2s ... ok
 test source_control::tests::cpr_undo_is_disabled_for_pushed_root_or_merge_heads ... ok
 
-test result: ok. 200 passed; 0 failed; 0 ignored; 0 measured; 1243 filtered out; finished in 101.60s
+test result: ok. 206 passed; 0 failed; 0 ignored; 0 measured; 1243 filtered out; finished in 107.98s
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.49s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.37s
    Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/commit-pr/crates/wai)
 warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
   |
   = note: `#[warn(linker_messages)]` on by default
 
 warning: `wai` (bin "wai" test) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.35s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.30s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 
@@ -164,7 +164,7 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.35s
      Running unittests src/lib.rs (target/debug/deps/wai_ext-88561b094ec0f1db)
      Running unittests src/bin/wai-fake-ext.rs (target/debug/deps/wai_fake_ext-51682891203a05b9)
      Running unittests src/bin/wai-index-check.rs (target/debug/deps/wai_index_check-4584e7e8e456510f)

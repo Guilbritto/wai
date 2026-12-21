@@ -1,18 +1,18 @@
 # Commit and Pull Request screens
 
 **Verifier**: independent sub-agent (author != verifier)
-**Round**: 1
+**Round**: 2
 
-Pictures: retaken by the verifier with `PROFILE=release /tmp/shot-cpr.sh <state> <mode> <capture>` at HEAD 1e47bc7 (3024x1766 px, 1512x883 pt; height accepted in R-04). Not findings: bottom-bar extension items (MCP, Remote, Week), the Routines and Familiar rail items, Work Areas and Groups, clock values. Applied from `## Differences from the source`: Agents above Source Control (AD-014), Agents/Why It Needs You ahead of the PR sections, subtitle = agent activity (AD-007), bold only while the session needs the user (AD-007, applied to every row title), Watching section holding both buttons (AD-015), wai's globe in the toolbar (AD-009).
+Pictures: retaken by the verifier with `PROFILE=release /tmp/shot-cpr.sh <state> <mode> <capture>` at HEAD ab88499 (round 2: only the rows that differed in round 1 were re-judged) (3024x1766 px, 1512x883 pt; height accepted in R-04). Not findings: bottom-bar extension items (MCP, Remote, Week), the Routines and Familiar rail items, Work Areas and Groups, clock values. Applied from `## Differences from the source`: Agents above Source Control (AD-014), Agents/Why It Needs You ahead of the PR sections, subtitle = agent activity (AD-007), bold only while the session needs the user (AD-007, applied to every row title), Watching section holding both buttons (AD-015), wai's globe in the toolbar (AD-009).
 
 | Screen | Compared with | Verdict | Finding |
 | --- | --- | --- | --- |
-| `captures/r03-source-control-light.running.png` | `captures/r03-source-control-light.png` | diverges | 6 rows differ |
-| `captures/r03-source-control-dark.running.png` | `captures/r03-source-control-dark.png` | diverges | 6 rows differ (same as light) |
-| `captures/r03-source-control-menu.running.png` | `captures/r03-source-control-menu.png` | diverges | 8 rows differ |
-| `captures/r03-source-control-pr.running.png` | `captures/r03-source-control-pr.png` | diverges | 5 rows differ |
-| `captures/r03-pr-light.running.png` | `captures/r03-pr-light.png` | diverges | 9 rows differ |
-| `captures/r03-pr-dark.running.png` | `captures/r03-pr-dark.png` | diverges | 9 rows differ (same as light) |
+| `captures/r03-source-control-light.running.png` | `captures/r03-source-control-light.png` | diverges | 6 rows differ (2 shot data, 2 staged-row render, 2 existing app) |
+| `captures/r03-source-control-dark.running.png` | `captures/r03-source-control-dark.png` | diverges | 4 rows differ (staged rows, subtitles, existing app) |
+| `captures/r03-source-control-menu.running.png` | `captures/r03-source-control-menu.png` | diverges | 2 rows differ (header `↑ 1`, existing app) |
+| `captures/r03-source-control-pr.running.png` | `captures/r03-source-control-pr.png` | diverges | 1 row differs (existing app transcript/composer) |
+| `captures/r03-pr-light.running.png` | `captures/r03-pr-light.png` | diverges | 3 rows differ (existing app transcript, turn footer, composer) |
+| `captures/r03-pr-dark.running.png` | `captures/r03-pr-dark.png` | diverges | 1 row differs (existing app transcript, turn footer, composer) |
 
 ### `captures/r03-source-control-light.running.png`
 
@@ -26,12 +26,12 @@ Pictures: retaken by the verifier with `PROFILE=release /tmp/shot-cpr.sh <state>
 | sidebar Drafts row "Split bottom bar items / Not started" | differs | "New session" (shot data) |
 | sidebar row titles bold for Routines: weekly digest, Terminal tab reorder, selected row | same | regular weight, per AD-007 |
 | inspector order: Source Control first | same | Agents section above it (AD-014) |
-| header "Source Control", branch icon + `fix/updater-502`, `↑ 0 ↓ 0` | differs | `↑ 1 ↓ 0` (throwaway repo's init commit counts as ahead; shot repo has no remote) |
-| message box with "Message" placeholder, sparkle at top right, about 55 pt tall | differs | box about 70 pt tall with larger inset and the placeholder lower |
+| header "Source Control", branch icon + `fix/updater-502`, `↑ 0 ↓ 0` | same | `↑ 0 ↓ 0` |
+| message box with "Message" placeholder, sparkle at top right, about 55 pt tall | same | box about 54 pt tall, as the capture |
 | hint "Write or draft a message first" under the box | same | |
-| primary button: grey-disabled "Commit" with a check icon, chevron in a matching disabled segment | differs | pale blue Commit without the check icon, and the chevron segment drawn solid blue (enabled look) |
-| Staged 2 with "−" action; rows updater.rs `crates/wai/src`, then tests.rs `crates/wai/src/up...` with +38 −6 M, +54 −0 A | differs | order swapped (test... first, updater.rs second); the first row's name is cut to `test...` and its path to `crates/wai/src/ex...` (the capture names the file tests.rs; shot data names the file differently) |
-| file-row icon: plain document icon | differs | the two staged rows draw a code-file icon, the others a document icon |
+| primary button: grey-disabled "Commit" with a check icon, chevron in a matching disabled segment | same | grey-disabled Commit with the check icon, chevron segment matching |
+| Staged 2 with "−" action; rows updater.rs `crates/wai/src`, then tests.rs `crates/wai/src/up...` with +38 −6 M, +54 −0 A | differs | order now matches (updater.rs, then tests); the second row is still cut to `test...` and its path to `crates/wai/src/u...` (shot data names the file differently) |
+| file-row icon: plain document icon | differs | the two staged rows still draw a code-file icon (`<>` in a page); Changes rows draw the document icon |
 | Changes 2 with discard and "+" actions; CHANGELOG.md +2 −2 M, notes.md `.wai` +4 −0 U | same | |
 | chat transcript: user bubble centred low, "Claude", collapsed rows "Edited 3 files +94 −8" and "Ran the updater tests 12 passed", reply paragraph | differs | bubble at the top, "Edited updater.rs, net.rs, retry.rs" and an open "Edits (3 files)" card with Open/Revert buttons, "Ran the updater tests" as a one-line row, copy icons (the app's current transcript, not changed by R-03) |
 | composer: chips `wai`, `fix/updater-502`, `Claude Code`; attach icon, "Default Mode", "Opus" selectors, blue send | differs | chip `Claude`; "+" and terminal icons, "Default" only, no model selector, grey send |
@@ -39,15 +39,15 @@ Pictures: retaken by the verifier with `PROFILE=release /tmp/shot-cpr.sh <state>
 
 ### `captures/r03-source-control-dark.running.png`
 
-Same inventory as the light picture, in the dark theme. Rows that differ: header `↑ 1`, message box height, primary button (dim navy Commit without the check, chevron segment brighter than the body), staged order and cut file name, code-file icon, transcript, composer. Colours otherwise follow the capture (green/red counts, orange rows, dark panel). Sidebar Working and Drafts subtitles differ as in light.
+Same inventory as the light picture, in the dark theme. Rows that still differ after the fix: the cut staged file name and the code-file icon on the staged rows, transcript and composer (existing app), and the Working and Drafts subtitles (shot data). Header `↑ 0 ↓ 0`, message box height, primary button and staged order now match. Colours otherwise follow the capture.
 
 | Element | Result | Picture draws |
 | --- | --- | --- |
 | theme: dark panel, text, counts, status letters, tags | same | |
-| header `↑ 0 ↓ 0` | differs | `↑ 1 ↓ 0` |
-| message box height | differs | taller than the capture |
-| primary button disabled look and check icon | differs | no check icon; chevron segment lit |
-| Staged order and names | differs | test... before updater.rs |
+| header `↑ 0 ↓ 0` | same | `↑ 0 ↓ 0` |
+| message box height | same | as the capture |
+| primary button disabled look and check icon | same | check icon present, chevron segment matching |
+| Staged order and names | differs | order matches; second row still cut to `test...`, and both staged rows still draw a code-file icon (the capture draws the document icon) |
 | chat transcript and composer | differs | as in light |
 | sidebar Working and Drafts subtitles | differs | as in light |
 
@@ -56,14 +56,14 @@ Same inventory as the light picture, in the dark theme. Rows that differ: header
 | Element | Result | Picture draws |
 | --- | --- | --- |
 | rail, sidebar groups, toolbar | same | as the light picture (globe per AD-009; Working and Drafts subtitles differ as shot data) |
-| inspector: Source Control under Agents; branch, `↑ 0 ↓ 0` | differs | `↑ 1 ↓ 0` |
-| message box holding the drafted subject and four-line body, fully visible | differs | the box is about 110 pt tall and the body is cut off mid-line at the bottom ("...before it shows") with larger type |
+| inspector: Source Control under Agents; branch, `↑ 0 ↓ 0` | differs | `↑ 1 ↓ 0` (the throwaway repo has a commit and no remote; shot data) |
+| message box holding the drafted subject and four-line body, fully visible | same | subject and body fully visible; larger type wraps the subject on two lines (note only) |
 | hint "Commit the staged files" | same | |
-| primary button: blue "Commit" with a check icon, chevron segment | differs | blue Commit without the check icon |
-| menu opens under the button, same width as the panel (about 240 pt) | differs | a popover about 330 pt wide that extends left over the transcript, beyond the panel's edge |
+| primary button: blue "Commit" with a check icon, chevron segment | same | blue Commit with the check icon |
+| menu opens under the button, same width as the panel (about 240 pt) | same | opens under the button at the panel width |
 | menu items and groups: Commit, Commit & Push, Commit, Push & Create PR / Push, Pull, Fetch / Undo Last Commit, separators between the groups | same | |
-| item hints: only "Nothing to pull" on Pull | differs | also "Add a remote named origin to publish" on Commit & Push, Commit, Push & Create PR and Push, and "Nothing to undo" on Undo Last Commit (the shot repo has no origin and one commit; disabled-reason copy) |
-| disabled items drawn muted | differs | Commit & Push, Commit Push & Create PR, Push drawn at full strength though their hint says they are unavailable |
+| item hints: only "Nothing to pull" on Pull | same | only "Nothing to pull" on Pull |
+| disabled items drawn muted | same | no item is drawn unavailable except Pull, as in the capture |
 | menu text size and row height | same | larger type, note only |
 | Staged and Changes lists hidden under the menu | same | |
 | chat transcript, composer | differs | as in the light picture |
@@ -74,13 +74,13 @@ Same inventory as the light picture, in the dark theme. Rows that differ: header
 | --- | --- | --- |
 | toolbar, rail, sidebar groups | same | |
 | sidebar row for the session: "Checks running on #42" with grey `#42` tag | same | |
-| header `↑ 0 ↓ 0` | differs | `↑ 1 ↓ 0` |
-| message box, sparkle | differs | box taller; sparkle dimmed (nothing staged) |
+| header `↑ 0 ↓ 0` | same | `↑ 0 ↓ 0` |
+| message box, sparkle | same | same box height; sparkle dimmed, nothing staged (note) |
 | hint "Stage every change" | same | |
-| primary button: blue "+ Stage All" with chevron | differs | blue Stage All without the plus icon, chevron present |
+| primary button: blue "+ Stage All" with chevron | same | blue "+ Stage All" with chevron |
 | Staged 0 with "Nothing staged"; Changes 2 with CHANGELOG.md and notes.md | same | |
 | Pull Request section: icon, `#42 Retry update downloads on...`, `fix/updater-502 into main` | same | title cut as `o...` (width) |
-| "7 checks running" with a spinner and the elapsed time at the right (0:40) | differs | spinner drawn blue, time `44s` (format `0:40` vs `44s`) |
+| "7 checks running" with a spinner and the elapsed time at the right (0:40) | same | grey spinner, elapsed time `0:43` at the right |
 | Stop Watching and Open in Browser directly under the checks, no Watching section | same | Watching section with Checks/Wakes/Stops rows added, holding both buttons (AD-015); Stop Watching and Open in Browser sit at the foot |
 | chat transcript, composer, bottom bar | differs | as in the light picture |
 
@@ -88,29 +88,29 @@ Same inventory as the light picture, in the dark theme. Rows that differ: header
 
 | Element | Result | Picture draws |
 | --- | --- | --- |
-| inspector begins with Pull Request; no Agents, Source Control or Proposed changes | differs | Agents (AD-014, approved) and a Proposed changes list (updater.rs, net.rs, retry.rs, +1 -0) above Pull Request; no Source Control because the shot repo is outside Git (the capture draws none of the three) |
+| inspector begins with Pull Request; no Agents, Source Control or Proposed changes | same | Agents (AD-014) and Source Control (AD-012) above Pull Request, both approved; no Proposed changes list |
 | PR header, `#42 Retry update downloads on...`, `fix/updater-502 into main` | same | title cut to `o...` |
 | failed checks `clippy 1m 12s`, `test (windows-latest) 6m 40s` with red marks | same | |
-| "5 other checks" in the left column with "passed" muted at the right | differs | one line "5 other checks passed" in the main colour |
+| "5 other checks" in the left column with "passed" muted at the right | same | "5 other checks" left, muted "passed" right |
 | Watching: Checks "Every 2 min", Wakes "Failed checks, reviews", Stops "Merge, close or archive", Stop Watching, Open in Browser | same | |
-| toolbar, rail, sidebar group set | differs | Needs You 3 (capture 2: Palette fuzzy ranking present), Working 2, Active 2, Done 2 (capture 1: Remote QR pairing present); shot data |
-| sidebar #42 row: "Fixing failed checks on #42" under Working, selected, red `#42` | differs | subtitle "Editing Editing updater.rs..." (AD-007; the repeated word is the fake agent's activity text); red `#42` tag same; row listed second under Working (capture first) |
+| toolbar, rail, sidebar group set | same | Needs You 2, Working 2, Active 2, Done 1; the rail badge is 2, as in the capture (Snoozed and Drafts also listed, shot data) |
+| sidebar #42 row: "Fixing failed checks on #42" under Working, selected, red `#42` | same | first under Working, selected, subtitle "Editing updater.rs..." (AD-007), red `#42` |
 | sidebar rows "Waiting on review", "Until checks finish on #44", green "Merged in #40" | same | |
-| transcript event row "Checks failed on #42, wai woke Claude" with a chevron and red "2 failed" | differs | row and "2 failed" drawn, but no chevron (not expandable) |
-| transcript: "Edited 3 files", "Ran the updater tests", reply, "Editing updater.rs" with chevron and 0:21 | differs | open Edits card with Open/Revert, one-line rows, no chevron or elapsed time on the editing row |
-| turn footer "Working 2:14 / ⌘. stops the turn" | differs | "Editing Editing updater.rs 0s / Esc to stop", red stop button beside send |
-| composer chips `wai`, `fix/updater-502`, `Claude Code`, selectors | differs | chips `T` and `Claude` (no branch chip: outside a repository; folder named T), "Default" only |
+| transcript event row "Checks failed on #42, wai woke Claude" with a chevron and red "2 failed" | same | row and red "2 failed" drawn; the chevron sits after "2 failed" instead of before the icon (note only) |
+| transcript: "Edited 3 files", "Ran the updater tests", reply, "Editing updater.rs" with chevron and 0:21 | differs | open Edits card with Open/Revert, one-line rows, "Edit updater.rs" without chevron or elapsed time (existing app, not R-03) |
+| turn footer "Working 2:14 / ⌘. stops the turn" | differs | "Editing updater.rs 0s / Esc to stop" and a red stop button beside send (existing app, not R-03) |
+| composer chips `wai`, `fix/updater-502`, `Claude Code`, selectors | differs | chips `wai`, `fix/updater-502`, `Claude`; "Default" only, no model selector (existing app, not R-03) |
 
 ### `captures/r03-pr-dark.running.png`
 
-Same inventory as `r03-pr-light`, in the dark theme: inspector has Agents and Proposed changes above Pull Request (capture none), "5 other checks passed" in one line, sidebar group counts and the #42 row's subtitle and order, event row without chevron, transcript and turn footer, composer chips. Red marks, `#42` tag, "2 failed" and Watching rows follow the capture's dark colours.
+Same inventory as `r03-pr-light`, in the dark theme. After the fix only the transcript, turn footer and composer chips still differ (existing app, not R-03). Red marks, `#42` tag, "2 failed" and Watching rows follow the capture's dark colours.
 
 | Element | Result | Picture draws |
 | --- | --- | --- |
 | theme colours of panel, checks, tag, event row | same | |
-| Agents and Proposed changes above Pull Request | differs | as in light |
-| "5 other checks" + muted "passed" | differs | one line |
+| Agents and Proposed changes above Pull Request | same | Agents and Source Control above Pull Request (approved), no Proposed changes |
+| "5 other checks" + muted "passed" | same | two columns |
 | Watching section, buttons | same | |
-| sidebar counts/rows, #42 row | differs | as in light |
-| event row chevron | differs | none |
-| transcript, turn footer, composer chips | differs | as in light |
+| sidebar counts/rows, #42 row | same | as in light |
+| event row chevron | same | chevron after "2 failed" (note only) |
+| transcript, turn footer, composer chips | differs | as in light (existing app, not R-03) |
