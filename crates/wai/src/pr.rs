@@ -788,6 +788,47 @@ pub(crate) fn me(gh: &Path, root: &Path) -> Result<String, String> {
     Ok(out.trim().to_string())
 }
 
+/// A merged pull request: its head branch and when it merged, in Unix seconds.
+#[derive(Debug, Clone, PartialEq)]
+#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
+pub(crate) struct MergedPr {
+    pub number: u64,
+    pub head: String,
+    pub merged_at: i64,
+}
+
+/// The repository's last 200 merged pull requests, in one call.
+#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
+pub(crate) fn merged(gh: &Path, root: &Path) -> Result<Vec<MergedPr>, String> {
+    let json = gh_run(
+        gh,
+        root,
+        &[
+            "pr",
+            "list",
+            "--state",
+            "merged",
+            "--json",
+            "number,headRefName,mergedAt",
+            "--limit",
+            "200",
+        ],
+        GH_TIMEOUT,
+        None,
+    )?;
+    let list: Vec<Value> = serde_json::from_str(&json).map_err(|e| format!("gh pr list: {e}"))?;
+    Ok(list
+        .iter()
+        .filter_map(|v| {
+            Some(MergedPr {
+                number: v.get("number")?.as_u64()?,
+                head: text(v, "headRefName"),
+                merged_at: time(v, "mergedAt")?,
+            })
+        })
+        .collect())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use serde_json::json;
@@ -1696,5 +1737,55 @@ pub(crate) mod tests {
         assert_eq!(log.lines().count(), 3);
         // GH_PROMPT_DISABLED=1 and an empty stdin on every call.
         assert!(log.lines().all(|l| l.ends_with("[1] stdin=0")), "{log}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_merged_reads_one_gh_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gh = fake_gh(tmp.path());
+        answer(
+            tmp.path(),
+            "api",
+            r#"[{"number":7,"headRefName":"wai/a","mergedAt":"2026-12-01T10:00:00Z"},
+                {"number":9,"headRefName":"feat/b","mergedAt":"2026-12-02T00:00:01Z"}]"#,
+            "",
+            0,
+        );
+        let got = merged(&gh, tmp.path()).unwrap();
+        assert_eq!(
+            got,
+            [
+                MergedPr {
+                    number: 7,
+                    head: "wai/a".into(),
+                    merged_at: 1_796_119_200
+                },
+                MergedPr {
+                    number: 9,
+                    head: "feat/b".into(),
+                    merged_at: 1_796_169_601
+                }
+            ]
+        );
+        assert_eq!(
+            gh_log(tmp.path()),
+            "pr list --state merged --json number,headRefName,mergedAt --limit 200 [1] stdin=0\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_merged_fails_when_gh_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gh = fake_gh(tmp.path());
+        answer(tmp.path(), "api", "", "gh: not logged in\nmore", 4);
+        assert_eq!(merged(&gh, tmp.path()), Err("gh: not logged in".into()));
+        let missing = tmp.path().join("no-gh");
+        assert!(
+            merged(&missing, tmp.path())
+                .unwrap_err()
+                .starts_with("Could not run gh")
+        );
     }
 }
