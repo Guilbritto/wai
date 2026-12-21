@@ -241,6 +241,10 @@ pub hidden_sessions: Vec<String>,  // last 200 hidden ask ids
 | `workspace.rs` is 12,164 lines | `workspace.rs` | Harder reviews, merge conflicts with other sessions | New code goes in `source_control*.rs`, `pr.rs`, `pr_watch.rs`, `hidden_ask.rs`; workspace only wires |
 | Removing the activity viewer touches tests in four files | `topbar.rs:505-713`, `workspace.rs:7135-7215`, `ext_host.rs:2124`, `chat/view.rs:4918` | Tests that pin the viewer fail | The task removes those tests with the viewer; `top_bar_fits_*` tests are rewritten for the toolbar without it (AD-013) |
 | `gh` rate limits on many watched PRs | `pr_watch.rs` | Reads fail and count toward the limit | One read at a time, every 2 minutes per PR (T3's numbers) |
+| Two Git actions overlap (staging while a commit runs) | `source_control.rs` `finish` | The last action to end sets the hint, so a success can clear the red hint of a failure that ended just before it | Accepted: the hint means "the last action", and the next action clears it anyway (SC-24) |
+| "Until Checks Finish" on a PR that is not watched | `pr_watch.rs` (T39) | The watch starts again: baseline and seen lists reset, so items seen before the stop can wake once more | Accepted: the spec is silent; a stopped watch has no baseline worth keeping |
+| PR-33 resets the comment-only count only on a read that wakes for a failed check or a conflict, or that sees a new head | `pr_watch.rs` | A failed check already reported before does not reset it | Accepted: a failure that wakes no one is not news; the text of PR-33 is read as "a new failed check" |
+| Counts are not pluralised: "1 checks running", "1 other checks passed" | `pr.rs` summary | Grammar at N = 1 | Literal to the spec and the capture text; pluralising is a later copy change |
 
 ---
 
