@@ -794,11 +794,21 @@ pub(crate) mod tests {
     fn cpr_create_pr_drafts_title_and_body_out_of_the_transcript(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let (repo, _bare, dir, gh) = pr_repo(tmp.path());
-        let flags = reply_file(tmp.path(), "Retry the updater\n\nIt retries three times.");
+        let prompts = tmp.path().join("prompts");
+        let flags = format!(
+            "{} --prompt-file {}",
+            reply_file(tmp.path(), "Retry the updater\n\nIt retries three times."),
+            wai_agent::quote(&prompts)
+        );
         let (workspace, session, sc, cx) = in_repo_gh(&flags, Some(gh), &repo, cx);
         let before = session.read_with(cx, |s, _| s.model.items.len());
         sc.update(cx, |sc, cx| sc.create_pr(false, cx));
         linked(&session, cx);
+        let prompt = std::fs::read_to_string(&prompts).unwrap();
+        assert!(
+            prompt.contains("one.txt"),
+            "the draft reads the commits: {prompt}"
+        );
         let body = std::fs::read_to_string(dir.join("stdin")).unwrap();
         assert_eq!(body, "It retries three times.");
         let log = std::fs::read_to_string(dir.join("log")).unwrap();

@@ -76,6 +76,7 @@
 //!   10 ms).
 //! - `--close-file <path>`: advertise `session/close`; each closed id is appended to `<path>`, one
 //!   per line.
+//! - `--prompt-file <path>`: append the text of each prompt to `<path>`.
 //!
 //! After `session/new` answers, an `available_commands_update` lists `init`, `review`, `compact`
 //! (with the input hint `custom instructions`) and `pr-review`.
@@ -145,6 +146,7 @@ struct Opts {
     steering: bool,
     new_session_gate: Option<PathBuf>,
     close_file: Option<PathBuf>,
+    prompt_file: Option<PathBuf>,
 }
 
 fn parse_args() -> Opts {
@@ -181,6 +183,7 @@ fn parse_args() -> Opts {
         steering: false,
         new_session_gate: None,
         close_file: None,
+        prompt_file: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
@@ -235,6 +238,7 @@ fn parse_args() -> Opts {
             "--steering" => opts.steering = true,
             "--new-session-gate" => opts.new_session_gate = Some(value().into()),
             "--close-file" => opts.close_file = Some(value().into()),
+            "--prompt-file" => opts.prompt_file = Some(value().into()),
             other => panic!("unknown flag {other}"),
         }
     }
@@ -1089,6 +1093,19 @@ async fn serve(fake: Arc<Fake>) -> Result<(), Error> {
                         .lock()
                         .expect("cancel set poisoned")
                         .remove(&*request.session_id.0);
+                    if let Some(path) = &fake.opts.prompt_file {
+                        use std::io::Write;
+                        let mut file = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(path)
+                            .expect("--prompt-file");
+                        for block in &request.prompt {
+                            if let acp::ContentBlock::Text(text) = block {
+                                writeln!(file, "{}", text.text).expect("--prompt-file");
+                            }
+                        }
+                    }
                     let session = request.session_id;
                     (fake.steered.lock().expect("steered poisoned"))
                         .insert(session.to_string(), Vec::new());
