@@ -64,7 +64,7 @@ impl Render for SourceControl {
         let primary = facts.as_ref().map(rules::primary);
         let menu = facts.as_ref().map(rules::menu).unwrap_or_default();
         let hint = hint_view(self, primary.as_ref(), cx);
-        let split = primary.map(|p| primary_view(p, &menu, cx));
+        let split = primary.map(|p| primary_view(p, &menu, self.split_width, cx));
         v_flex()
             .child(branch)
             .child(message)
@@ -107,8 +107,8 @@ fn message_view(
                 .max_h(px(168.))
                 .overflow_hidden()
                 .py_2()
-                .pl_2()
-                .pr(px(28.))
+                .pl_1()
+                .pr(px(24.))
                 .rounded(px(10.))
                 .bg(aurora::noite_2(cx))
                 .border_1()
@@ -117,6 +117,7 @@ fn message_view(
                 .child(
                     Textarea::new(&input)
                         .appearance(false)
+                        .xsmall()
                         .aria_label("Commit message"),
                 ),
         )
@@ -159,12 +160,20 @@ fn hint_view(
 fn primary_view(
     primary: rules::Primary,
     groups: &[rules::MenuGroup],
+    width: Pixels,
     cx: &mut Context<SourceControl>,
 ) -> impl IntoElement + use<> {
     let action = primary.action;
     let label = primary.label.clone();
-    let button = Button::new("sc-primary")
-        .primary()
+    // Off and idle, both halves go grey; the chevron still opens the menu.
+    let lit = primary.enabled || primary.spinner;
+    let button = Button::new("sc-primary");
+    let button = match lit {
+        true => button.primary(),
+        false => button.secondary(),
+    };
+    let icon = (!primary.spinner).then(|| primary_icon(&label)).flatten();
+    let button = button
         .accessibility_label(label.clone())
         .disabled(!primary.enabled)
         .flex_1()
@@ -182,22 +191,46 @@ fn primary_view(
                             .child(Spinner::new().xsmall().color(aurora::on_boreal(cx))),
                     )
                 })
+                .children(icon.map(|icon| Icon::new(icon).size(px(13.))))
                 .child(label),
         );
     let this = cx.entity().downgrade();
     let groups = groups.to_vec();
     let (ink, note) = (aurora::tinta(cx), aurora::nevoa(cx));
-    DropdownButton::new("sc-split")
+    // The menu is as wide as the split, under it.
+    let measure = {
+        let this = this.clone();
+        canvas(
+            move |bounds, _, cx| {
+                let w = bounds.size.width;
+                this.update(cx, |sc, cx| {
+                    if sc.split_width != w {
+                        sc.split_width = w;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    };
+    let split = DropdownButton::new("sc-split")
         .button(button)
         .menu_accessibility_label("More commit and remote actions")
         .dropdown_menu(move |menu, _, _| {
-            let mut menu = menu;
+            let mut menu = match width > px(0.) {
+                true => menu.min_w(width).max_w(width),
+                false => menu,
+            };
             for (ix, group) in groups.iter().enumerate() {
                 if ix > 0 {
                     menu = menu.separator();
                 }
                 for item in &group.items {
                     let (label, hint, action) = (item.label, item.note, item.action);
+                    let ink = if item.enabled { ink } else { note };
                     let this = this.clone();
                     let entry = PopupMenuItem::element(move |_, _| {
                         h_flex()
@@ -235,8 +268,21 @@ fn primary_view(
             }
             menu
         })
-        .w_full()
-        .mt_2()
+        .w_full();
+    div().relative().w_full().mt_2().child(measure).child(split)
+}
+
+/// The primary button's icon, from its label: Commit's check, Stage All's plus, the arrows of
+/// Pull, Push and Publish Branch, Create PR's pull request.
+fn primary_icon(label: &str) -> Option<Lucide> {
+    Some(match label.split(' ').next()? {
+        "Commit" => Lucide::Check,
+        "Stage" => Lucide::Plus,
+        "Pull" => Lucide::ArrowDown,
+        "Push" | "Publish" => Lucide::ArrowUp,
+        "Create" => Lucide::GitPullRequest,
+        _ => return None,
+    })
 }
 
 fn group_view(group: Group, cx: &mut Context<SourceControl>) -> Stateful<Div> {

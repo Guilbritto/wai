@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
-use gpui_kit::{AppContext as _, Context, Entity, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{AppContext as _, Context, Entity, Pixels, Subscription, Task, WeakEntity, Window};
 
 use crate::git;
 use rules::Status;
@@ -18,7 +18,7 @@ const SETTLE: Duration = Duration::from_millis(300);
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Rows the message box grows to; 168 px with the box's padding.
-const MESSAGE_ROWS: usize = 7;
+const MESSAGE_ROWS: usize = 8;
 
 /// One session's repository: its last status and the runs that keep it current. Runs coalesce
 /// as Review's do: one at a time, one more queued behind it.
@@ -55,6 +55,8 @@ pub(crate) struct SourceControl {
     runs: usize,
     /// Actions in flight.
     working: usize,
+    /// The split button's width last frame: its menu is as wide.
+    pub(crate) split_width: Pixels,
 }
 
 impl SourceControl {
@@ -81,6 +83,7 @@ impl SourceControl {
             load: None,
             runs: 0,
             working: 0,
+            split_width: gpui_kit::px(0.),
         }
     }
 
