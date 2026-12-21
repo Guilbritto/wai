@@ -1,7 +1,7 @@
 //! Child processes with a deadline: output captured, optional stdin, killed when the time is up.
 
 use std::io::{Read as _, Write as _};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -35,12 +35,25 @@ fn capture(pipe: Option<impl std::io::Read + Send + 'static>) -> mpsc::Receiver<
     rx
 }
 
+/// Kills the child and, on macOS, its group: ssh or a hook it started dies with it.
+fn kill(child: &mut Child) {
+    #[cfg(target_os = "macos")]
+    {
+        let pid = rustix::process::Pid::from_child(child);
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    }
+    child.kill().ok();
+}
+
 /// Runs `cmd` with both outputs captured and `stdin` fed (null without it); kills it at `timeout`.
 pub(crate) fn run(
     mut cmd: Command,
     timeout: Duration,
     stdin: Option<&[u8]>,
 ) -> Result<Output, RunError> {
+    // Its own group, so the deadline reaches the processes it starts.
+    #[cfg(target_os = "macos")]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd
         .stdin(if stdin.is_some() {
             Stdio::piped()
@@ -62,13 +75,13 @@ pub(crate) fn run(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() >= deadline => {
-                child.kill().ok();
+                kill(&mut child);
                 child.wait().ok();
                 return Err(RunError::TimedOut);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => {
-                child.kill().ok();
+                kill(&mut child);
                 return Err(RunError::Spawn(e.to_string()));
             }
         }
@@ -103,6 +116,35 @@ mod tests {
         let got = run(cmd, Duration::from_millis(200), None);
         assert!(matches!(got, Err(RunError::TimedOut)), "{got:?}");
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cpr_run_kills_what_the_child_started() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("pid");
+        let mut cmd = Command::new("sh");
+        cmd.arg("-c")
+            .arg(format!("sleep 30 & echo $! > '{}'; wait", file.display()));
+        let got = run(cmd, Duration::from_millis(300), None);
+        assert!(matches!(got, Err(RunError::TimedOut)), "{got:?}");
+        let pid = std::fs::read_to_string(&file).unwrap();
+        let alive = || {
+            Command::new("kill")
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while alive() {
+            assert!(
+                Instant::now() < deadline,
+                "the grandchild {pid} outlived the deadline"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]
