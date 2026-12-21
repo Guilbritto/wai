@@ -552,9 +552,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `workspace::tests::wt_delete_asks_with_the_dialog_words`, `wt_delete_removes_the_worktree_and_row`, `wt_delete_cancel_changes_nothing` and `wt_refused_delete_shows_a_toast` (a file made untracked after the read) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 64 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `workspace::tests::wt_delete_asks_with_the_dialog_words`, `wt_delete_removes_the_worktree_and_row`, `wt_delete_cancel_changes_nothing` and `wt_refused_delete_shows_a_toast` (a file made untracked after the read) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 64 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

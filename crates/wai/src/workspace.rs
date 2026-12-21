@@ -4811,8 +4811,51 @@ impl Workspace {
                     self.show(session, false, window, cx);
                 }
             }
-            A::Delete(_) | A::Save(_) => {}
+            A::Delete(path) => self.ask_delete_worktree(path, window, cx),
+            A::Save(_) => {}
         }
+    }
+
+    fn ask_delete_worktree(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(crate::worktrees::Page::Listed { default, rows, .. }) = &self.worktrees.page
+        else {
+            return;
+        };
+        let Some(row) = rows.iter().find(|r| r.path == path).cloned() else {
+            return;
+        };
+        let default = default.clone();
+        let title = crate::worktrees::delete_title(&row.name);
+        let body = crate::worktrees::DELETE_BODY;
+        self.confirm(
+            title,
+            body,
+            "Delete",
+            move |this, window, cx| {
+                let (root, row, default) = (this.project.clone(), row.clone(), default.clone());
+                cx.spawn_in(window, async move |this, cx| {
+                    let name = row.name.clone();
+                    let result = cx
+                        .background_spawn(
+                            async move { crate::worktrees::remove(&root, &row, &default) },
+                        )
+                        .await;
+                    this.update_in(cx, |this, window, cx| {
+                        if let Err(e) = result {
+                            let first = e.lines().next().unwrap_or_default().to_string();
+                            let toast = campo::toast::fail(format!("Could not delete {name}"), cx)
+                                .message(first);
+                            window.push_notification(toast, cx);
+                        }
+                        this.read_worktrees(cx);
+                    })
+                    .ok();
+                })
+                .detach();
+            },
+            window,
+            cx,
+        );
     }
 
     pub(crate) fn settings_view(&self) -> Option<Entity<SettingsView>> {
@@ -12428,5 +12471,112 @@ pub(crate) mod tests {
                 "the most recently active session on the worktree is shown"
             );
         });
+    }
+
+    /// Opens Settings on the worktrees of a fresh repository and waits for the rows.
+    #[cfg(unix)]
+    fn worktrees_listed(
+        cx: &mut TestAppContext,
+    ) -> (Entity<Workspace>, &mut VisualTestContext, tempfile::TempDir) {
+        use crate::settings_view::Section;
+        use gpui_kit::test::TestWindowExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::worktrees::tests::repo_with_worktrees(tmp.path());
+        cx.executor().allow_parking();
+        let (workspace, cx) = open(cx, Settings::default());
+        workspace.update_in(cx, |w, window, cx| {
+            w.project = repo;
+            w.open_settings(Section::Worktrees, None, window, cx)
+        });
+        click("settings-nav-worktrees", cx);
+        wait_until(cx, "the worktree rows", |cx| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window
+                    .try_find(gpui_kit::ElementId::Name("wt-row-a".into()))
+                    .is_some()
+            })
+        });
+        (workspace, cx, tmp)
+    }
+
+    #[cfg(unix)]
+    fn wt_row(name: &str, cx: &mut VisualTestContext) -> bool {
+        use gpui_kit::test::TestWindowExt as _;
+        let id = gpui_kit::ElementId::Name(format!("wt-row-{name}").into());
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+    }
+
+    #[cfg(unix)]
+    fn ask_delete(workspace: &Entity<Workspace>, name: &str, cx: &mut VisualTestContext) {
+        let path = workspace.read_with(cx, |w, _| w.project.join(".worktrees").join(name));
+        let path = path.canonicalize().unwrap_or(path);
+        emit_worktree(
+            workspace,
+            crate::settings_view::worktrees::WorktreeAction::Delete(path),
+            cx,
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_delete_asks_with_the_dialog_words(cx: &mut TestAppContext) {
+        use crate::settings_view::account::tests::shows;
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        ask_delete(&workspace, "a", cx);
+        assert!(shows("Delete a?", cx));
+        assert!(shows(crate::worktrees::DELETE_BODY, cx));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.has_active_dialog(cx));
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_delete_removes_the_worktree_and_row(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        let dir = workspace.read_with(cx, |w, _| w.project.join(".worktrees/a"));
+        ask_delete(&workspace, "a", cx);
+        click("confirm", cx);
+        wait_until(cx, "the row to go", |cx| !wt_row("a", cx));
+        assert!(!dir.exists());
+        assert!(wt_row("b", cx) && wt_row("c", cx));
+        let project = workspace.read_with(cx, |w, _| w.project.clone());
+        let branches = crate::git::tests::git(&project, &["branch", "--list", "wai/a"]);
+        assert!(branches.trim().is_empty(), "the merged branch goes with it");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_delete_cancel_changes_nothing(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        let dir = workspace.read_with(cx, |w, _| w.project.join(".worktrees/a"));
+        ask_delete(&workspace, "a", cx);
+        click("cancel", cx);
+        cx.run_until_parked();
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert!(dir.exists());
+        assert!(wt_row("a", cx));
+        assert!(cx.update(|window, cx| window.notifications(cx).is_empty()));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_refused_delete_shows_a_toast(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        let dir = workspace.read_with(cx, |w, _| w.project.join(".worktrees/a"));
+        // untracked after the read: the page still lists `a` as clean
+        std::fs::write(dir.join("late.txt"), "x").unwrap();
+        ask_delete(&workspace, "a", cx);
+        click("confirm", cx);
+        wait_until(cx, "the toast", |cx| {
+            cx.update(|window, cx| !window.notifications(cx).is_empty())
+        });
+        assert!(dir.exists());
+        assert!(wt_row("a", cx));
     }
 }
