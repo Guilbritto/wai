@@ -241,7 +241,7 @@ fn primary_view(
                                     .id(format!("sc-menu-{label}"))
                                     .test_support()
                                     .aria_label(label)
-                                    .flex_1()
+                                    .flex_none()
                                     .text_color(ink)
                                     .child(label),
                             )
@@ -251,6 +251,11 @@ fn primary_view(
                                         .id(format!("sc-menu-{label}-note"))
                                         .test_support()
                                         .aria_label(hint)
+                                        // The menu is as wide as the button: a long note gives way.
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_right()
                                         .text_size(px(11.))
                                         .opacity(0.7)
                                         .text_color(note)
