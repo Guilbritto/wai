@@ -8,6 +8,7 @@ pub mod claude;
 mod edit;
 pub mod fonts;
 mod secrets;
+pub mod worktree;
 pub use approve::{Approval, is_approved, seed_approved, unapproved};
 pub use edit::{Change, FontKey, write_change};
 pub use secrets::{Secrets, clean_secret};

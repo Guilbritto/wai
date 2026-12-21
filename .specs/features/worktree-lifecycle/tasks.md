@@ -110,9 +110,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `worktree::tests::wt_reads_the_worktree_table` (all five keys), `wt_missing_file_or_table_is_the_default` and `wt_bad_toml_is_an_error` pass
-- [ ] Gate check passes: `cargo test -p wai-settings -- wt_`
-- [ ] Test count: 3 `wt_` tests pass in `wai-settings` (no silent deletions)
+- [x] `worktree::tests::wt_reads_the_worktree_table` (all five keys), `wt_missing_file_or_table_is_the_default` and `wt_bad_toml_is_an_error` pass
+- [x] Gate check passes: `cargo test -p wai-settings -- wt_`
+- [x] Test count: 3 `wt_` tests pass in `wai-settings` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
@@ -1104,7 +1104,7 @@ Proof: `grep -q "Settings row with status line" docs/design-system.md && grep -q
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none.
-**Dispatched:** none.
+**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, 2026-12-21.
 **Walked:** not yet.
 
 ---
