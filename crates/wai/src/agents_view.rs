@@ -1782,6 +1782,32 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn cpr_row_name_wins_over_a_long_folder(cx: &mut TestAppContext) {
+        use crate::source_control::tests::in_repo;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::git::tests::repo_with(&tmp.path().join("repo"), &[]);
+        let deep = "crates/wai/src/updater/".repeat(12);
+        std::fs::create_dir_all(repo.join(&deep)).unwrap();
+        std::fs::write(repo.join(&deep).join("tests.rs"), "x").unwrap();
+        std::fs::write(repo.join("tests.rs"), "x").unwrap();
+        let (_w, _s, _sc, cx) = in_repo(&repo, cx);
+        let width = |path: &str, cx: &mut VisualTestContext| {
+            let id = gpui_kit::SharedString::from(format!("sc-row-Changes-{path}-name"));
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(id).bounds().size.width
+            })
+        };
+        let alone = width("tests.rs", cx);
+        let deep_path = format!("{deep}tests.rs");
+        assert_eq!(
+            width(&deep_path, cx),
+            alone,
+            "the folder gives way, not the name"
+        );
+    }
+
+    #[gpui_kit::test]
     fn cpr_group_headings_show_name_and_count(cx: &mut TestAppContext) {
         use crate::source_control::tests::in_repo;
         let tmp = tempfile::tempdir().unwrap();

@@ -14,7 +14,6 @@ use super::SourceControl;
 use super::rules::{self, Group, GroupKind, Row};
 use crate::appearance::fonts;
 use crate::aurora;
-use crate::files::file_mark;
 
 impl Render for SourceControl {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -404,7 +403,11 @@ fn row_view(group: &Group, row: &Row, cx: &mut Context<SourceControl>) -> impl I
         .child(
             leaf("icon", format!("Icon of {}", row.name))
                 .flex_none()
-                .child(file_mark(&row.name, muted, cx)),
+                .child(
+                    Icon::new(Lucide::FileText)
+                        .with_size(px(14.))
+                        .text_color(muted),
+                ),
         )
         .child(
             h_flex()
@@ -412,7 +415,11 @@ fn row_view(group: &Group, row: &Row, cx: &mut Context<SourceControl>) -> impl I
                 .min_w_0()
                 .items_baseline()
                 .child(
+                    // The name keeps its width and the folder gives way; a name longer than
+                    // the row is cut at the row.
                     leaf("name", row.name.clone())
+                        .flex_shrink_0()
+                        .max_w_full()
                         .truncate()
                         .child(row.name.clone()),
                 )
