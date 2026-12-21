@@ -291,9 +291,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `worktrees::tests::wt_copy_field_joins_and_parses`, `wt_script_note_words` and `wt_cleanup_labels` (the five options and their values; 14 gives "After 14 Days") pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 19 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `worktrees::tests::wt_copy_field_joins_and_parses`, `wt_script_note_words` and `wt_cleanup_labels` (the five options and their values; 14 gives "After 14 Days") pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 19 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick

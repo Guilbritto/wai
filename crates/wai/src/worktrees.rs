@@ -104,6 +104,59 @@ pub(crate) fn branch_goes(contains: bool, pr_merged: bool) -> bool {
     contains || pr_merged
 }
 
+/// The files to copy, as the field shows them.
+pub(crate) fn copy_field(copy: &[String]) -> String {
+    copy.join(", ")
+}
+
+/// The field's text as patterns: split on commas, trimmed, empties dropped.
+pub(crate) fn parse_copy(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The line under a script field. `icon` is `None` for "Not set".
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Note {
+    pub icon: Option<Lucide>,
+    pub tone: Tone,
+    pub text: &'static str,
+}
+
+pub(crate) fn script_note(command: Option<&str>, approved: bool) -> Option<Note> {
+    let note = |icon, tone, text| Some(Note { icon, tone, text });
+    match command.filter(|c| !c.trim().is_empty()) {
+        None => note(None, Tone::Neutral, "Not set"),
+        Some(_) if approved => note(Some(Lucide::Check), Tone::Success, "Approved by you"),
+        Some(_) => note(
+            Some(Lucide::TriangleAlert),
+            Tone::Warning,
+            "Not approved yet. wai asks before the first run",
+        ),
+    }
+}
+
+/// The Clean Up popup: label and `remove_merged_after_days`.
+pub(crate) const CLEANUP_OPTIONS: [(&str, Option<u32>); 5] = [
+    ("Never", None),
+    ("Right Away", Some(0)),
+    ("After 1 Day", Some(1)),
+    ("After 7 Days", Some(7)),
+    ("After 30 Days", Some(30)),
+];
+
+pub(crate) fn cleanup_label(days: Option<u32>) -> String {
+    match days {
+        None => "Never".into(),
+        Some(0) => "Right Away".into(),
+        Some(1) => "After 1 Day".into(),
+        Some(n) => format!("After {n} Days"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +269,60 @@ mod tests {
         assert!(branch_goes(true, false));
         assert!(branch_goes(false, true));
         assert!(branch_goes(true, true));
+    }
+
+    #[test]
+    fn wt_copy_field_joins_and_parses() {
+        assert_eq!(copy_field(&[]), "");
+        assert_eq!(
+            copy_field(&[".env".into(), "config/*.json".into()]),
+            ".env, config/*.json"
+        );
+        assert_eq!(
+            parse_copy(" .env ,config/*.json,, ,node_modules "),
+            [".env", "config/*.json", "node_modules"]
+        );
+        assert!(parse_copy(" , ").is_empty());
+    }
+
+    #[test]
+    fn wt_script_note_words() {
+        let note = |c, a| script_note(c, a).unwrap();
+        let approved = note(Some("pnpm i"), true);
+        assert_eq!(
+            (approved.icon, approved.tone, approved.text),
+            (Some(Lucide::Check), Tone::Success, "Approved by you")
+        );
+        let pending = note(Some("pnpm i"), false);
+        assert_eq!(
+            (pending.icon, pending.tone, pending.text),
+            (
+                Some(Lucide::TriangleAlert),
+                Tone::Warning,
+                "Not approved yet. wai asks before the first run"
+            )
+        );
+        assert_eq!(note(None, false).text, "Not set");
+        assert_eq!(note(Some(""), true).text, "Not set");
+    }
+
+    #[test]
+    fn wt_cleanup_labels() {
+        let got: Vec<_> = CLEANUP_OPTIONS
+            .iter()
+            .map(|(l, d)| (*l, *d, cleanup_label(*d)))
+            .collect();
+        assert_eq!(
+            got.iter().map(|(l, d, _)| (*l, *d)).collect::<Vec<_>>(),
+            [
+                ("Never", None),
+                ("Right Away", Some(0)),
+                ("After 1 Day", Some(1)),
+                ("After 7 Days", Some(7)),
+                ("After 30 Days", Some(30)),
+            ]
+        );
+        assert!(got.iter().all(|(l, _, w)| l == w));
+        assert_eq!(cleanup_label(Some(14)), "After 14 Days");
     }
 }
