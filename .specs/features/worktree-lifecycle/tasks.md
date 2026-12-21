@@ -512,9 +512,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `terminals::tests::wt_open_terminal_in_a_folder` passes and the existing `terminals::tests::` pass unchanged
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ terminals::`
-- [ ] Test count: 57 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `terminals::tests::wt_open_terminal_in_a_folder` passes and the existing `terminals::tests::` pass unchanged
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ terminals::`
+- [x] Test count: 57 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

@@ -215,13 +215,23 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TerminalView>> {
+        self.open_terminal_in(self.project.clone(), window, cx)
+    }
+
+    /// As `open_terminal`, in `cwd`.
+    pub(crate) fn open_terminal_in(
+        &mut self,
+        cwd: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalView>> {
         if self.terminals.len() >= MAX_TERMINALS {
             let notice = format!("At most {MAX_TERMINALS} terminals");
             let notice = campo::toast::warn(notice, cx).message("Close one to open another.");
             window.push_notification(notice, cx);
             return None;
         }
-        let (shell, cwd) = (self.shell.clone(), self.project.clone());
+        let shell = self.shell.clone();
         let view = cx.new(|cx| TerminalView::new(shell, cwd, cx));
         let changed = cx.subscribe(&view, |_, _, _: &TerminalChanged, cx| cx.notify());
         self.terminals.push(TerminalTab {
@@ -341,6 +351,32 @@ mod tests {
                 line.contains(text)
             })
         })
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_open_terminal_in_a_folder(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (workspace, cx) = open(cx, Settings::default());
+        let dir = std::env::temp_dir().join(format!("wai-wt-terminal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tab = workspace
+            .update_in(cx, |w, window, cx| {
+                w.open_terminal_in(dir.clone(), window, cx)
+            })
+            .expect("a tab opens");
+        assert_eq!(tab.read_with(cx, |t, _| t.cwd.clone()), dir);
+        workspace.read_with(cx, |w, _| {
+            assert_eq!(w.terminals.len(), 1);
+            assert_eq!(w.active_terminal, 0);
+            assert!(w.terminal_visible);
+        });
+        let plain = workspace
+            .update_in(cx, |w, window, cx| w.open_terminal(window, cx))
+            .expect("a tab opens");
+        let project = workspace.read_with(cx, |w, _| w.project.clone());
+        assert_eq!(plain.read_with(cx, |t, _| t.cwd.clone()), project);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[gpui_kit::test]
