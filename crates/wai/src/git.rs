@@ -1112,7 +1112,7 @@ pub(crate) mod tests {
         listing.files.iter().find(|f| f.path == path).unwrap()
     }
 
-    fn commit_all(dir: &Path, n: usize, message: &str) {
+    pub(crate) fn commit_all(dir: &Path, n: usize, message: &str) {
         git(dir, &["add", "."]);
         dated_commit(dir, n, message);
     }

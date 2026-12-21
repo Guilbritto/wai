@@ -11,7 +11,7 @@ use gpui_kit::assets::IconName as Lucide;
 use wai_ext::panel::Tone;
 use wai_settings::{SetupState, WorktreeRecord};
 
-use crate::git::Head;
+use crate::git::{self, Head};
 use crate::{pr, proc};
 
 /// What the page knows about one worktree.
@@ -347,6 +347,65 @@ pub(crate) fn run_script(
             let code = out.status.code().unwrap_or(-1);
             ScriptOutcome::Failed(failure_text(Failure::Code(code), &text))
         }
+    }
+}
+
+/// What the Worktrees page shows.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Page {
+    NotGit,
+    Listed {
+        name: String,
+        default: String,
+        rows: Vec<RowFacts>,
+    },
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// Reads the project's worktrees: prunes, lists, counts and matches merged pull requests.
+/// `used` stays false for the caller to fill. Blocking: background executor.
+pub(crate) fn read_page(project: &Path, gh: Option<&Path>) -> Page {
+    let Some(repo) = git::repo(project) else {
+        return Page::NotGit;
+    };
+    let entries = git::worktree_list(&repo.root).unwrap_or_default();
+    let merged = gh
+        .and_then(|gh| pr::merged(gh, &repo.root).ok())
+        .unwrap_or_default();
+    let rows = entries
+        .into_iter()
+        .map(|e| {
+            let branch = e.branch.as_deref();
+            RowFacts {
+                name: folder_name(&e.path),
+                uncommitted: git::uncommitted(&e.path),
+                ahead: branch.map_or(0, |b| git::ahead(&repo.root, &repo.default, b)),
+                merged: branch
+                    .filter(|_| !e.main)
+                    .and_then(|b| {
+                        merged
+                            .iter()
+                            .filter(|p| p.head == b)
+                            .max_by_key(|p| p.merged_at)
+                    })
+                    .map(|p| (p.number, p.merged_at)),
+                used: false,
+                main: e.main,
+                branch: e.branch,
+                path: e.path,
+            }
+        })
+        .collect::<Vec<_>>();
+    Page::Listed {
+        name: rows
+            .first()
+            .map_or_else(|| folder_name(&repo.root), |r| r.name.clone()),
+        default: repo.default,
+        rows,
     }
 }
 
@@ -804,5 +863,93 @@ mod tests {
         });
         assert_eq!(out, ScriptOutcome::Cancelled);
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A repository with the worktrees `a` (clean), `b` (an uncommitted file) and `c` (two
+    /// commits ahead), each on `wai/<name>`.
+    #[cfg(unix)]
+    fn repo_with_worktrees(tmp: &Path) -> PathBuf {
+        use crate::git::tests::{commit_all, git, repo_with};
+        let root = repo_with(&tmp.join("repo"), &[]);
+        for n in ["a", "b", "c"] {
+            git(
+                &root,
+                &[
+                    "worktree",
+                    "add",
+                    "-b",
+                    &format!("wai/{n}"),
+                    &format!(".worktrees/{n}"),
+                ],
+            );
+        }
+        std::fs::write(root.join(".worktrees/b/new.txt"), "x").unwrap();
+        for (i, f) in ["one", "two"].into_iter().enumerate() {
+            std::fs::write(root.join(".worktrees/c").join(f), f).unwrap();
+            commit_all(&root.join(".worktrees/c"), 10 + i, f);
+        }
+        root
+    }
+
+    #[cfg(unix)]
+    fn listed(page: Page) -> (String, String, Vec<RowFacts>) {
+        match page {
+            Page::Listed {
+                name,
+                default,
+                rows,
+            } => (name, default, rows),
+            Page::NotGit => panic!("not git"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_read_page_lists_rows_with_their_facts() {
+        use crate::pr::tests::{answer, fake_gh};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with_worktrees(tmp.path());
+        let gh = fake_gh(tmp.path());
+        answer(
+            tmp.path(),
+            "api",
+            r#"[{"number":4,"headRefName":"wai/a","mergedAt":"2026-12-01T10:00:00Z"},
+                {"number":5,"headRefName":"wai/a","mergedAt":"2026-12-03T10:00:00Z"}]"#,
+            "",
+            0,
+        );
+        let (name, default, rows) = listed(read_page(&root, Some(&gh)));
+        assert_eq!((name.as_str(), default.as_str()), ("repo", "main"));
+        assert_eq!(rows.len(), 4);
+        assert!(rows[0].main && rows[0].path == root && rows[0].branch.as_deref() == Some("main"));
+        let by = |n: &str| rows.iter().find(|r| r.name == n).unwrap();
+        assert_eq!(by("a").merged, Some((5, 1_796_292_000)));
+        assert_eq!((by("a").uncommitted, by("a").ahead), (0, 0));
+        assert_eq!((by("b").uncommitted, by("b").merged), (1, None));
+        assert_eq!((by("c").uncommitted, by("c").ahead), (0, 2));
+        assert_eq!(by("c").branch.as_deref(), Some("wai/c"));
+        assert!(rows.iter().all(|r| !r.used));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_read_page_without_gh_has_no_merged_line() {
+        use crate::pr::tests::{answer, fake_gh};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with_worktrees(tmp.path());
+        let (_, _, rows) = listed(read_page(&root, None));
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|r| r.merged.is_none()));
+        let gh = fake_gh(tmp.path());
+        answer(tmp.path(), "api", "", "gh: not logged in", 1);
+        let (_, _, rows) = listed(read_page(&root, Some(&gh)));
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|r| r.merged.is_none()));
+    }
+
+    #[test]
+    fn wt_read_page_outside_git_is_not_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(read_page(tmp.path(), None), Page::NotGit);
     }
 }

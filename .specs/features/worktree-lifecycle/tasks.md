@@ -391,9 +391,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `worktrees::tests::wt_read_page_lists_rows_with_their_facts` (main and three linked worktrees; uncommitted, ahead and merged facts), `wt_read_page_without_gh_has_no_merged_line` (no `gh`, and a failing `gh`) and `wt_read_page_outside_git_is_not_git` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
-- [ ] Test count: 35 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `worktrees::tests::wt_read_page_lists_rows_with_their_facts` (main and three linked worktrees; uncommitted, ahead and merged facts), `wt_read_page_without_gh_has_no_merged_line` (no `gh`, and a failing `gh`) and `wt_read_page_outside_git_is_not_git` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_`
+- [x] Test count: 35 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
