@@ -246,9 +246,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_read_session_pages_the_transcript` (from 0 and from 2 with limit 1; the total) and `r06_read_session_loads_an_unloaded_session` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 19 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_read_session_pages_the_transcript` (from 0 and from 2 with limit 1; the total) and `r06_read_session_loads_an_unloaded_session` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 19 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

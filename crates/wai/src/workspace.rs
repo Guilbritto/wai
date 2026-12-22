@@ -2697,7 +2697,7 @@ impl Workspace {
     }
 
     /// `sessions/read`: a page of the session's transcript (HOST-01).
-    fn read_session(
+    pub(crate) fn read_session(
         &self,
         agent: &str,
         session: &str,

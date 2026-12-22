@@ -8,11 +8,12 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use gpui_kit::{App, Context, Global, Window};
+use gpui_kit::{App, Context, Entity, Global, Window};
 use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender};
 use wai_agent::McpServer;
 
+use crate::chat::ChatSession;
 use crate::workspace::Workspace;
 
 /// `<addr>/<token>` of the wai that started the session: where the relay sends its calls.
@@ -350,8 +351,8 @@ impl Workspace {
         token: &str,
         tool: &str,
         args: &Value,
-        _reply: &Sender<Result<Value, String>>,
-        _window: &mut Window,
+        reply: &Sender<Result<Value, String>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Result<Value, String>> {
         if !self.settings.agent_tools {
@@ -364,15 +365,70 @@ impl Workspace {
         {
             return Some(Err("This session is not open in wai.".into()));
         }
-        if let Some(id) = args.get("session").and_then(Value::as_str)
-            && !self.visible_sessions().any(|s| s.read(cx).id == id)
-        {
-            return Some(Err(format!("No session {id} is open in wai.")));
-        }
+        let target = match args.get("session").and_then(Value::as_str) {
+            Some(id) => match (self.visible_sessions())
+                .find(|s| s.read(cx).id == id)
+                .cloned()
+            {
+                Some(target) => Some(target),
+                None => return Some(Err(format!("No session {id} is open in wai."))),
+            },
+            None => None,
+        };
+        let number = |key: &str| args.get(key).and_then(Value::as_u64).map(|n| n as usize);
         Some(match tool {
             "list_sessions" => Ok(self.list_for_agent(cx)),
+            "read_session" => match target {
+                None => Err("The session is missing.".to_string()),
+                Some(target) if target.read(cx).unloaded => {
+                    target.update(cx, |s, cx| s.load_restored(window, cx));
+                    let (from, limit) = (number("from"), number("limit"));
+                    self.read_after_load(target, from, limit, reply.clone(), cx);
+                    return None;
+                }
+                Some(target) => self.read_for_agent(&target, number("from"), number("limit"), cx),
+            },
             _ => Err(format!("Unknown tool {tool}.")),
         })
+    }
+
+    /// `read_session`: as `sessions/read` pages the transcript.
+    fn read_for_agent(
+        &self,
+        target: &Entity<ChatSession>,
+        from: Option<usize>,
+        limit: Option<usize>,
+        cx: &App,
+    ) -> Result<Value, String> {
+        let (agent, id) = {
+            let s = target.read(cx);
+            (s.agent.clone(), s.id.clone())
+        };
+        self.read_session(&agent, &id, from, limit, cx)
+    }
+
+    /// Answers `read_session` once the session's replay ended.
+    fn read_after_load(
+        &self,
+        target: Entity<ChatSession>,
+        from: Option<usize>,
+        limit: Option<usize>,
+        reply: Sender<Result<Value, String>>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            // ponytail: polls every 20 ms; the load has no end event of its own.
+            while target.read_with(cx, |s, _| s.is_loading()) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(20))
+                    .await;
+            }
+            let answer = this.update(cx, |this, cx| this.read_for_agent(&target, from, limit, cx));
+            reply
+                .try_send(answer.unwrap_or_else(|e| Err(e.to_string())))
+                .ok();
+        })
+        .detach();
     }
 
     /// `list_sessions`: the sessions the sidebar lists.
@@ -952,5 +1008,112 @@ mod tests {
             ),
             Err("No session s9 is open in wai.".to_string())
         );
+    }
+
+    /// `abc` on screen and `def` saved but not loaded, with tools on.
+    #[cfg(unix)]
+    fn restored<'a>(
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        &'a mut VisualTestContext,
+        String,
+        tempfile::TempDir,
+    ) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let state = AppState {
+            open_sessions: vec![
+                saved("fake", "abc", 0),
+                saved("fake", "def", crate::workspace::MAX_PANES),
+            ],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let mut settings = fake_settings("");
+        settings.agent_tools = true;
+        let (workspace, cx) = open_at(cx, settings, Some(path));
+        serve_tools(&workspace, cx);
+        launch(&workspace, cx);
+        let shown = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        wait_until(cx, "the replay", |cx| {
+            shown.read_with(cx, |s, _| {
+                s.model.state == TurnState::Idle && !s.model.items.is_empty()
+            })
+        });
+        let token = token_of(&shown, cx);
+        (workspace, cx, token, dir)
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_read_session_pages_the_transcript(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let reader = start_now(&workspace, cx);
+        let read = start_now(&workspace, cx);
+        reply_to(&read, "one", cx);
+        reply_to(&read, "two", cx);
+        let id = read.read_with(cx, |s, _| s.id.clone());
+        let token = token_of(&reader, cx);
+
+        let all = tool(
+            &workspace,
+            &token,
+            "read_session",
+            json!({"session": id}),
+            cx,
+        )
+        .unwrap();
+        assert_eq!(all["total"], 4);
+        let texts: Vec<_> = all["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                "one",
+                "Hello from fake agent",
+                "two",
+                "Hello from fake agent"
+            ]
+        );
+
+        let args = json!({"session": id, "from": 2, "limit": 1});
+        let page = tool(&workspace, &token, "read_session", args, cx).unwrap();
+        assert_eq!(page["total"], 4);
+        assert_eq!(page["items"], json!([{"kind": "user", "text": "two"}]));
+        let args = json!({"session": id, "from": 0, "limit": 1});
+        let first = tool(&workspace, &token, "read_session", args, cx).unwrap();
+        assert_eq!(first["items"], json!([{"kind": "user", "text": "one"}]));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_read_session_loads_an_unloaded_session(cx: &mut TestAppContext) {
+        let (workspace, cx, token, _dir) = restored(cx);
+        let off = workspace.read_with(cx, |w, _| w.sessions[1].clone());
+        assert!(off.read_with(cx, |s, _| s.unloaded));
+        let page = tool(
+            &workspace,
+            &token,
+            "read_session",
+            json!({"session": "def"}),
+            cx,
+        )
+        .unwrap();
+        assert_eq!(page["total"], 2);
+        assert_eq!(
+            page["items"][0],
+            json!({"kind": "user", "text": "previous prompt"})
+        );
+        assert_eq!(
+            page["items"][1],
+            json!({"kind": "agent", "text": "previous answer"})
+        );
+        assert!(!off.read_with(cx, |s, _| s.unloaded));
     }
 }

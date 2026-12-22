@@ -854,6 +854,11 @@ impl ChatSession {
     }
 
     /// Whether a turn is running or waits on the user.
+    /// A history resume or restore is replaying.
+    pub(crate) fn is_loading(&self) -> bool {
+        self.loading
+    }
+
     pub fn busy(&self) -> bool {
         self.terminal.is_none()
             && !self.loading
