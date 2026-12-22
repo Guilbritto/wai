@@ -270,6 +270,9 @@ An agent in a wai session cannot hand work to another agent: only extensions rea
 | Source shows | Product shows | Confirmed |
 | --- | --- | --- |
 | `r06-children`: the transcript's tool rows titled "wai: Opened Notes: fixes section in worktree notes-fixes" and the like | The agent's own titles for its tool calls; R-06 does not retitle them | y - user, 2026-12-22: "Nome do agente (Recomendado)" (AD-020) |
+| `r06-children`: a window 982 pt tall, the Done row "Remote QR pairing" whole | The sidebar fills whatever height the monitor gives the window; on an 883 pt monitor the Done row is cut at the bottom | y - AD-022, 2026-12-20 user: "2. isso é indiferente, vai ficar com a altura do monitor" |
+| `r06-children`: the left rail's Routines and Familiar entries, and the bottom bar's `MCP 4`, `Remote on`, `Week 38%` | Those come from extensions; the picture shows the build's own rail and bar | y - AD-022, 2026-12-20 user: "3. isso é irelevante, esses dados vem com uma extensão." |
+| `r06-children`: the top bar's four buttons, the transcript (prompt, five tool rows, summary), the turn bar "Working 4:30" with "stops the turn", the composer (`release-notes`, `Claude Code`, `Default Mode`, `Opus`, blue send), the inspector with Agents only, and the row subtitles the agent writes | wai's existing top bar (with the browser button), transcript, turn bar, composer, inspector (Agents and Source Control) and the subtitles the running agent gives | y - AD-020 |
 
 ## Sources
 

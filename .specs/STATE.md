@@ -170,4 +170,12 @@
 - **Decision**: the tools wai gives its sessions (R-06) are served by the wai binary itself, run by the agent as the stdio MCP server `wai` (`wai --agent-tools`). It relays each call to the running wai over a loopback port, with the calling session's `browser_token` as both the secret and the caller's identity, passed in the server's environment (`WAI_AGENT_TOOLS`), never in its arguments. Later host tools for sessions (the settings tools included) join this server instead of adding another.
 - **Rationale**: asked how a session should reach wai, the user answered "O próprio wai (Recomendado)". Every agent wai runs speaks stdio MCP, and `links.rs` already proves the loopback-with-token path.
 
+### AD-022: A capture binds neither the monitor's height nor what extensions draw
+
+- **Status**: active (AD-022)
+- **Date**: 2026-12-22
+- **Feature**: agent-tools (first given for review-pane)
+- **Decision**: a picture taken on this Mac's 883 pt monitor may cut what a 982 pt capture shows at the bottom; the app fills whatever height the monitor gives it. Items an extension supplies (the bottom bar's `MCP`, `Remote`, `Week`, and by the same reason the left rail's extension entries such as Routines and Familiar) are not bound by a capture, since the screenshot build runs without extensions.
+- **Rationale**: shown the R-04 picture against its capture on 2026-12-20, with "2." the window shorter than the capture and its lower part cut, and "3." the bottom bar's MCP/Remote/Week items missing, the user answered "2. isso é indiferente, vai ficar com a altura do monitor" and "3. isso é irelevante, esses dados vem com uma extensão." The rail's extension entries are the same case as answer 3.
+
 ## Handoff
