@@ -859,7 +859,7 @@ Proof: run wai | settings_view::worktrees::tests::wt_merged_row_has_a_delete_but
 Proof: run wai | settings_view::worktrees::tests::wt_row_menu_lists_the_actions ... ok
 
 **C12** - Show in Finder reveals the worktree's folder (WT-09, AC 9)
-Proof: run wai | settings_view::worktrees::tests::wt_show_in_finder_reveals_the_folder ... ok
+Proof: run wai | workspace::tests::wt_show_in_finder_reveals_the_worktree_folder ... ok
 
 **C13** - Open in Terminal opens a terminal tab in the worktree's folder (WT-10, AC 10)
 Proof: run wai | workspace::tests::wt_open_in_terminal_opens_a_tab_in_the_worktree ... ok
@@ -936,6 +936,9 @@ Proof: run wai | workspace::tests::wt_enter_writes_the_project_file ... ok
 
 **C96** - With the project a repository subfolder, the page edits the main checkout's `.wai/settings.toml`, the file a new worktree reads (WT-24, WT-29)
 Proof: run wai | workspace::tests::wt_page_edit_in_a_subfolder_lands_in_the_main_checkout ... ok
+
+**C97** - Archiving with a project file that does not parse shows a toast with the error (WT-30)
+Proof: run wai | workspace::tests::wt_archive_with_a_bad_project_file_shows_a_toast ... ok
 
 **C32** - The script notes read "Approved by you", "Not approved yet. wai asks before the first run" or "Not set" (WT-25, AC 3)
 Proof: run wai | worktrees::tests::wt_script_note_words ... ok

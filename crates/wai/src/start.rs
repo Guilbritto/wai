@@ -1510,6 +1510,19 @@ mod tests {
                 ChatItem::Tool(t) if t.title.starts_with("Creating worktree") || t.title.starts_with("Created worktree")
             )));
         });
+        let ix = session.read_with(cx, |c, _| {
+            c.model
+                .items
+                .iter()
+                .position(|i| matches!(i, ChatItem::Prepare(_)))
+        });
+        let at = |what: &str| format!("prepare-{}-{what}", ix.unwrap());
+        let label = |id: String, cx: &mut VisualTestContext| crate::sidebar::tests::label(id, cx);
+        assert_eq!(
+            label(at("title"), cx).as_deref(),
+            Some("Preparing worktree group-it")
+        );
+        assert_eq!(label(at("count"), cx).as_deref(), Some("1 of 1 done"));
         leave(&workspace, cx);
     }
 
@@ -1565,6 +1578,7 @@ mod tests {
         let steps = prepared(&session, cx);
         assert_eq!(steps[1].title, command);
         assert_eq!(steps[1].state, StepState::Done);
+        assert!(!card_shown(cx), "an approved script asks nothing");
         leave(&workspace, cx);
     }
 
@@ -1720,6 +1734,29 @@ mod tests {
             "Ask first",
         );
         wait_card(cx);
+        let title = "Run this project's setup script?";
+        let label = |id: String, cx: &mut VisualTestContext| crate::sidebar::tests::label(id, cx);
+        assert_eq!(
+            label(format!("sheet-title-{title}"), cx).as_deref(),
+            Some(title)
+        );
+        assert!(
+            label(format!("sheet-body-{title}"), cx)
+                .unwrap()
+                .starts_with("The repository asks wai to run this in every new worktree.")
+        );
+        assert_eq!(
+            label("script-block-head".into(), cx).as_deref(),
+            Some(".wai/settings.toml")
+        );
+        assert!(
+            label("script-block".into(), cx)
+                .unwrap()
+                .contains("setup = \"touch ready\"")
+        );
+        for button in ["script-dont-run", "script-always", "script-run-once"] {
+            cx.update(|window, _| window.find(button));
+        }
         let chat = workspace.read_with(cx, |w, cx| {
             w.drafts.iter().find_map(|d| d.read(cx).starting.clone())
         });

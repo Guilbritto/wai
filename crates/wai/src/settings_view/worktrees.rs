@@ -711,29 +711,45 @@ pub(crate) mod tests {
 
     #[gpui_kit::test]
     fn wt_rows_show_their_status_line(cx: &mut TestAppContext) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
         let mut dirty = facts("dirty", false);
         dirty.uncommitted = 3;
         let mut ahead = facts("ahead", false);
         ahead.ahead = 2;
+        let mut merged = facts("merged", false);
+        merged.merged = Some((7, now - 3 * 86_400));
         let rows = vec![
             facts("wai", true),
-            dirty.clone(),
-            ahead.clone(),
+            dirty,
+            ahead,
             facts("same", false),
+            merged,
         ];
-        let want: Vec<_> = rows[1..]
-            .iter()
-            .map(|r| {
-                (
-                    r.name.clone(),
-                    crate::worktrees::status_line(r, "main", 0).text,
-                )
-            })
-            .collect();
         let (cx, _view) = show(Some(listed(rows)), cx);
-        for (name, text) in want {
+        for (name, words, icon, tone) in [
+            ("dirty", "3 uncommitted files", "CircleAlert", "Warning"),
+            (
+                "ahead",
+                "2 commits ahead of main",
+                "GitCommitHorizontal",
+                "Neutral",
+            ),
+            (
+                "same",
+                "No commits ahead of main",
+                "GitCommitHorizontal",
+                "Neutral",
+            ),
+            ("merged", "Merged in #7, 3 days ago", "GitMerge", "Success"),
+        ] {
             let shown = find(&format!("wt-status-{name}"), cx).unwrap();
-            assert_eq!(shown.label(), Some(text.as_str()), "{name}");
+            assert_eq!(shown.label(), Some(words), "{name}");
+            let glyph = find(&format!("wt-glyph-{name}"), cx).unwrap();
+            assert_eq!(glyph.description(), Some(icon), "{name} icon");
+            assert_eq!(glyph.label(), Some(tone), "{name} tone");
         }
         assert!(find("wt-status-wai", cx).is_none());
     }
@@ -825,7 +841,7 @@ pub(crate) mod tests {
     }
 
     /// Opens `name`'s menu: its items top to bottom, with whether each is off.
-    fn menu(name: &str, cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+    pub(crate) fn menu(name: &str, cx: &mut VisualTestContext) -> Vec<(String, bool)> {
         click(format!("wt-actions-{name}"), cx);
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -868,32 +884,50 @@ pub(crate) mod tests {
         show(Some(listed(rows)), cx)
     }
 
+    /// The open menu's item labelled `label`: its top edge.
+    fn item_y(label: &str, cx: &mut VisualTestContext) -> f32 {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            // An off item is an element row without the menu-item role.
+            let item = window
+                .find_all_by_label(label)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("no menu item {label}"));
+            f32::from(item.bounds().origin.y)
+        })
+    }
+
     #[gpui_kit::test]
     fn wt_row_menu_lists_the_actions(cx: &mut TestAppContext) {
         let (cx, _view) = rows(vec![facts("wai", true), facts("one", false)], cx);
         let button = find("wt-actions-one", cx).unwrap();
         assert_eq!(button.label(), Some("Actions for one"));
         let items = menu("one", cx);
-        let names: Vec<_> = items.iter().map(|(l, _)| l.as_str()).collect();
-        assert!(
-            names.starts_with(&["Show in Finder", "Open in Terminal"]),
-            "{names:?}"
+        // An unused worktree: Go to Its Session is listed but off, Delete is on.
+        assert_eq!(
+            items,
+            [
+                ("Show in Finder".to_string(), false),
+                ("Open in Terminal".to_string(), false),
+                ("Delete Worktree…".to_string(), false),
+            ]
         );
-        assert!(
-            find("wt-goto-off", cx).is_some(),
-            "Go to Its Session is listed, off for an unused worktree"
+        assert_eq!(
+            find("wt-goto-off", cx).unwrap().label(),
+            Some("Go to Its Session")
         );
-        assert!(
-            find("wt-delete-off", cx).is_none(),
-            "a free worktree deletes"
-        );
-        assert!(names.contains(&"Delete Worktree…"));
-        assert!(
-            items
-                .iter()
-                .filter(|(l, _)| l == "Delete Worktree…")
-                .all(|(_, off)| !off)
-        );
+        assert!(find("wt-delete-off", cx).is_none());
+        // A separator sits before Delete: a wider step than between the first items.
+        let [show, open, go, delete] = [
+            "Show in Finder",
+            "Open in Terminal",
+            "Go to Its Session",
+            "Delete Worktree…",
+        ]
+        .map(|l| item_y(l, cx));
+        assert!(show < open && open < go && go < delete, "order");
+        assert!(delete - go > open - show, "{show} {open} {go} {delete}");
     }
 
     #[gpui_kit::test]
@@ -1019,9 +1053,26 @@ pub(crate) mod tests {
             note("Archive script", cx).as_deref(),
             Some("Not approved yet. wai asks before the first run")
         );
+        let glyph = |label: &str, cx: &mut VisualTestContext| {
+            find(&format!("wt-glyph-{label}"), cx).map(|g| {
+                (
+                    g.description().unwrap().to_string(),
+                    g.label().unwrap().to_string(),
+                )
+            })
+        };
+        assert_eq!(
+            glyph("Setup script", cx),
+            Some(("CircleCheck".into(), "Success".into()))
+        );
+        assert_eq!(
+            glyph("Archive script", cx),
+            Some(("CircleAlert".into(), "Warning".into()))
+        );
         let (cx, _view) = show(Some(listed(vec![])), cx);
         assert_eq!(note("Setup script", cx).as_deref(), Some("Not set"));
         assert_eq!(note("Archive script", cx).as_deref(), Some("Not set"));
+        assert!(glyph("Setup script", cx).is_none() && glyph("Archive script", cx).is_none());
     }
 
     #[gpui_kit::test]

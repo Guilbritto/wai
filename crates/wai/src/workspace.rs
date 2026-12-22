@@ -413,6 +413,9 @@ pub struct Workspace {
     unrestored: Vec<OpenSession>,
     #[cfg(test)]
     pub(crate) applied: usize,
+    /// Folders `Show in Finder` asked the OS to reveal.
+    #[cfg(test)]
+    pub(crate) revealed: Vec<PathBuf>,
     next_ticket: u64,
     /// `new_session` calls in flight, per agent.
     pub(crate) starting: HashMap<String, usize>,
@@ -734,6 +737,8 @@ impl Workspace {
             unrestored: Vec::new(),
             #[cfg(test)]
             applied: 0,
+            #[cfg(test)]
+            revealed: Vec::new(),
             next_ticket: 0,
             starting: HashMap::new(),
             early: HashMap::new(),
@@ -4439,8 +4444,14 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|h| h.root == head.root)
         });
-        let Ok(config) = wai_settings::worktree::read(&head.folder) else {
-            return;
+        let config = match wai_settings::worktree::read(&head.folder) {
+            Ok(config) => config,
+            Err(e) => {
+                let text = format!("Could not read settings: {e}");
+                let toast = campo::toast::warn(text.clone(), cx);
+                window.push_notification(campo::toast::said(toast, text), cx);
+                return;
+            }
         };
         if used || (config.on_archive.is_none() && !config.remove_on_archive) {
             return;
@@ -5070,7 +5081,7 @@ impl Workspace {
                 #[cfg(not(test))]
                 cx.reveal_path(&path);
                 #[cfg(test)]
-                let _ = path;
+                self.revealed.push(path);
             }
             A::Terminal(path) => {
                 self.close_settings(window, cx);
@@ -5192,7 +5203,8 @@ impl Workspace {
             }
             Err(e) => {
                 let text = format!("Could not save settings: {e}");
-                window.push_notification(campo::toast::warn(text, cx), cx);
+                let toast = campo::toast::warn(text.clone(), cx);
+                window.push_notification(campo::toast::said(toast, text), cx);
             }
         }
         self.reload_worktree_config(cx);
@@ -13144,7 +13156,9 @@ pub(crate) mod tests {
         let bad = "[worktree\nsetup = ";
         std::fs::write(&file, bad).unwrap();
         type_setting(&workspace, 1, "make", cx);
-        assert!(cx.update(|window, cx| !window.notifications(cx).is_empty()));
+        let said = label("toast-words", cx).expect("a toast");
+        assert!(said.contains("Could not save settings"), "{said}");
+        assert!(said.contains(".wai/settings.toml"), "{said}");
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             bad,
@@ -13323,6 +13337,33 @@ pub(crate) mod tests {
         assert!(said.contains("Exited with code 3"), "{said}");
         idle(cx);
         assert!(wt.exists());
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_archive_with_a_bad_project_file_shows_a_toast(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = "[worktree\nremove_on_archive = ";
+        let (workspace, session, _main, wt, cx) = archiving_in(cx, config, tmp.path());
+        close_in(&workspace, &session, cx);
+        wait_until(cx, "the toast", |cx| label("toast-words", cx).is_some());
+        let said = label("toast-words", cx).unwrap();
+        assert!(said.contains("Could not read settings"), "{said}");
+        assert!(said.contains(".wai/settings.toml"), "{said}");
+        idle(cx);
+        assert!(wt.exists(), "nothing ran, nothing was removed");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_show_in_finder_reveals_the_worktree_folder(cx: &mut TestAppContext) {
+        use crate::settings_view::worktrees::tests::{menu, pick};
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        menu("a", cx);
+        pick("Show in Finder", cx);
+        let want = workspace.read_with(cx, |w, _| canonical(&w.project.join(".worktrees/a")));
+        let got = workspace.read_with(cx, |w, _| w.revealed.clone());
+        assert_eq!(got, [want]);
     }
 
     #[cfg(unix)]
