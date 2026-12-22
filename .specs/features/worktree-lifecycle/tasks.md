@@ -773,9 +773,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `workspace::tests::wt_cleanup_runs_at_launch_and_every_hour` (a PR merged after launch is removed after one hour of clock), `wt_cleanup_toast_names_the_removed` and `wt_cleanup_never_removes_nothing` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 106 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `workspace::tests::wt_cleanup_runs_at_launch_and_every_hour` (a PR merged after launch is removed after one hour of clock), `wt_cleanup_toast_names_the_removed` and `wt_cleanup_never_removes_nothing` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 107 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

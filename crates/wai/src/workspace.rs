@@ -396,6 +396,8 @@ pub struct Workspace {
     /// project cannot be watched.
     watch: Option<(ProjectWatcher, Task<()>)>,
     settings_watch: Option<(ProjectWatcher, Task<()>)>,
+    /// Removes the project's merged worktrees at launch and every hour.
+    cleanup_task: Option<Task<()>>,
     /// The open Settings modal; the dialog owns the view.
     /// The open Settings page: it replaces the rail, sidebar, panes and inspector.
     settings_view: Option<Entity<SettingsView>>,
@@ -512,6 +514,9 @@ fn session_state_event(s: &ChatSession) -> HostEvent {
         },
     }
 }
+
+/// How often merged worktrees are cleaned up.
+const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
 impl Workspace {
     pub fn new(
@@ -720,6 +725,7 @@ impl Workspace {
             spinning: cx.new(|_| crate::sidebar::Spinning),
             watch: None,
             settings_watch: None,
+            cleanup_task: None,
             settings_view: None,
             extensions_open: false,
             load_notices: Vec::new(),
@@ -811,6 +817,7 @@ impl Workspace {
     /// the open files and the tree in batches (at most one per 100 ms), each wake-up drained
     /// before one update.
     pub fn watch_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clean_merged(window, cx);
         let dir = self.project.clone();
         let head = cx.background_spawn(async move { git::head(&dir) });
         cx.spawn(async move |this, cx| {
@@ -4521,6 +4528,59 @@ impl Workspace {
                     cx,
                 ))
         });
+    }
+
+    /// Now and every hour: with `remove_merged_after_days` set, removes the project's clean,
+    /// unused worktrees whose pull request merged that long ago, off the UI thread, and says
+    /// which went.
+    fn clean_merged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cleanup_task = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Ok((project, gh, used)) = this.update(cx, |this, cx| {
+                    let used: Vec<PathBuf> = (this.sessions.iter())
+                        .filter_map(|s| s.read(cx).head.as_ref().map(|h| h.root.clone()))
+                        .collect();
+                    (this.project.clone(), this.gh.clone(), used)
+                }) else {
+                    return;
+                };
+                let removed = cx
+                    .background_spawn(async move {
+                        let days = wai_settings::worktree::read(&project)
+                            .ok()
+                            .and_then(|c| c.remove_merged_after_days);
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs() as i64);
+                        crate::worktrees::cleanup_merged(&project, gh.as_deref(), days, &used, now)
+                    })
+                    .await;
+                let said = this.update_in(cx, |this, window, cx| {
+                    if removed.is_empty() {
+                        return;
+                    }
+                    let gone: Vec<PathBuf> = (this.worktree_records.keys())
+                        .filter(|p| !p.exists())
+                        .cloned()
+                        .collect();
+                    for path in gone {
+                        this.drop_record(&path, cx);
+                    }
+                    let names = removed.join(", ");
+                    let toast =
+                        campo::toast::warn("Removed merged worktrees", cx).message(names.clone());
+                    window.push_notification(
+                        campo::toast::said(toast, format!("Removed merged worktrees. {names}")),
+                        cx,
+                    );
+                    this.read_worktrees(cx);
+                });
+                if said.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(CLEANUP_EVERY).await;
+            }
+        }));
     }
 
     /// Runs `script` in the worktree, then removes it when `remove` and it is clean and inside
@@ -13300,5 +13360,85 @@ pub(crate) mod tests {
         click("archive-dont-run", cx);
         wait_until(cx, "the worktree to go", |_| !wt.exists());
         assert!(!main.join("never").exists());
+    }
+
+    /// The repository with worktrees a, b (dirty) and c, its project file holding `config`, and
+    /// a fake `gh` that answers `merged`; the workspace has just started watching it.
+    #[cfg(unix)]
+    fn cleaning<'a>(
+        cx: &'a mut TestAppContext,
+        config: &str,
+        merged: &[&str],
+        tmp: &Path,
+    ) -> (Entity<Workspace>, &'a mut VisualTestContext, PathBuf) {
+        let repo = crate::worktrees::tests::repo_with_worktrees(tmp);
+        std::fs::create_dir_all(repo.join(".wai")).unwrap();
+        std::fs::write(repo.join(".wai/settings.toml"), config).unwrap();
+        let gh = crate::pr::tests::fake_gh(tmp);
+        merged_now(tmp, merged);
+        cx.executor().allow_parking();
+        let (workspace, cx) = open(cx, Settings::default());
+        workspace.update_in(cx, |w, window, cx| {
+            w.project = repo.clone();
+            w.gh = Some(gh);
+            w.watch_project(window, cx);
+        });
+        (workspace, cx, repo)
+    }
+
+    /// The pull requests the fake `gh` says are merged.
+    #[cfg(unix)]
+    fn merged_now(tmp: &Path, branches: &[&str]) {
+        let json = crate::worktrees::tests::merged_json(branches);
+        crate::pr::tests::answer(tmp, "api", &json, "", 0);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_cleanup_runs_at_launch_and_every_hour(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = "[worktree]\nremove_merged_after_days = 0\n";
+        let (_w, cx, repo) = cleaning(cx, config, &["wai/c"], tmp.path());
+        wait_until(cx, "the launch cleanup", |_| {
+            !repo.join(".worktrees/c").exists()
+        });
+        // A pull request merged after launch waits for the next hour.
+        merged_now(tmp.path(), &["wai/a", "wai/c"]);
+        idle(cx);
+        assert!(repo.join(".worktrees/a").exists());
+        cx.executor().advance_clock(Duration::from_secs(3600));
+        wait_until(cx, "the hourly cleanup", |_| {
+            !repo.join(".worktrees/a").exists()
+        });
+        assert!(repo.join(".worktrees/b").exists());
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_cleanup_toast_names_the_removed(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = "[worktree]\nremove_merged_after_days = 0\n";
+        let (_w, cx, _repo) = cleaning(cx, config, &["wai/a", "wai/c"], tmp.path());
+        wait_until(cx, "the toast", |cx| label("toast-words", cx).is_some());
+        let said = label("toast-words", cx).unwrap();
+        assert_eq!(said, "Removed merged worktrees. a, c");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_cleanup_never_removes_nothing(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        // No `remove_merged_after_days`: Never.
+        let config = "[worktree]\ncopy = [\".env\"]\n";
+        let (_w, cx, repo) = cleaning(cx, config, &["wai/a", "wai/b", "wai/c"], tmp.path());
+        idle(cx);
+        cx.executor().advance_clock(Duration::from_secs(3600));
+        idle(cx);
+        assert!(
+            ["a", "b", "c"]
+                .iter()
+                .all(|n| repo.join(".worktrees").join(n).exists())
+        );
+        assert!(label("toast-words", cx).is_none());
     }
 }
