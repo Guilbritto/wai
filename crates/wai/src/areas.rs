@@ -640,6 +640,7 @@ mod tests {
             snoozed_at: None,
             review_comments: Vec::new(),
             pr: None,
+            opened_by: None,
         };
         let panes: Vec<String> = ["a", "gone", "b"].map(String::from).into();
         let state = AppState {

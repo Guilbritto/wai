@@ -1961,6 +1961,7 @@ mod tests {
             snoozed_at: None,
             review_comments: Vec::new(),
             pr: None,
+            opened_by: None,
         };
         let state = AppState {
             open_sessions: vec![saved("abc", 0), saved(id, crate::workspace::MAX_PANES)],
@@ -5077,6 +5078,7 @@ mod tests {
                 snoozed_at: None,
                 review_comments: Vec::new(),
                 pr: None,
+                opened_by: None,
             }],
             ..AppState::default()
         };
@@ -5280,6 +5282,7 @@ mod tests {
                 snoozed_at: None,
                 review_comments: Vec::new(),
                 pr: None,
+                opened_by: None,
             }],
             ..AppState::default()
         };

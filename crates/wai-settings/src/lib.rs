@@ -79,6 +79,9 @@ pub struct Settings {
     pub conversation: ConversationSettings,
     pub extensions: ExtensionSettings,
     pub browser: BrowserSettings,
+    /// Sessions get wai's MCP tools to manage other sessions; off when absent.
+    #[serde(default)]
+    pub agent_tools: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -243,6 +246,7 @@ impl Default for Settings {
             conversation: ConversationSettings::default(),
             extensions: ExtensionSettings::default(),
             browser: BrowserSettings::default(),
+            agent_tools: false,
         }
     }
 }
@@ -743,6 +747,9 @@ pub struct OpenSession {
     /// The pull request opened from this session, and its watch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr: Option<PullRequest>,
+    /// The id of the session that opened this one with `open_session`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_by: Option<String>,
 }
 
 /// The pull request a session opened, as last read from `gh`, and the state of its watch.
@@ -894,6 +901,33 @@ mod tests {
         let p = dir.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, body).unwrap();
+    }
+
+    #[test]
+    fn r06_agent_tools_is_off_without_the_key() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!Settings::load(d.path(), None).unwrap().0.agent_tools);
+        write(d.path(), "settings.toml", "default_agent = \"claude\"\n");
+        assert!(!Settings::load(d.path(), None).unwrap().0.agent_tools);
+        write(d.path(), "settings.toml", "agent_tools = true\n");
+        assert!(Settings::load(d.path(), None).unwrap().0.agent_tools);
+    }
+
+    #[test]
+    fn r06_open_session_keeps_its_opener() {
+        let older = r#"{"agent":"a","session_id":"s","cwd":"/x","pane":0}"#;
+        let loaded: OpenSession = serde_json::from_str(older).unwrap();
+        assert_eq!(loaded.opened_by, None);
+        let json = serde_json::to_string(&loaded).unwrap();
+        assert!(!json.contains("opened_by"));
+        let child = OpenSession {
+            opened_by: Some("opener-1".into()),
+            ..loaded
+        };
+        let back: OpenSession =
+            serde_json::from_str(&serde_json::to_string(&child).unwrap()).unwrap();
+        assert_eq!(back.opened_by.as_deref(), Some("opener-1"));
+        assert_eq!(back, child);
     }
 
     #[test]
@@ -1391,6 +1425,7 @@ mod tests {
             snoozed_at: None,
             review_comments: Vec::new(),
             pr: None,
+            opened_by: None,
         };
         let state = AppState {
             open_sessions: vec![
@@ -1459,6 +1494,7 @@ mod tests {
                     comment("src/b.rs", 58, 60, "say \"why\"\nthen fix"),
                 ],
                 pr: None,
+                opened_by: None,
             }],
             ..AppState::default()
         };
@@ -1534,6 +1570,7 @@ mod tests {
                 snoozed_at: None,
                 review_comments: Vec::new(),
                 pr: Some(pr.clone()),
+                opened_by: None,
             }],
             hidden_sessions: vec!["h1".into()],
             ..AppState::default()
@@ -1624,6 +1661,7 @@ mod tests {
                 snoozed_at: None,
                 review_comments: Vec::new(),
                 pr: None,
+                opened_by: None,
             }],
             terminal_visible: true,
             sidebar_width: 300.0,

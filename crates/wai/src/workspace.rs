@@ -1460,6 +1460,7 @@ impl Workspace {
                 },
                 review_comments: s.review_comments.clone(),
                 pr: s.pr.clone(),
+                opened_by: None,
             }
         });
         let unrestored = self.unrestored.iter().cloned();
@@ -8068,6 +8069,7 @@ pub(crate) mod tests {
             snoozed_at: None,
             review_comments: Vec::new(),
             pr: None,
+            opened_by: None,
         }
     }
 
@@ -8113,6 +8115,7 @@ pub(crate) mod tests {
                 snoozed_at: None,
                 review_comments: Vec::new(),
                 pr: None,
+                opened_by: None,
             }]
         );
         assert_eq!(state.project, Some(canonical(&std::env::temp_dir())));

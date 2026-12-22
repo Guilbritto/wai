@@ -106,9 +106,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `tests::r06_agent_tools_is_off_without_the_key` (a settings file without the key reads `false`; `agent_tools = true` reads `true`) and `tests::r06_open_session_keeps_its_opener` (a JSON round trip keeps `opened_by`; `None` is not written; an older entry loads) pass
-- [ ] Gate check passes: `cargo test -p wai-settings -- r06_` and `CEF_PATH=$HOME/.local/share/cef cargo build -p wai`
-- [ ] Test count: 2 `r06_` tests pass in `wai-settings` (no silent deletions)
+- [x] `tests::r06_agent_tools_is_off_without_the_key` (a settings file without the key reads `false`; `agent_tools = true` reads `true`) and `tests::r06_open_session_keeps_its_opener` (a JSON round trip keeps `opened_by`; `None` is not written; an older entry loads) pass
+- [x] Gate check passes: `cargo test -p wai-settings -- r06_` and `CEF_PATH=$HOME/.local/share/cef cargo build -p wai`
+- [x] Test count: 2 `r06_` tests pass in `wai-settings` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
@@ -759,7 +759,7 @@ Proof: `grep -q "### Nested session row" docs/design-system.md && grep -q "(leve
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none
-**Dispatched:** none
+**Dispatched:** B1 (Phase 1, T1-T5) batch worker, 2026-12-22, from 0eb64cd
 **Walked:** none
 
 ---
