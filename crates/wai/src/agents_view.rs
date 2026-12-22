@@ -2882,6 +2882,7 @@ mod tests {
         (main, wt)
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn record() -> wai_settings::WorktreeRecord {
         wai_settings::WorktreeRecord {
             from: "main".into(),

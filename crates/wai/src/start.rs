@@ -744,8 +744,10 @@ mod tests {
     use crate::git::{self, SUBMODULE_HINT};
     use crate::sidebar::canonical;
     use crate::workspace::Workspace;
+    #[cfg(unix)]
+    use crate::workspace::tests::click;
     use crate::workspace::tests::{
-        click, fake_live, fake_settings, gated, live, open, start_now, wait_until,
+        fake_live, fake_settings, gated, live, open, start_now, wait_until,
     };
     use wai_agent::ToolStatus;
 
@@ -1190,6 +1192,7 @@ mod tests {
     }
 
     /// A repository whose `.wai/settings.toml` holds `worktree`, committed.
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn configured(dir: &Path, worktree: &str) -> PathBuf {
         let root = repo_with(&dir.join("r"), &[]);
         mkdir(&root, ".wai");
@@ -1205,6 +1208,7 @@ mod tests {
         root
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn approve(
         workspace: &Entity<Workspace>,
         root: &Path,
@@ -1469,6 +1473,7 @@ mod tests {
         leave(&workspace, cx);
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn worktree_send<'a>(
         cx: &'a mut TestAppContext,
         settings: Settings,
@@ -1679,6 +1684,7 @@ mod tests {
         leave(&workspace, cx);
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn card_shown(cx: &mut VisualTestContext) -> bool {
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -1686,16 +1692,19 @@ mod tests {
         })
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn wait_card(cx: &mut VisualTestContext) {
         wait_until(cx, "the script card", card_shown);
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn sessions(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, n: usize) {
         wait_until(cx, "the sessions", |cx| {
             workspace.read_with(cx, |w, _| w.sessions.len() == n)
         });
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn send_more(
         workspace: &Entity<Workspace>,
         cx: &mut VisualTestContext,

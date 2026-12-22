@@ -6603,13 +6603,14 @@ pub(crate) mod tests {
         workspace.read_with(cx, |w, _| w.sessions[before].clone())
     }
 
-    /// Real agent I/O runs outside the test scheduler: sleep, run, check, for up to 10 s.
+    /// Real agent I/O runs outside the test scheduler: sleep, run, check, for up to 10 s
+    /// (30 s on Windows, whose runner starts the fake agents slower under the full suite's load).
     pub(crate) fn wait_until(
         cx: &mut VisualTestContext,
         what: &str,
         mut done: impl FnMut(&mut VisualTestContext) -> bool,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(if cfg!(windows) { 30 } else { 10 });
         while !done(cx) {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));

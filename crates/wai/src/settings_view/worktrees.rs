@@ -699,10 +699,14 @@ pub(crate) mod tests {
         let home = dirs::home_dir().unwrap();
         let mut main = facts("wai", true);
         main.branch = Some("main".into());
-        main.path = home.join("code/wai");
+        main.path = home.join("code").join("wai");
         let (cx, _view) = show(Some(listed(vec![main])), cx);
         assert_eq!(find("wt-branch-wai", cx).unwrap().label(), Some("main"));
-        assert_eq!(find("wt-path-wai", cx).unwrap().label(), Some("~/code/wai"));
+        let shown = format!("~{0}code{0}wai", std::path::MAIN_SEPARATOR);
+        assert_eq!(
+            find("wt-path-wai", cx).unwrap().label(),
+            Some(shown.as_str())
+        );
         assert_eq!(
             find("wt-tag-wai", cx).unwrap().label(),
             Some("Main checkout")
