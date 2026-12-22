@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 64,
+  "next_id": 66,
   "lessons": [
     {
       "id": "L-001",
@@ -1146,6 +1146,43 @@
       ],
       "created": "2026-12-22T11:05:04Z",
       "last_seen": "2026-12-22T11:05:04Z"
+    },
+    {
+      "id": "L-064",
+      "key": "ac_gap::test a refusal with malformed and foreign inputs not only one well formed wrong input",
+      "text": "Test a refusal with malformed and foreign inputs, not only one well-formed wrong input",
+      "signal": "ac_gap",
+      "scope": "tests",
+      "status": "candidate",
+      "features": [
+        "agent-tools"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md finding 1 (AT-32, C43/C44) (tests)"
+      ],
+      "created": "2026-12-22T22:16:21Z",
+      "last_seen": "2026-12-22T22:16:21Z"
+    },
+    {
+      "id": "L-065",
+      "key": "weak_test::assert every case a criterion enumerates not one representative",
+      "text": "Assert every case a criterion enumerates, not one representative",
+      "signal": "weak_test",
+      "scope": "tests",
+      "status": "candidate",
+      "features": [
+        "agent-tools"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md finding 2 (AT-07, C11) (tests)",
+        "verification.md finding 3 (AT-21/AT-29, C31/C40) (tests)"
+      ],
+      "created": "2026-12-22T22:16:21Z",
+      "last_seen": "2026-12-22T22:16:21Z"
     }
   ]
 }

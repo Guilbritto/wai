@@ -390,6 +390,18 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: .specs/features/worktree-lifecycle/verification.md F9 (ui)
 - last seen: 2026-12-22T11:05:04Z
 
+### L-064 - Test a refusal with malformed and foreign inputs, not only one well-formed wrong input
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
+- features: agent-tools
+- evidence: verification.md finding 1 (AT-32, C43/C44) (tests)
+- last seen: 2026-12-22T22:16:21Z
+
+### L-065 - Assert every case a criterion enumerates, not one representative
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
+- features: agent-tools
+- evidence: verification.md finding 2 (AT-07, C11) (tests) (+1 more)
+- last seen: 2026-12-22T22:16:21Z
+
 ## Quarantined (failed when applied - ignore)
 
 A confirmed lesson that recurred alongside failure. Kept for the maintainer to review.
