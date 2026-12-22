@@ -544,8 +544,8 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `.specs/features/agent-tools/captures/r06-children-light.running.png` and `r06-children-dark.running.png` saved at 1512x982 from the screenshot build (left untracked)
-- [ ] `**Build**` line passes
+- [x] `.specs/features/agent-tools/captures/r06-children-light.running.png` and `r06-children-dark.running.png` saved at 1512x982 from the screenshot build (left untracked)
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build

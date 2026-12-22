@@ -443,6 +443,8 @@ fn type_text(text: &str, window: &mut Window, cx: &mut App) {
 /// `WAI_SHOT_LIFECYCLE=inbox|snoozed`: see `lifecycle_shot`. Light or dark follows the settings'
 /// `[theme] mode`, so run it with a throwaway `HOME` whose `.config/wai/settings.toml` holds
 /// the fake agent (`--sessions 10`) and the mode.
+/// `WAI_SHOT_AGENT_TOOLS=children`: see `agent_tools_shot`, run like `WAI_SHOT_LIFECYCLE` with the
+/// fake agent at `--sessions 12` and `WAI_SHOT_SIZE=1512x982`.
 /// `WAI_SHOT_REVIEW=1`: see `review_shot`, run like `WAI_SHOT_LIFECYCLE` with the fake agent at
 /// `--sessions 6`.
 /// `WAI_SHOT_SOURCE_CONTROL=staged|menu|pr|failed`: see `source_control_shot`, run like
@@ -613,6 +615,8 @@ fn screenshot(
             worktrees_shot((window, workspace.clone()), &state, cx).await;
         } else if let Ok(state) = std::env::var("WAI_SHOT_SOURCE_CONTROL") {
             source_control_shot((window, workspace.clone()), &state, cx).await;
+        } else if std::env::var("WAI_SHOT_AGENT_TOOLS").is_ok_and(|kind| kind == "children") {
+            agent_tools_shot((window, workspace.clone()), cx).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_LIFECYCLE") {
             lifecycle_shot((window, workspace.clone()), &kind, cx).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_DIALOG") {
@@ -844,6 +848,203 @@ fn shot_tree(json: PathBuf, png: String, options: WindowOptions, cx: &mut App) {
         cx.update(|cx| cx.quit());
     })
     .detach();
+}
+
+/// `WAI_SHOT_AGENT_TOOLS=children`: twelve resumed fake sessions, three of them opened by "Release
+/// notes for 0.34" (one of those opened a fourth), spread over the sidebar's sections.
+#[cfg(feature = "screenshot")]
+async fn agent_tools_shot(
+    (window, workspace): (AnyWindowHandle, Entity<Workspace>),
+    cx: &mut AsyncApp,
+) {
+    use crate::chat::{ChatItem, EditedFile, TurnState};
+    use crate::lifecycle::{self, Lifecycle, Preset};
+    const COUNT: usize = 12;
+    if let Some((w, h)) = (std::env::var("WAI_SHOT_SIZE").ok()).and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        window
+            .update(cx, |_, window, _| window.resize(size(px(w), px(h))))
+            .ok();
+    }
+    let executor = cx.background_executor().clone();
+    workspace.update(cx, |w, cx| w.start_agent(cx));
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.history_rows().len() >= COUNT) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    let rows: Vec<_> = workspace.read_with(cx, |w, _| {
+        w.history_rows().into_iter().take(COUNT).cloned().collect()
+    });
+    for row in &rows {
+        window
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |w, cx| w.resume(row, false, window, cx))
+            })
+            .ok();
+    }
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.sessions.len() >= rows.len()) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    executor.timer(Duration::from_millis(4000)).await;
+    // (title, seconds since the last change, opener)
+    let capture = [
+        ("Fix flaky ext_host tests", 42, None),
+        ("Release notes for 0.34", 270, None),
+        ("Notes: fixes section", 130, Some(1)),
+        ("Check the fix links", 60, Some(2)),
+        ("Notes: Familiar section", 20, Some(1)),
+        ("Notes: extensions section", 180, Some(1)),
+        ("Palette fuzzy ranking", 3600, None),
+        ("Theme import from Zed", 728, None),
+        ("Updater retries on 502", 41 * 60, None),
+        ("Routines: weekly digest", 3 * 3600, None),
+        ("Bump GPUI to 0.4", 86400, None),
+        ("Remote QR pairing", 3 * 86400, None),
+    ];
+    let edit = |path: &str| wai_agent::FileDiff {
+        path: path.into(),
+        old_text: Some(String::new()),
+        new_text: "changed\n".into(),
+    };
+    let tool = |id: &str, title: &str, kind: &str, status, diffs| {
+        ChatItem::Tool(crate::chat::ToolItem {
+            id: id.into(),
+            title: title.into(),
+            kind: kind.into(),
+            status,
+            text: String::new(),
+            diffs,
+            locations: Vec::new(),
+            first_sight: Vec::new(),
+            expanded: false,
+            subagent: None,
+        })
+    };
+    let ago = |secs: u64| std::time::Instant::now().checked_sub(Duration::from_secs(secs));
+    let tomorrow = lifecycle::preset_until(Preset::Tomorrow, chrono::Local::now())
+        .map_or(lifecycle::unix_now() + 86400, |t| t.timestamp());
+    let sessions: Vec<_> = workspace.read_with(cx, |w, _| w.sessions.clone());
+    let ids: Vec<String> = sessions
+        .iter()
+        .map(|s| s.read_with(cx, |s, _| s.id.clone()))
+        .collect();
+    for (ix, (session, (title, secs, opener))) in sessions.iter().zip(capture).enumerate() {
+        session.update(cx, |s, cx| {
+            s.rename(Some(title.into()), cx);
+            s.agent = "claude".into();
+            s.since = ago(secs);
+            s.opened_by = opener.map(|o: usize| ids[o].clone());
+            s.model.state = match ix {
+                1 | 2 | 7 => TurnState::Working,
+                0 | 4 => TurnState::NeedsYou,
+                6 => TurnState::Error("Agent exited".into()),
+                _ => TurnState::Idle,
+            };
+            match ix {
+                0 | 4 => {
+                    let files: Vec<_> = if ix == 0 {
+                        vec![edit("ext_host/mod.rs"), edit("ext_host/tests.rs")]
+                    } else {
+                        vec![edit("CHANGELOG.md")]
+                    };
+                    let first = files[0].clone();
+                    s.model.items.push(tool(
+                        "t0",
+                        "Edit",
+                        "edit",
+                        wai_agent::ToolStatus::InProgress,
+                        files,
+                    ));
+                    s.model.on_permission(wai_agent::PermissionRequest {
+                        id: 1,
+                        session: s.id.clone(),
+                        tool_call_id: "t0".into(),
+                        title: "Edit".into(),
+                        diff: Some(first),
+                        options: Vec::new(),
+                        subagent: None,
+                    });
+                }
+                1 | 2 | 7 => {
+                    let doing = match ix {
+                        1 => "wai, worktree release-notes",
+                        2 => "wai, worktree notes-fixes",
+                        _ => "wai, worktree theme-import",
+                    };
+                    s.model.items.push(tool(
+                        "w1",
+                        doing,
+                        "other",
+                        wai_agent::ToolStatus::InProgress,
+                        Vec::new(),
+                    ));
+                }
+                3 | 5 | 8 | 9 => {
+                    s.model.done = true;
+                    let files: &[&str] = match ix {
+                        5 => &["CHANGELOG.md"],
+                        8 => &["update.rs", "net.rs", "retry.rs"],
+                        _ => &[],
+                    };
+                    if !files.is_empty() {
+                        s.model.items = vec![ChatItem::User { text: "Go.".into() }];
+                        s.model.items.push(tool(
+                            "t5",
+                            "Edit",
+                            "edit",
+                            wai_agent::ToolStatus::Completed,
+                            files.iter().map(|f| edit(f)).collect(),
+                        ));
+                        s.model.items.push(ChatItem::Edits {
+                            turn: 0,
+                            files: (files.iter().enumerate())
+                                .map(|(step, path)| EditedFile {
+                                    path: (*path).into(),
+                                    steps: vec![step],
+                                    reverted: 0,
+                                    failed: None,
+                                })
+                                .collect(),
+                        });
+                    }
+                    if ix == 9 {
+                        s.set_pr(
+                            Some(wai_settings::PullRequest {
+                                number: 41,
+                                ..Default::default()
+                            }),
+                            cx,
+                        );
+                    }
+                }
+                10 => s.set_lifecycle(
+                    Lifecycle::Snoozed {
+                        until: tomorrow,
+                        at: lifecycle::unix_now(),
+                    },
+                    cx,
+                ),
+                11 => s.set_lifecycle(Lifecycle::Done, cx),
+                _ => {}
+            }
+            s.sync_all(cx);
+            cx.notify();
+        });
+    }
+    window
+        .update(cx, |_, window, cx| {
+            let shown = sessions[1].clone();
+            workspace.update(cx, |w, cx| w.show(shown, false, window, cx))
+        })
+        .ok();
+    executor.timer(Duration::from_millis(1000)).await;
 }
 
 /// R89, scripted: the last Open row dragged over the first pane's `zone` (`left`, `center` or
