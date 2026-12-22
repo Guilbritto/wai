@@ -1291,6 +1291,7 @@ impl Workspace {
                 s.model.name = saved.name;
                 s.review_comments = saved.review_comments;
                 s.pr = saved.pr;
+                s.opened_by = saved.opened_by;
                 s.model.lifecycle = lifecycle::restored(lifecycle, unix_now());
                 if saved.terminal {
                     // Never loaded, so nothing to close in the agent: `claude --resume` takes it
@@ -1465,7 +1466,7 @@ impl Workspace {
                 },
                 review_comments: s.review_comments.clone(),
                 pr: s.pr.clone(),
-                opened_by: None,
+                opened_by: s.opened_by.clone(),
             }
         });
         let unrestored = self.unrestored.iter().cloned();
@@ -11823,6 +11824,42 @@ pub(crate) mod tests {
 
     fn off_screen(id: &str) -> OpenSession {
         saved("fake", id, 99)
+    }
+
+    /// AT-17: a session keeps the id of the session that opened it across a restart.
+    #[gpui_kit::test]
+    fn r06_opener_survives_a_restart(cx: &mut TestAppContext, relaunch: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let child = OpenSession {
+            opened_by: Some("parent".into()),
+            ..off_screen("child")
+        };
+        let state = AppState {
+            open_sessions: vec![off_screen("parent"), child],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        let opener = |workspace: &Entity<Workspace>, id: &str, cx: &mut VisualTestContext| {
+            let session = workspace.read_with(cx, |w, cx| w.session("fake", id, cx).unwrap());
+            session.read_with(cx, |s, _| s.opened_by.clone())
+        };
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
+        launch(&workspace, cx);
+        assert_eq!(opener(&workspace, "child", cx), Some("parent".to_string()));
+        assert_eq!(opener(&workspace, "parent", cx), None);
+
+        let parent = workspace.read_with(cx, |w, cx| w.session("fake", "parent", cx).unwrap());
+        parent.update(cx, |s, cx| s.set_lifecycle(Lifecycle::Done, cx));
+        let kept = AppState::load(&path).open_sessions;
+        let find = |id: &str| kept.iter().find(|s| s.session_id == id).unwrap();
+        assert_eq!(find("child").opened_by, Some("parent".to_string()));
+        assert_eq!(find("parent").opened_by, None);
+
+        let (workspace, cx) = open_at(relaunch, fake_settings(""), Some(path));
+        launch(&workspace, cx);
+        assert_eq!(opener(&workspace, "child", cx), Some("parent".to_string()));
     }
 
     /// LIFE-52: a snoozed session keeps its wake time and snooze moment, a done one stays done,

@@ -366,9 +366,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `workspace::tests::r06_opener_survives_a_restart` (a saved state with `opened_by`; a new workspace restores it on the session) passes
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 36 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `workspace::tests::r06_opener_survives_a_restart` (a saved state with `opened_by`; a new workspace restores it on the session) passes
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 36 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
