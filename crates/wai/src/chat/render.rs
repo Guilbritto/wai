@@ -16,8 +16,8 @@ use wai_settings::Processing;
 
 use super::agents::state_look;
 use super::model::{
-    ChatItem, NoticeKind, Prepare, ScriptAsk, ScriptChoice, ScriptKind, StepState, ToolItem,
-    TurnState, UsageInfo, show_label,
+    ChatItem, NoticeKind, Prepare, ScriptAsk, ScriptChoice, StepState, ToolItem, TurnState,
+    UsageInfo, show_label,
 };
 use super::view::{ChatEvent, ChatSession, Mode};
 use super::{permission, question};
@@ -220,14 +220,6 @@ pub(super) fn boxed_line(cx: &App) -> Div {
         .text_color(aurora::nevoa(cx))
 }
 
-fn script_title(kind: ScriptKind) -> String {
-    let word = match kind {
-        ScriptKind::Setup => "setup",
-        ScriptKind::Archive => "archive",
-    };
-    format!("Run this project's {word} script?")
-}
-
 /// The question before a repository's script runs: what it asks and the three answers.
 fn script_card(k: usize, ask: &ScriptAsk, cx: &mut Context<ChatSession>) -> AnyElement {
     let body = format!(
@@ -299,7 +291,7 @@ fn script_card(k: usize, ask: &ScriptAsk, cx: &mut Context<ChatSession>) -> AnyE
             cx,
         ));
     permission::frame(
-        script_title(ask.kind),
+        ask.kind.title(),
         Some(body.into()),
         Icon::new(gpui_kit::assets::IconName::Terminal),
         cx,
@@ -764,7 +756,7 @@ impl ChatSession {
             }
             ChatItem::Prepare(p) => prepare_group(ix, p, cx),
             ChatItem::ScriptAsk(a) => {
-                let title = script_title(a.kind);
+                let title = a.kind.title();
                 let answer = a.answered.as_deref().unwrap_or_default();
                 permission::closed(("script", ix).into(), &title, answer, cx).into_any_element()
             }

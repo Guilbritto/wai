@@ -2729,7 +2729,7 @@ impl Workspace {
             None => Err(format!("Session {agent} {session} is not hidden")),
             Some(_) if s.read(cx).busy() => Err(format!("Session {agent} {session} is busy")),
             Some(_) => {
-                self.end_session(&s, window, cx);
+                self.archive_session(&s, window, cx);
                 Ok(serde_json::Value::Null)
             }
         }
@@ -4399,17 +4399,138 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if !session.read(cx).busy() {
-            return self.end_session(session, window, cx);
+            return self.archive_session(session, window, cx);
         }
         let session = session.clone();
         self.confirm(
             "This session is still working".into(),
             "Archiving it stops its turn. Archive it anyway?",
             "Archive",
-            move |this, window, cx| this.end_session(&session, window, cx),
+            move |this, window, cx| this.archive_session(&session, window, cx),
             window,
             cx,
         );
+    }
+
+    /// Ends `session` (it leaves at once); as the last open one in its linked worktree, the
+    /// project's `on_archive` runs there in the background, then `remove_on_archive` removes it.
+    pub(crate) fn archive_session(
+        &mut self,
+        session: &Entity<ChatSession>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let head = session.read(cx).head.clone();
+        self.end_session(session, window, cx);
+        let Some(head) = head.filter(|h| h.worktree) else {
+            return;
+        };
+        let used = (self.sessions.iter()).any(|s| {
+            s.read(cx)
+                .head
+                .as_ref()
+                .is_some_and(|h| h.root == head.root)
+        });
+        let Ok(config) = wai_settings::worktree::read(&head.folder) else {
+            return;
+        };
+        if used || (config.on_archive.is_none() && !config.remove_on_archive) {
+            return;
+        }
+        let script =
+            (config.on_archive).filter(|command| self.script_approved(&head.folder, command));
+        self.archive_worktree(head, script, config.remove_on_archive, window, cx);
+    }
+
+    /// Runs `script` in the worktree, then removes it when `remove` and it is clean and inside
+    /// `.worktrees/`. A failed script keeps the worktree and says why.
+    fn archive_worktree(
+        &mut self,
+        head: git::Head,
+        script: Option<String>,
+        remove: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (shell, gh) = (self.shell.clone(), self.gh.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let name = head
+                .root
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            if let Some(command) = script {
+                // A real thread outside the executor: the script may run for minutes.
+                let outcome = smol::unblock({
+                    let head = head.clone();
+                    move || {
+                        crate::worktrees::run_script(
+                            &command,
+                            &head.root,
+                            &head.folder,
+                            shell.as_deref(),
+                            &[],
+                            crate::worktrees::SCRIPT_TIMEOUT,
+                            &std::sync::atomic::AtomicBool::new(false),
+                        )
+                    }
+                })
+                .await;
+                if let crate::worktrees::ScriptOutcome::Failed(text) = outcome {
+                    let first = text.lines().next().unwrap_or_default().to_string();
+                    let title = format!("Archive script failed in {name}");
+                    this.update_in(cx, |_, window, cx| {
+                        let toast = campo::toast::warn(title.clone(), cx).message(first.clone());
+                        window.push_notification(
+                            campo::toast::said(toast, format!("{title}. {first}")),
+                            cx,
+                        );
+                    })
+                    .ok();
+                    return;
+                }
+            }
+            if !remove {
+                return;
+            }
+            let root = head.folder.clone();
+            let removed = cx
+                .background_spawn(async move {
+                    let crate::worktrees::Page::Listed { default, rows, .. } =
+                        crate::worktrees::read_page(&root, gh.as_deref())
+                    else {
+                        return None;
+                    };
+                    let row =
+                        (rows.into_iter()).find(|r| canonical(&r.path) == canonical(&head.root))?;
+                    let inside =
+                        canonical(&row.path).starts_with(canonical(&root.join(".worktrees")));
+                    if row.main || row.uncommitted > 0 || !inside {
+                        return None;
+                    }
+                    Some((
+                        row.path.clone(),
+                        crate::worktrees::remove(&root, &row, &default),
+                    ))
+                })
+                .await;
+            let Some((path, result)) = removed else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(()) => this.drop_record(&path, cx),
+                    Err(e) => {
+                        let first = e.lines().next().unwrap_or_default().to_string();
+                        let toast = campo::toast::fail(format!("Could not delete {name}"), cx)
+                            .message(first);
+                        window.push_notification(toast, cx);
+                    }
+                }
+                this.read_worktrees(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// `/clear`: a draft of the same agent and folder takes the session's pane and the session
@@ -12834,5 +12955,212 @@ pub(crate) mod tests {
         );
         let main = workspace.read_with(cx, |w, _| w.main_checkout());
         assert!(!workspace.read_with(cx, |w, _| w.script_approved(&main, "make")));
+    }
+
+    /// A session in the linked worktree `.worktrees/dock-dark` of a throwaway repository whose
+    /// project file holds `config` (a `[worktree]` table): (workspace, session, main, worktree).
+    #[cfg(unix)]
+    fn archiving_in<'a>(
+        cx: &'a mut TestAppContext,
+        config: &str,
+        tmp: &Path,
+    ) -> (
+        Entity<Workspace>,
+        Entity<ChatSession>,
+        PathBuf,
+        PathBuf,
+        &'a mut VisualTestContext,
+    ) {
+        use crate::git::tests::{git, repo_with};
+        cx.executor().allow_parking();
+        let main = repo_with(&tmp.join("repo"), &[]);
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                ".worktrees/dock-dark",
+                "-b",
+                "wai/dock-dark",
+            ],
+        );
+        std::fs::create_dir_all(main.join(".wai")).unwrap();
+        std::fs::write(main.join(".wai/settings.toml"), config).unwrap();
+        let wt = wai_settings::canonical(&main.join(".worktrees/dock-dark"));
+        let state = tmp.join("state.json");
+        AppState::default().save(&state).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(state));
+        let command = fake_settings("").agents["fake"].command.clone();
+        std::fs::write(
+            tmp.join("settings.toml"),
+            format!("default_agent = \"fake\"\n[agents.fake]\ncommand = \'\'\'{command}\'\'\'\n"),
+        )
+        .unwrap();
+        workspace.update(cx, |w, _| w.user_dir = tmp.to_path_buf());
+        let folder = wt.clone();
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.set_project(folder, window, cx)));
+        let session = start_now(&workspace, cx);
+        wait_until(cx, "the session's repository", |cx| {
+            session.read_with(cx, |s, _| s.head.is_some())
+        });
+        let main = session.read_with(cx, |s, _| s.head.as_ref().unwrap().folder.clone());
+        (workspace, session, main, wt, cx)
+    }
+
+    #[cfg(unix)]
+    fn approve_in(
+        workspace: &Entity<Workspace>,
+        main: &Path,
+        command: &str,
+        cx: &mut VisualTestContext,
+    ) {
+        workspace.update(cx, |w, cx| w.approve_script(main, command, cx));
+    }
+
+    #[cfg(unix)]
+    fn close_in(
+        workspace: &Entity<Workspace>,
+        session: &Entity<ChatSession>,
+        cx: &mut VisualTestContext,
+    ) {
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.close_session(session, window, cx)));
+    }
+
+    /// Lets background work that should not happen have its chance to.
+    #[cfg(unix)]
+    fn idle(cx: &mut VisualTestContext) {
+        for _ in 0..15 {
+            std::thread::sleep(Duration::from_millis(20));
+            cx.executor().advance_clock(Duration::from_millis(20));
+            cx.run_until_parked();
+        }
+    }
+
+    #[cfg(unix)]
+    const ARCHIVE: &str =
+        "[worktree]\non_archive = \"touch \\\"$WAI_ROOT_PATH/ran\\\"\"\nremove_on_archive = true\n";
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_archive_runs_the_script_then_removes(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (workspace, session, main, wt, cx) = archiving_in(cx, ARCHIVE, tmp.path());
+        workspace.update(cx, |w, cx| {
+            w.record_worktree(
+                wt.clone(),
+                wai_settings::WorktreeRecord {
+                    from: "main".into(),
+                    copied: None,
+                    setup: None,
+                },
+                cx,
+            );
+        });
+        approve_in(&workspace, &main, "touch \"$WAI_ROOT_PATH/ran\"", cx);
+        close_in(&workspace, &session, cx);
+        wait_until(cx, "the worktree to go", |_| !wt.exists());
+        assert!(main.join("ran").exists());
+        wait_until(cx, "the record to go", |cx| {
+            workspace.read_with(cx, |w, _| w.worktree_records.is_empty())
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_archive_waits_for_the_last_session(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (workspace, first, main, wt, cx) = archiving_in(cx, ARCHIVE, tmp.path());
+        let second = start_now(&workspace, cx);
+        wait_until(cx, "the second repository", |cx| {
+            second.read_with(cx, |s, _| s.head.is_some())
+        });
+        approve_in(&workspace, &main, "touch \"$WAI_ROOT_PATH/ran\"", cx);
+        close_in(&workspace, &first, cx);
+        idle(cx);
+        assert!(wt.exists() && !main.join("ran").exists());
+        close_in(&workspace, &second, cx);
+        wait_until(cx, "the worktree to go", |_| !wt.exists());
+        assert!(main.join("ran").exists());
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_clear_runs_no_script(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (workspace, session, main, wt, cx) = archiving_in(cx, ARCHIVE, tmp.path());
+        approve_in(&workspace, &main, "touch \"$WAI_ROOT_PATH/ran\"", cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.clear_session(&session, window, cx)));
+        idle(cx);
+        assert!(wt.exists() && !main.join("ran").exists());
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_archive_leaves_at_once_and_runs_in_the_background(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let slow = "sleep 1; touch \"$WAI_ROOT_PATH/ran\"";
+        let config = format!("[worktree]\non_archive = '{slow}'\nremove_on_archive = true\n");
+        let (workspace, session, main, wt, cx) = archiving_in(cx, &config, tmp.path());
+        approve_in(&workspace, &main, slow, cx);
+        close_in(&workspace, &session, cx);
+        assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
+        assert!(!main.join("ran").exists() && wt.exists());
+        wait_until(cx, "the script", |_| main.join("ran").exists());
+        wait_until(cx, "the worktree to go", |_| !wt.exists());
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_failed_archive_script_shows_a_toast_and_keeps(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = "[worktree]\non_archive = \"exit 3\"\nremove_on_archive = true\n";
+        let (workspace, session, main, wt, cx) = archiving_in(cx, config, tmp.path());
+        approve_in(&workspace, &main, "exit 3", cx);
+        close_in(&workspace, &session, cx);
+        wait_until(cx, "the toast", |cx| label("toast-words", cx).is_some());
+        let said = label("toast-words", cx).unwrap();
+        assert!(
+            said.contains("Archive script failed in dock-dark"),
+            "{said}"
+        );
+        assert!(said.contains("Exited with code 3"), "{said}");
+        idle(cx);
+        assert!(wt.exists());
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_archive_keeps_a_dirty_or_outside_worktree(cx: &mut TestAppContext) {
+        use crate::git::tests::git;
+        let tmp = tempfile::tempdir().unwrap();
+        let config = "[worktree]\nremove_on_archive = true\n";
+        let (workspace, session, main, wt, cx) = archiving_in(cx, config, tmp.path());
+        // Uncommitted work stays.
+        std::fs::write(wt.join("wip.txt"), "x").unwrap();
+        close_in(&workspace, &session, cx);
+        idle(cx);
+        assert!(wt.exists());
+        // So does a worktree outside `.worktrees/`.
+        let outside = tmp.path().join("outside");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                outside.to_str().unwrap(),
+                "-b",
+                "wai/outside",
+            ],
+        );
+        let outside = wai_settings::canonical(&outside);
+        let folder = outside.clone();
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.set_project(folder, window, cx)));
+        let second = start_now(&workspace, cx);
+        wait_until(cx, "the repository", |cx| {
+            second.read_with(cx, |s, _| s.head.is_some())
+        });
+        close_in(&workspace, &second, cx);
+        idle(cx);
+        assert!(outside.exists());
     }
 }

@@ -108,8 +108,18 @@ pub struct Prepare {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ScriptKind {
     Setup,
-    #[allow(dead_code)] // ponytail: no caller until archive scripts land (Phase 5); drop then
     Archive,
+}
+
+impl ScriptKind {
+    /// The question before the script runs.
+    pub(crate) fn title(self) -> String {
+        let word = match self {
+            ScriptKind::Setup => "setup",
+            ScriptKind::Archive => "archive",
+        };
+        format!("Run this project's {word} script?")
+    }
 }
 
 /// What the user picked on a script card.

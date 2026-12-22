@@ -293,6 +293,17 @@ pub(crate) mod toast {
         }
     }
 
+    /// `toast` with its words readable by a screen reader and by tests, as one label.
+    pub(crate) fn said(toast: Notification, words: String) -> Notification {
+        toast.content(move |_, _, _| {
+            div()
+                .id("toast-words")
+                .aria_label(words.clone())
+                .test_support()
+                .into_any_element()
+        })
+    }
+
     /// A session needs the user.
     pub(crate) fn needs_you(title: impl Into<SharedString>, cx: &App) -> Notification {
         make(Lucide::CircleAlert, Palette::global(cx).brasa, title)

@@ -733,9 +733,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `workspace::tests::wt_archive_runs_the_script_then_removes`, `wt_archive_waits_for_the_last_session`, `wt_clear_runs_no_script`, `wt_archive_leaves_at_once_and_runs_in_the_background` (the row is gone before the script's `sleep` ends), `wt_failed_archive_script_shows_a_toast_and_keeps` and `wt_archive_keeps_a_dirty_or_outside_worktree` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 102 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `workspace::tests::wt_archive_runs_the_script_then_removes`, `wt_archive_waits_for_the_last_session`, `wt_clear_runs_no_script`, `wt_archive_leaves_at_once_and_runs_in_the_background` (the row is gone before the script's `sleep` ends), `wt_failed_archive_script_shows_a_toast_and_keeps` and `wt_archive_keeps_a_dirty_or_outside_worktree` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 102 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
