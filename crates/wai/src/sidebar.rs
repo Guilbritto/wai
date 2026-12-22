@@ -28,6 +28,7 @@ use crate::app::{FilterSessions, NewSession, ToggleAgents, ToggleDone, ToggleSid
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::bars::{HideEntry, hide_menu};
+use crate::chat::model::ScriptKind;
 use crate::chat::{ChatItem, ChatModel, ChatSession, DraftView, TurnState};
 use crate::ext_host::PanelIcon;
 use crate::lifecycle::{Lifecycle, Preset, preset_until};
@@ -134,6 +135,8 @@ pub(crate) enum Detail {
         text: String,
     },
     Finished(usize),
+    /// A new worktree's setup script waits for the user's yes.
+    Setup,
     PlanWritten,
     MarkedDone,
     Until(String),
@@ -176,7 +179,12 @@ pub(crate) fn detail(m: &ChatModel, files: usize) -> Detail {
                 ChatItem::Question { request, .. } => Some(request),
                 _ => None,
             });
+            let setup = m
+                .waiting
+                .iter()
+                .any(|i| matches!(i, ChatItem::ScriptAsk(a) if a.kind == ScriptKind::Setup));
             match (permission, question) {
+                _ if setup => Detail::Setup,
                 (Some(request), _) => {
                     let who = who(&request.subagent);
                     let files = m.items.iter().rev().find_map(|item| match item {
@@ -253,6 +261,7 @@ pub(crate) fn words(detail: &Detail) -> String {
         Detail::Finished(0) => "Finished".into(),
         Detail::Finished(1) => "Finished, 1 file changed".into(),
         Detail::Finished(n) => format!("Finished, {n} files changed"),
+        Detail::Setup => "Waiting to run setup".into(),
         Detail::PlanWritten => "Plan written".into(),
         Detail::MarkedDone => "Marked as done".into(),
         Detail::Until(text) | Detail::Pr(text) => text.clone(),
@@ -985,7 +994,14 @@ impl Workspace {
             Lifecycle::Snoozed { until, .. } => until,
             _ => i64::MAX,
         });
-        let mut matched = !drafts.is_empty() || by_state.iter().any(|rows| !rows.is_empty());
+        // A starting draft that waits on a question sits in Needs You, like a session.
+        let (asking, drafts): (Vec<_>, Vec<_>) = drafts.into_iter().partition(|(_, draft)| {
+            (draft.read(cx).starting.as_ref())
+                .is_some_and(|chat| *chat.read(cx).status() == TurnState::NeedsYou)
+        });
+        let mut matched = !asking.is_empty()
+            || !drafts.is_empty()
+            || by_state.iter().any(|rows| !rows.is_empty());
         let mut ungrouped: Vec<AnyElement> = Vec::new();
         let states = [
             ("needs", "sec-needs", "Needs You"),
@@ -995,14 +1011,17 @@ impl Workspace {
             ("done", "sec-done", "Done"),
         ];
         for (sessions, (key, id, label)) in by_state.iter().zip(states) {
-            if !sessions.is_empty() {
+            let asking = if key == "needs" { &asking[..] } else { &[] };
+            if !sessions.is_empty() || !asking.is_empty() {
                 let rows = || {
-                    (sessions.iter())
-                        .map(|(ix, s)| self.open_row(*ix, s, false, cx).into_any_element())
-                        .collect()
+                    let open = (sessions.iter())
+                        .map(|(ix, s)| self.open_row(*ix, s, false, cx).into_any_element());
+                    let waiting = (asking.iter())
+                        .map(|(ix, d)| self.draft_row(*ix, d, cx).into_any_element());
+                    open.chain(waiting).collect()
                 };
-                let first = ungrouped.is_empty();
-                ungrouped.push(self.section(key, id, label, Some(sessions.len()), rows, first, cx));
+                let (count, first) = (sessions.len() + asking.len(), ungrouped.is_empty());
+                ungrouped.push(self.section(key, id, label, Some(count), rows, first, cx));
             }
         }
         if !drafts.is_empty() {
@@ -5462,5 +5481,41 @@ pub(crate) mod tests {
         });
         cx.run_until_parked();
         assert_eq!(label("sessions-badge", cx).as_deref(), Some("2"));
+    }
+
+    /// A starting draft that waits for the setup script's yes reads "Waiting to run setup" in
+    /// Needs You, not in Drafts.
+    #[gpui_kit::test]
+    fn wt_waiting_setup_row_is_in_needs_you(cx: &mut TestAppContext) {
+        use crate::chat::model::{ScriptAsk, ScriptKind};
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let tmp = tempfile::tempdir().unwrap();
+        let (settings, gate) = crate::workspace::tests::gated("", tmp.path());
+        let (workspace, cx) = open(cx, settings);
+        cx.simulate_keystrokes("secondary-n");
+        cx.simulate_input("build it");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(label("sec-drafts", cx).as_deref(), Some("Drafts 1"));
+        let chat = workspace.read_with(cx, |w, cx| w.drafts[0].read(cx).starting.clone().unwrap());
+        let (tx, _rx) = smol::channel::bounded(1);
+        let ask = ScriptAsk {
+            kind: ScriptKind::Setup,
+            agent: "Claude".into(),
+            command: "pnpm install".into(),
+            block: String::new(),
+            answered: None,
+        };
+        chat.update(cx, |c, cx| c.ask_script(ask, tx, cx));
+        assert_eq!(label("sec-needs", cx).as_deref(), Some("Needs You 1"));
+        assert!(label("sec-drafts", cx).is_none());
+        assert_eq!(
+            label(("draft-detail", 0usize), cx).as_deref(),
+            Some("Waiting to run setup")
+        );
+        assert_eq!(
+            words(&detail(&chat.read_with(cx, |c, _| c.model.clone()), 0)),
+            "Waiting to run setup"
+        );
+        std::fs::write(&gate, "").unwrap();
     }
 }

@@ -652,9 +652,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `sidebar::tests::wt_waiting_setup_row_is_in_needs_you` passes and `inbox_row_status_follows_the_ladder` passes unchanged
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ sidebar::`
-- [ ] Test count: 78 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `sidebar::tests::wt_waiting_setup_row_is_in_needs_you` passes and `inbox_row_status_follows_the_ladder` passes unchanged
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ sidebar::`
+- [x] Test count: 78 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
