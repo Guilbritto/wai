@@ -206,9 +206,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_sessions_get_the_wai_server_when_on` (with `--echo-mcp`: a session started from a draft, one an extension starts, one restored and loaded, and a fork each answer a list holding `wai=`; the env holds the address and the token, the args do not) and `r06_no_wai_server_when_off` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 12 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_sessions_get_the_wai_server_when_on` (with `--echo-mcp`: a session started from a draft, one an extension starts, one restored and loaded, and a fork each answer a list holding `wai=`; the env holds the address and the token, the args do not) and `r06_no_wai_server_when_off` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 12 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -762,7 +762,7 @@ Proof: `grep -q "### Nested session row" docs/design-system.md && grep -q "(leve
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** AT-43 (my call, found by B1): a project's `.wai/settings.toml` cannot set `agent_tools`, as it cannot set `browser` (R15: a cloned repository must not choose what wai runs)
-**Dispatched:** B1 (Phase 1, T1-T5) batch worker, 2026-12-22, from 0eb64cd
+**Dispatched:** B1 (Phase 1, T1-T5) batch worker, 2026-12-22, from 0eb64cd, returned (ac13eb9..27f1b16); B2 (Phase 2, T6-T10) batch worker, 2026-12-22, from 9b6fbb5
 **Walked:** none
 
 ---

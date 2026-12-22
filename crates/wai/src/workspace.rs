@@ -958,6 +958,11 @@ impl Workspace {
         {
             cx.global_mut::<crate::links::Links>().on = new.browser.open_links;
         }
+        if let Some(tools) = cx.try_global::<crate::agent_tools::AgentTools>()
+            && tools.on != new.agent_tools
+        {
+            cx.global_mut::<crate::agent_tools::AgentTools>().on = new.agent_tools;
+        }
         self.settings = new;
         let values = self.settings.extensions.settings.clone();
         self.ext_host
@@ -2321,6 +2326,7 @@ impl Workspace {
         let mut mcp = self.registry.read(cx).mcp_servers();
         let token = crate::browser::token();
         crate::browser::with_browser(&mut mcp, &token, cx);
+        crate::agent_tools::with_tools(&mut mcp, &token, cx);
         let title = title.map(|t| format!("{t} (fork)"));
         let long = self.long_context.contains(&id);
         cx.spawn_in(window, async move |this, cx| {
@@ -2943,6 +2949,7 @@ impl Workspace {
         }
         let token = crate::browser::token();
         crate::browser::with_browser(&mut mcp, &token, cx);
+        crate::agent_tools::with_tools(&mut mcp, &token, cx);
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         if let Some(ix) = ix {

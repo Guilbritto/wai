@@ -242,6 +242,7 @@ pub fn run(
                     w.show_load_notices(notices, window, cx);
                     // Before any agent or terminal: they take the links' `BROWSER` at spawn.
                     w.serve_links(window, cx);
+                    w.serve_agent_tools(window, cx);
                     if w.settings_error.is_none() {
                         w.start_agent(cx);
                     }

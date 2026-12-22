@@ -3,15 +3,17 @@
 //! this binary run as `wai --agent-tools` (the relay); the relay hands each call to the running
 //! wai over loopback.
 
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
+use gpui_kit::{App, Context, Global, Window};
 use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender};
+use wai_agent::McpServer;
+
+use crate::workspace::Workspace;
 
 /// `<addr>/<token>` of the wai that started the session: where the relay sends its calls.
 const VAR: &str = "WAI_AGENT_TOOLS";
@@ -278,9 +280,80 @@ fn relay_with(stdin: impl io::BufRead, stdout: impl io::Write + Send, var: Optio
     });
 }
 
+/// The running wai's tool server, set by `Workspace::serve_agent_tools`.
+pub(crate) struct AgentTools {
+    /// `127.0.0.1:<port>`.
+    addr: String,
+    /// Settings › AI › Tools for Agents.
+    pub on: bool,
+}
+
+impl Global for AgentTools {}
+
+/// Adds the session's `wai` server while the switch is on. The token stays out of the arguments.
+pub(crate) fn with_tools(mcp: &mut Vec<McpServer>, token: &str, cx: &App) {
+    let Some(tools) = cx.try_global::<AgentTools>().filter(|t| t.on) else {
+        return;
+    };
+    let Ok(command) = std::env::current_exe() else {
+        return;
+    };
+    mcp.push(McpServer {
+        name: "wai".into(),
+        command,
+        args: vec!["--agent-tools".into()],
+        env: vec![(VAR.into(), format!("{}/{token}", tools.addr))],
+    });
+}
+
+impl Workspace {
+    /// Starts the server the sessions' `wai` relays reach, before any session starts.
+    pub fn serve_agent_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (addr, calls) = match serve() {
+            Ok(served) => served,
+            Err(e) => return eprintln!("wai: sessions cannot reach wai's tools: {e}"),
+        };
+        cx.set_global(AgentTools {
+            addr,
+            on: self.settings.agent_tools,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(call) = calls.recv().await {
+                let handled =
+                    this.update_in(cx, |this, window, cx| this.agent_tool(call, window, cx));
+                if handled.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// One call from a session, answered on its `reply`.
+    pub(crate) fn agent_tool(&mut self, call: Call, _window: &mut Window, _cx: &mut Context<Self>) {
+        call.reply.try_send(Err("Unknown tool.".into())).ok();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    use crate::chat::ChatSession;
+    #[cfg(unix)]
+    use crate::workspace::Workspace;
+    #[cfg(unix)]
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    #[cfg(unix)]
+    use wai_settings::AppState;
+
+    #[cfg(unix)]
+    use crate::chat::{ChatItem, TurnState};
+    #[cfg(unix)]
+    use crate::workspace::tests::{
+        fake_settings, launch, open, open_at, saved, start_now, wait_until,
+    };
 
     fn reply(line: &str) -> Value {
         match answer(line) {
@@ -496,5 +569,156 @@ mod tests {
             replies[0]["result"]["content"][0]["text"],
             "wai is not running."
         );
+    }
+
+    /// A workspace serving the tools, the switch `on` or off.
+    #[cfg(unix)]
+    fn serving<'a>(
+        flags: &str,
+        on: bool,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let mut settings = fake_settings(flags);
+        settings.agent_tools = on;
+        let (workspace, cx) = open(cx, settings);
+        serve_tools(&workspace, cx);
+        (workspace, cx)
+    }
+
+    #[cfg(unix)]
+    fn serve_tools(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.serve_agent_tools(window, cx)));
+    }
+
+    #[cfg(unix)]
+    fn token_of(session: &Entity<ChatSession>, cx: &mut VisualTestContext) -> String {
+        session.read_with(cx, |s, _| s.browser_token.clone())
+    }
+
+    /// Prompts `session` and waits for the agent's answer to it.
+    #[cfg(unix)]
+    fn reply_to(session: &Entity<ChatSession>, text: &str, cx: &mut VisualTestContext) -> String {
+        assert!(session.update(cx, |s, cx| s.send_settled(text, cx)));
+        let last = |cx: &mut VisualTestContext| {
+            session.read_with(cx, |s, _| match (&s.model.state, s.model.items.last()) {
+                (TurnState::Idle, Some(ChatItem::Agent { text })) => Some(text.clone()),
+                _ => None,
+            })
+        };
+        wait_until(cx, "the answer", |cx| last(cx).is_some());
+        last(cx).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn wai_list() -> String {
+        format!("mcp:wai={}", std::env::current_exe().unwrap().display())
+    }
+
+    /// A draft's start, an extension's start, a restored session once loaded and a fork each hand
+    /// the agent the server; its address and token are in the environment, not the arguments.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_sessions_get_the_wai_server_when_on(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.json");
+        let state = AppState {
+            open_sessions: vec![saved("fake", "abc", 0)],
+            ..AppState::default()
+        };
+        state.save(&path).unwrap();
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let mut settings = fake_settings("--echo-mcp");
+        settings.agent_tools = true;
+        let (workspace, cx) = open_at(cx, settings, Some(path));
+        serve_tools(&workspace, cx);
+        launch(&workspace, cx);
+
+        cx.simulate_keystrokes("secondary-n");
+        cx.simulate_input("hi");
+        cx.simulate_keystrokes("enter");
+        wait_until(cx, "the draft's session", |cx| {
+            workspace.read_with(cx, |w, _| w.sessions.len() == 2)
+        });
+        let drafted = workspace.read_with(cx, |w, _| w.sessions[1].clone());
+        wait_until(cx, "its answer", |cx| {
+            drafted.read_with(cx, |s, _| {
+                matches!(s.model.items.last(), Some(ChatItem::Agent { .. }))
+            })
+        });
+        let answer = drafted.read_with(cx, |s, _| s.model.items.last().cloned());
+        assert_eq!(answer, Some(ChatItem::Agent { text: wai_list() }));
+
+        let restored = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        wait_until(cx, "the replay", |cx| {
+            restored.read_with(cx, |s, _| {
+                s.model.state == TurnState::Idle && !s.model.items.is_empty()
+            })
+        });
+        assert_eq!(reply_to(&restored, "again", cx), wai_list());
+
+        let ext = wai_ext::ExtId::new("opener").unwrap();
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.start_session(
+                    "fake".into(),
+                    None,
+                    false,
+                    Some((ext, None, true)),
+                    window,
+                    cx,
+                )
+            })
+        });
+        wait_until(cx, "the extension's session", |cx| {
+            workspace.read_with(cx, |w, _| w.sessions.len() == 3)
+        });
+        let by_ext = workspace.read_with(cx, |w, _| w.sessions[2].clone());
+        assert_eq!(reply_to(&by_ext, "hi", cx), wai_list());
+
+        let (id, cwd) = drafted.read_with(cx, |s, _| (s.id.clone(), s.cwd.clone()));
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.fork("fake".into(), id, None, cwd, window, cx))
+        });
+        wait_until(cx, "the fork", |cx| {
+            workspace.read_with(cx, |w, _| w.sessions.len() == 4)
+        });
+        let fork = workspace.read_with(cx, |w, _| w.sessions[3].clone());
+        wait_until(cx, "the fork's replay", |cx| {
+            fork.read_with(cx, |s, _| {
+                s.model.state == TurnState::Idle && !s.model.items.is_empty()
+            })
+        });
+        assert_eq!(reply_to(&fork, "hi", cx), wai_list());
+
+        let token = token_of(&drafted, cx);
+        let (servers, addr) = cx.update(|_, cx| {
+            let mut servers = Vec::new();
+            with_tools(&mut servers, &token, cx);
+            (servers, cx.global::<AgentTools>().addr.clone())
+        });
+        let [server] = servers.as_slice() else {
+            panic!("one server: {servers:?}")
+        };
+        assert_eq!(server.args, ["--agent-tools"]);
+        assert_eq!(
+            server.env,
+            [("WAI_AGENT_TOOLS".to_string(), format!("{addr}/{token}"))]
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_no_wai_server_when_off(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("--echo-mcp", false, cx);
+        let session = start_now(&workspace, cx);
+        assert_eq!(reply_to(&session, "hi", cx), "mcp:");
+        let token = token_of(&session, cx);
+        let servers = cx.update(|_, cx| {
+            let mut servers = Vec::new();
+            with_tools(&mut servers, &token, cx);
+            servers
+        });
+        assert!(servers.is_empty(), "{servers:?}");
     }
 }

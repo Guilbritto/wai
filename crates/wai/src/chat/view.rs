@@ -872,6 +872,7 @@ impl ChatSession {
             .map(|r| r.read(cx).mcp_servers())
             .unwrap_or_default();
         crate::browser::with_browser(&mut mcp, &self.browser_token, cx);
+        crate::agent_tools::with_tools(&mut mcp, &self.browser_token, cx);
         let dir = crate::workspace::mcp_config_dir();
         let config = (!mcp.is_empty())
             .then(|| crate::workspace::write_mcp_config(&dir, &self.id, &mcp))
@@ -1461,6 +1462,7 @@ impl ChatSession {
             return;
         };
         crate::browser::with_browser(&mut mcp, &self.browser_token, cx);
+        crate::agent_tools::with_tools(&mut mcp, &self.browser_token, cx);
         self.handle = handle.clone();
         self.bound = next_binding();
         cx.emit(ChatEvent::Bound);

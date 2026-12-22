@@ -200,7 +200,9 @@ impl Workspace {
                 cx,
             )
         });
-        crate::browser::with_browser(&mut mcp, &chat.read(cx).browser_token, cx);
+        let token = chat.read(cx).browser_token.clone();
+        crate::browser::with_browser(&mut mcp, &token, cx);
+        crate::agent_tools::with_tools(&mut mcp, &token, cx);
         let weak = draft.downgrade();
         // Esc or Stop ends a running setup script.
         let cancel = Arc::new(AtomicBool::new(false));
