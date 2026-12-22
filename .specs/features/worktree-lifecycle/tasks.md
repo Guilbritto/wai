@@ -793,8 +793,8 @@ T35 → T36
 
 **Done when**:
 
-- [ ] The C86 `grep` proof passes
-- [ ] `**Build**` line passes
+- [x] The C86 `grep` proof passes
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build
