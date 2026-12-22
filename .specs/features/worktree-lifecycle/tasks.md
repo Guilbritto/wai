@@ -1021,7 +1021,7 @@ Proof: run wai | worktrees::tests::wt_script_timeout_fails ... ok
 Proof: run wai | start::tests::wt_failed_setup_shows_its_output_and_the_agent_starts ... ok
 
 **C61** - A script past its deadline fails, and 10 minutes read "Timed out after 10m" (WT-43, AC 13)
-Proof: run wai | proc::tests::wt_timed_out_reads_minutes ... ok
+Proof: run wai | worktrees::tests::wt_script_timeout_is_ten_minutes ... ok
 
 **C62** - The agent starts and its first message goes only after the setup ends (WT-44, AC 14)
 Proof: run wai | start::tests::wt_agent_starts_after_the_setup ... ok

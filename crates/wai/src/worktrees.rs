@@ -905,8 +905,21 @@ pub(crate) mod tests {
             panic!("{out:?}");
         };
         let lines: Vec<_> = text.lines().collect();
-        assert!(lines[0].starts_with("Timed out after "), "{text}");
+        assert_eq!(lines[0], "Timed out after 0m", "{text}");
         assert_eq!(lines[1..], ["building", "broken"], "{text}");
+    }
+
+    #[test]
+    fn wt_script_timeout_is_ten_minutes() {
+        assert_eq!(SCRIPT_TIMEOUT, Duration::from_secs(600));
+        assert_eq!(
+            failure_text(Failure::Timeout(SCRIPT_TIMEOUT), ""),
+            "Timed out after 10m"
+        );
+        assert_eq!(
+            failure_text(Failure::Timeout(SCRIPT_TIMEOUT), "last\n"),
+            "Timed out after 10m\nlast"
+        );
     }
 
     #[cfg(unix)]
