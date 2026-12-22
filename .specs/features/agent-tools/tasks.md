@@ -445,9 +445,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_open_session_in_a_new_worktree` (a new worktree of the caller's repo; with a project `setup` the child waits on the approval card), `r06_worktree_outside_git_is_refused`, `r06_fifth_level_is_refused`, `r06_closed_opener_frees_a_level`, `r06_child_requests_reach_the_user` (`--ask-permission`: the child needs you and its card shows when it is shown) and `r06_switch_off_while_a_child_starts` (the child starts; its own call is refused) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 49 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_open_session_in_a_new_worktree` (a new worktree of the caller's repo; with a project `setup` the child waits on the approval card), `r06_worktree_outside_git_is_refused`, `r06_fifth_level_is_refused`, `r06_closed_opener_frees_a_level`, `r06_child_requests_reach_the_user` (`--ask-permission`: the child needs you and its card shows when it is shown) and `r06_switch_off_while_a_child_starts` (the child starts; its own call is refused) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 49 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

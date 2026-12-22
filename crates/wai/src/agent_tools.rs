@@ -497,10 +497,12 @@ impl Workspace {
         let (mut above, mut at) = (0, caller.clone());
         while let Some(opener) = at.read(cx).opened_by.clone() {
             let found = self.sessions.iter().find(|s| s.read(cx).id == opener);
-            match found {
-                Some(found) if above < 3 => (above, at) = (above + 1, found.clone()),
-                Some(_) => return Err(DEPTH.into()),
-                None => break,
+            let Some(found) = found else {
+                break;
+            };
+            (above, at) = (above + 1, found.clone());
+            if above == 3 {
+                return Err(DEPTH.into());
             }
         }
         let (agent, folder, mode) = {
@@ -689,11 +691,15 @@ mod tests {
     use wai_settings::AppState;
 
     #[cfg(unix)]
+    use crate::chat::model::ScriptChoice;
+    #[cfg(unix)]
     use crate::chat::{ChatItem, TurnState};
     #[cfg(unix)]
     use crate::workspace::tests::{
         fake_settings, launch, open, open_at, saved, start_now, wait_until,
     };
+    #[cfg(unix)]
+    use gpui_kit::test::TestWindowExt as _;
 
     fn reply(line: &str) -> Value {
         match answer(line) {
@@ -1062,7 +1068,23 @@ mod tests {
         assert!(servers.is_empty(), "{servers:?}");
     }
 
-    /// A tool call the app's way: over the real server, from a thread, as the relay does.
+    /// A tool call the app's way: over the real server, from a thread, as the relay does. The
+    /// answer comes on the channel.
+    #[cfg(unix)]
+    fn tool_later(
+        token: &str,
+        name: &str,
+        args: Value,
+        cx: &mut VisualTestContext,
+    ) -> std::sync::mpsc::Receiver<Result<Value, String>> {
+        let addr = cx.update(|_, cx| cx.global::<AgentTools>().addr.clone());
+        let (at, owned) = (format!("{addr}/{token}"), name.to_string());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(call(&at, &owned, args)).ok());
+        rx
+    }
+
+    /// A tool call the app's way, waited for.
     #[cfg(unix)]
     pub(crate) fn tool(
         _workspace: &Entity<Workspace>,
@@ -1071,10 +1093,7 @@ mod tests {
         args: Value,
         cx: &mut VisualTestContext,
     ) -> Result<Value, String> {
-        let addr = cx.update(|_, cx| cx.global::<AgentTools>().addr.clone());
-        let (at, owned) = (format!("{addr}/{token}"), name.to_string());
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || tx.send(call(&at, &owned, args)).ok());
+        let rx = tool_later(token, name, args, cx);
         let mut answer = None;
         wait_until(cx, name, |_| {
             answer = answer.take().or(rx.try_recv().ok());
@@ -1969,5 +1988,280 @@ mod tests {
             assert_eq!(w.sessions.len(), 1);
         });
         assert!(prompts(&file).is_empty());
+    }
+
+    #[cfg(unix)]
+    fn child_of(
+        workspace: &Entity<Workspace>,
+        id: &str,
+        cx: &mut VisualTestContext,
+    ) -> Entity<ChatSession> {
+        workspace.read_with(cx, |w, cx| {
+            (w.sessions.iter())
+                .find(|c| c.read(cx).id == id)
+                .cloned()
+                .expect("the child")
+        })
+    }
+
+    #[cfg(unix)]
+    fn git_in(dir: &std::path::Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_open_session_in_a_new_worktree(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::git::tests::repo_with(&dir.path().join("r"), &[]);
+        std::fs::create_dir_all(root.join(".wai")).unwrap();
+        std::fs::write(
+            root.join(".wai/settings.toml"),
+            "[worktree]\nsetup = \"touch ready\"\n",
+        )
+        .unwrap();
+        git_in(&root, &["add", "-A"]);
+        git_in(&root, &["commit", "-m", "config"]);
+        let (workspace, cx) = serving("", true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        caller.update(cx, |s, _| s.cwd = root.clone());
+
+        let answer = tool_later(
+            &token,
+            "open_session",
+            json!({"prompt": "build it", "worktree": true}),
+            cx,
+        );
+        let starting = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| {
+                w.drafts.iter().find_map(|d| d.read(cx).starting.clone())
+            })
+        };
+        wait_until(cx, "the approval card", |cx| {
+            starting(cx).is_some_and(|chat| {
+                chat.read_with(cx, |c, _| {
+                    c.model
+                        .waiting
+                        .iter()
+                        .any(|i| matches!(i, ChatItem::ScriptAsk(_)))
+                })
+            })
+        });
+        assert!(answer.try_recv().is_err(), "the child waits for you");
+        assert!(
+            !root
+                .join(".worktrees")
+                .read_dir()
+                .unwrap()
+                .any(|e| { e.unwrap().path().join("ready").exists() })
+        );
+
+        let chat = starting(cx).unwrap();
+        chat.update(cx, |c, cx| c.answer_script(ScriptChoice::RunOnce, cx));
+        let mut got = None;
+        wait_until(cx, "the answer", |_| {
+            got = got.take().or(answer.try_recv().ok());
+            got.is_some()
+        });
+        let id = opened_id(got.unwrap());
+        let list = tool(&workspace, &token, "list_sessions", json!({}), cx).unwrap();
+        let folder = listed(&list, &id)["folder"].as_str().unwrap().to_string();
+        let worktrees = root.join(".worktrees");
+        assert!(
+            std::path::Path::new(&folder).starts_with(&worktrees),
+            "{folder} is not under {worktrees:?}"
+        );
+        assert!(std::path::Path::new(&folder).join("ready").exists());
+        workspace.read_with(cx, |w, _| assert!(w.drafts.is_empty()));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_worktree_outside_git_is_refused(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (workspace, cx) = serving("", true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        caller.update(cx, |s, _| s.cwd = dir.path().to_path_buf());
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "open_session",
+            json!({"prompt": "go", "worktree": true}),
+            cx,
+        );
+        assert_eq!(
+            answer,
+            Err("This session's folder is not in a Git repository.".to_string())
+        );
+        workspace.read_with(cx, |w, _| {
+            assert!(w.drafts.is_empty());
+            assert_eq!(w.sessions.len(), 1);
+        });
+    }
+
+    /// Opens a child of `opener` and waits until its first turn ended.
+    #[cfg(unix)]
+    fn open_child(
+        workspace: &Entity<Workspace>,
+        opener: &Entity<ChatSession>,
+        cx: &mut VisualTestContext,
+    ) -> Result<Entity<ChatSession>, String> {
+        let token = token_of(opener, cx);
+        let answer = tool(
+            workspace,
+            &token,
+            "open_session",
+            json!({"prompt": "go"}),
+            cx,
+        )?;
+        let child = child_of(workspace, answer["session"].as_str().unwrap(), cx);
+        wait_until(cx, "the child's turn", |cx| {
+            child.read_with(cx, |s, _| {
+                matches!(s.model.state, TurnState::Idle) && !s.model.items.is_empty()
+            })
+        });
+        Ok(child)
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_fifth_level_is_refused(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let mut at = start_now(&workspace, cx);
+        for _ in 0..3 {
+            at = open_child(&workspace, &at, cx).unwrap();
+        }
+        let before = workspace.read_with(cx, |w, _| w.sessions.len());
+        assert_eq!(
+            open_child(&workspace, &at, cx).err(),
+            Some(
+                "Sessions nest at most four levels deep, and this session is on the fourth."
+                    .to_string()
+            )
+        );
+        workspace.read_with(cx, |w, _| {
+            assert!(w.drafts.is_empty());
+            assert_eq!(w.sessions.len(), before);
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_closed_opener_frees_a_level(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let first = start_now(&workspace, cx);
+        let second = open_child(&workspace, &first, cx).unwrap();
+        let third = open_child(&workspace, &second, cx).unwrap();
+        let fourth = open_child(&workspace, &third, cx).unwrap();
+        assert!(open_child(&workspace, &fourth, cx).is_err());
+
+        let (token, closing) = (
+            token_of(&first, cx),
+            second.read_with(cx, |s, _| s.id.clone()),
+        );
+        tool(
+            &workspace,
+            &token,
+            "close_session",
+            json!({"session": closing}),
+            cx,
+        )
+        .unwrap();
+        workspace.read_with(cx, |w, _| assert!(!w.sessions.contains(&second)));
+        assert!(open_child(&workspace, &fourth, cx).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_child_requests_reach_the_user(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("--ask-permission", true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        let id = opened_id(tool(
+            &workspace,
+            &token,
+            "open_session",
+            json!({"prompt": "edit"}),
+            cx,
+        ));
+        let child = child_of(&workspace, &id, cx);
+        wait_until(cx, "the request", |cx| {
+            child.read_with(cx, |s, _| matches!(s.model.state, TurnState::NeedsYou))
+        });
+        let list = tool(&workspace, &token, "list_sessions", json!({}), cx).unwrap();
+        assert_eq!(listed(&list, &id)["state"], json!("needs_you"));
+
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.show(child.clone(), false, window, cx))
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window
+                    .within("waiting")
+                    .try_find("perm-allow_once")
+                    .is_some()
+            );
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_switch_off_while_a_child_starts(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::git::tests::repo_with(&dir.path().join("r"), &[]);
+        std::fs::create_dir_all(root.join(".wai")).unwrap();
+        std::fs::write(
+            root.join(".wai/settings.toml"),
+            "[worktree]\nsetup = \"touch ready\"\n",
+        )
+        .unwrap();
+        git_in(&root, &["add", "-A"]);
+        git_in(&root, &["commit", "-m", "config"]);
+        let (workspace, cx) = serving("", true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        caller.update(cx, |s, _| s.cwd = root.clone());
+        // The setup card holds the child in its start until it is answered.
+        let answer = tool_later(
+            &token,
+            "open_session",
+            json!({"prompt": "go", "worktree": true}),
+            cx,
+        );
+        let starting = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, cx| {
+                w.drafts.iter().find_map(|d| d.read(cx).starting.clone())
+            })
+        };
+        wait_until(cx, "the approval card", |cx| {
+            starting(cx).is_some_and(|chat| chat.read_with(cx, |c, _| !c.model.waiting.is_empty()))
+        });
+        workspace.update(cx, |w, _| w.settings.agent_tools = false);
+        let chat = starting(cx).unwrap();
+        chat.update(cx, |c, cx| c.answer_script(ScriptChoice::RunOnce, cx));
+
+        let mut got = None;
+        wait_until(cx, "the answer", |_| {
+            got = got.take().or(answer.try_recv().ok());
+            got.is_some()
+        });
+        let id = opened_id(got.unwrap());
+        let child = child_of(&workspace, &id, cx);
+        let child_token = token_of(&child, cx);
+        assert_eq!(
+            tool(&workspace, &child_token, "list_sessions", json!({}), cx),
+            Err("Tools for agents are off in wai's settings.".to_string())
+        );
     }
 }
