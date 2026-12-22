@@ -465,7 +465,7 @@ T22 → T23
 
 **Done when**:
 
-- [x] `sidebar::tests::r06_children_nest_under_their_opener` (depths 0 to 3 and the rails of the capture's family), `r06_siblings_in_open_order`, `r06_needing_child_also_shows_in_needs_you`, `r06_needing_family_shows_once`, `r06_counts_include_nested_rows`, `r06_orphan_moves_up_keeping_its_children` and `r06_child_of_unlisted_opener_is_a_root` pass
+- [x] `sidebar::tests::nesting::r06_children_nest_under_their_opener` (depths 0 to 3 and the rails of the capture's family), `r06_siblings_in_open_order`, `r06_needing_child_also_shows_in_needs_you`, `r06_needing_family_shows_once`, `r06_counts_include_nested_rows`, `r06_orphan_moves_up_keeping_its_children` and `r06_child_of_unlisted_opener_is_a_root` pass
 - [x] Gate check passes: `Run wai`
 - [x] Test count: 56 `r06_` tests pass in `wai` (no silent deletions)
 
@@ -709,7 +709,7 @@ Proof: run wai | pr::tests::r06_repo_name_reads_name_with_owner ... ok
 Proof: browser captures/r06-children-light.running.png
 
 **C47** - Children sit under their opener one level further in (AT-33, AC 1)
-Proof: run wai | sidebar::tests::r06_children_nest_under_their_opener ... ok
+Proof: run wai | sidebar::tests::nesting::r06_children_nest_under_their_opener ... ok
 
 **C48** - Nested rows step in 22 px per level with rails, tick and stem (AT-33, AC 1)
 Proof: run wai | sidebar::tests::r06_nested_rows_step_in_with_lines ... ok
@@ -721,7 +721,7 @@ Proof: run wai | sidebar::tests::r06_snoozed_opener_keeps_its_working_child ... 
 Proof: browser captures/r06-children-dark.running.png
 
 **C51** - Siblings are in the order they were opened (AT-35, AC 3)
-Proof: run wai | sidebar::tests::r06_siblings_in_open_order ... ok
+Proof: run wai | sidebar::tests::nesting::r06_siblings_in_open_order ... ok
 
 **C52** - A child row shows its own glyph, title, subtitle, time and agent (AT-36, AC 4)
 Proof: run wai | sidebar::tests::r06_child_row_keeps_its_parts ... ok
@@ -730,25 +730,25 @@ Proof: run wai | sidebar::tests::r06_child_row_keeps_its_parts ... ok
 Proof: run wai | sidebar::tests::r06_child_row_hover_names_its_opener ... ok
 
 **C54** - A child that needs the user gets one more row in Needs You (AT-38, AC 6)
-Proof: run wai | sidebar::tests::r06_needing_child_also_shows_in_needs_you ... ok
+Proof: run wai | sidebar::tests::nesting::r06_needing_child_also_shows_in_needs_you ... ok
 
 **C55** - A child whose family is already in Needs You shows once (AT-38, AC 6)
-Proof: run wai | sidebar::tests::r06_needing_family_shows_once ... ok
+Proof: run wai | sidebar::tests::nesting::r06_needing_family_shows_once ... ok
 
 **C56** - The drawn Needs You section shows the child again (AT-38, AC 6)
 Proof: run wai | sidebar::tests::r06_needs_you_shows_the_child_again ... ok
 
 **C57** - The rule counts every row a section shows (AT-39, AC 7)
-Proof: run wai | sidebar::tests::r06_counts_include_nested_rows ... ok
+Proof: run wai | sidebar::tests::nesting::r06_counts_include_nested_rows ... ok
 
 **C58** - The section header shows that count (AT-39, AC 7)
 Proof: run wai | sidebar::tests::r06_section_count_counts_nested_rows ... ok
 
 **C59** - A closed opener's child moves to the top level, keeping its own children (AT-40, AC 8)
-Proof: run wai | sidebar::tests::r06_orphan_moves_up_keeping_its_children ... ok
+Proof: run wai | sidebar::tests::nesting::r06_orphan_moves_up_keeping_its_children ... ok
 
 **C60** - A child of an opener the sidebar does not list is a root (AT-41, AC 9)
-Proof: run wai | sidebar::tests::r06_child_of_unlisted_opener_is_a_root ... ok
+Proof: run wai | sidebar::tests::nesting::r06_child_of_unlisted_opener_is_a_root ... ok
 
 ### P3: Design system entry
 
