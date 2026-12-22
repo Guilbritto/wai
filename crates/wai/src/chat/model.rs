@@ -73,6 +73,61 @@ pub enum ChatItem {
         turn: usize,
         files: Vec<EditedFile>,
     },
+    /// The steps that get a new worktree ready before its agent starts.
+    Prepare(Prepare),
+    /// A repository's script waiting for the user's yes (in `waiting`), then its answered line.
+    ScriptAsk(ScriptAsk),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StepState {
+    Running,
+    Done,
+    Failed,
+    Waiting,
+    Skipped,
+}
+
+/// One line of the prepare group: `code` draws the whole title in the code face; `meta` sits on
+/// the right (a duration, "Waiting for you", "Skipped"); `output` is what a failed step printed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrepStep {
+    pub title: String,
+    pub code: bool,
+    pub state: StepState,
+    pub meta: String,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prepare {
+    pub name: String,
+    pub steps: Vec<PrepStep>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScriptKind {
+    Setup,
+    Archive,
+}
+
+/// What the user picked on a script card.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScriptChoice {
+    RunOnce,
+    Always,
+    DontRun,
+}
+
+/// `block` is the `.wai/settings.toml` excerpt the card shows; `answered` is what the closed
+/// line reads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptAsk {
+    pub kind: ScriptKind,
+    pub agent: String,
+    pub command: String,
+    pub block: String,
+    pub answered: Option<String>,
 }
 
 impl ChatItem {
@@ -388,6 +443,54 @@ impl ChatModel {
             expanded: false,
             subagent: None,
         }))
+    }
+
+    /// Opens the prepare group of worktree `name`; the steps join with `push_prep_step`.
+    pub fn push_prepare(&mut self, name: String) -> usize {
+        self.push(ChatItem::Prepare(Prepare {
+            name,
+            steps: Vec::new(),
+        }))
+    }
+
+    /// Adds a step to group `ix`; its position.
+    pub fn push_prep_step(&mut self, ix: usize, step: PrepStep) -> usize {
+        match self.items.get_mut(ix) {
+            Some(ChatItem::Prepare(p)) => {
+                p.steps.push(step);
+                p.steps.len() - 1
+            }
+            _ => 0,
+        }
+    }
+
+    /// Changes step `k` of group `ix` in place.
+    pub fn set_prep_step(&mut self, ix: usize, k: usize, step: PrepStep) {
+        if let Some(ChatItem::Prepare(p)) = self.items.get_mut(ix)
+            && let Some(old) = p.steps.get_mut(k)
+        {
+            *old = step;
+        }
+    }
+
+    /// A script card waits for the user: the session needs them until it is answered.
+    pub fn ask_script(&mut self, ask: ScriptAsk) {
+        self.state = TurnState::NeedsYou;
+        self.waiting.push(ChatItem::ScriptAsk(ask));
+    }
+
+    /// Closes the oldest waiting script card into its answered line.
+    pub fn answer_script(&mut self, answer: &str) {
+        let Some(at) = (self.waiting.iter()).position(|i| matches!(i, ChatItem::ScriptAsk(_)))
+        else {
+            return;
+        };
+        let mut card = self.waiting.remove(at);
+        if let ChatItem::ScriptAsk(ask) = &mut card {
+            ask.answered = Some(answer.to_string());
+        }
+        self.push(card);
+        self.state = self.after_answer();
     }
 
     pub fn end_step(&mut self, ix: usize, title: String, failed: bool) {
@@ -1672,6 +1775,94 @@ mod tests {
         assert_eq!(m.state, TurnState::NeedsYou);
         m.on_question_resolved(10);
         assert_eq!(m.state, TurnState::Working);
+    }
+
+    fn ask(command: &str) -> ScriptAsk {
+        ScriptAsk {
+            kind: ScriptKind::Setup,
+            agent: "Claude".into(),
+            command: command.into(),
+            block: format!("[worktree]\nsetup = \"{command}\""),
+            answered: None,
+        }
+    }
+
+    #[test]
+    fn wt_script_ask_needs_you_until_answered() {
+        let mut m = ChatModel::default();
+        m.ask_script(ask("pnpm install"));
+        assert_eq!(m.state, TurnState::NeedsYou);
+        assert!(matches!(&m.waiting[..], [ChatItem::ScriptAsk(a)] if a.answered.is_none()));
+
+        m.answer_script("Run Once");
+        assert!(m.waiting.is_empty());
+        assert_eq!(m.state, TurnState::Idle);
+        assert!(matches!(
+            m.items.last(),
+            Some(ChatItem::ScriptAsk(a)) if a.answered.as_deref() == Some("Run Once")
+        ));
+
+        // A permission card still waiting keeps the session on you; a running turn resumes.
+        let mut m = ChatModel {
+            in_turn: true,
+            ..Default::default()
+        };
+        m.on_permission(perm());
+        m.ask_script(ask("make"));
+        m.answer_script("Don't Run");
+        assert_eq!(m.state, TurnState::NeedsYou);
+        m.on_permission_answered(7, "Yes");
+        assert_eq!(m.state, TurnState::Working);
+        m.ask_script(ask("make"));
+        m.answer_script("Always Run This Command");
+        assert_eq!(m.state, TurnState::Working);
+    }
+
+    #[test]
+    fn wt_prepare_steps_update_in_place() {
+        let step = |title: &str, state| PrepStep {
+            title: title.into(),
+            code: true,
+            state,
+            meta: String::new(),
+            output: String::new(),
+        };
+        let mut m = ChatModel::default();
+        let ix = m.push_prepare("dock-dark".into());
+        m.push_prep_step(ix, step("git worktree add", StepState::Running));
+        let k = m.push_prep_step(ix, step("pnpm install", StepState::Waiting));
+        assert_eq!(k, 1);
+        let rows = m.items.len();
+
+        m.set_prep_step(
+            ix,
+            0,
+            PrepStep {
+                meta: "0.4s".into(),
+                ..step("git worktree add", StepState::Done)
+            },
+        );
+        m.set_prep_step(
+            ix,
+            k,
+            PrepStep {
+                output: "Exited with code 3".into(),
+                ..step("pnpm install", StepState::Failed)
+            },
+        );
+        assert_eq!(m.items.len(), rows, "no row joins");
+        let Some(ChatItem::Prepare(p)) = m.items.get(ix) else {
+            panic!("the group");
+        };
+        assert_eq!(p.name, "dock-dark");
+        assert_eq!(
+            (p.steps[0].state, p.steps[0].meta.as_str()),
+            (StepState::Done, "0.4s")
+        );
+        assert_eq!(
+            (p.steps[1].state, p.steps[1].output.as_str()),
+            (StepState::Failed, "Exited with code 3")
+        );
     }
 
     fn question(id: u64) -> QuestionRequest {

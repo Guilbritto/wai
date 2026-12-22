@@ -556,6 +556,8 @@ impl ChatSession {
                     })
                     .into_any_element()
             }
+            // T27 draws these.
+            ChatItem::Prepare(_) | ChatItem::ScriptAsk(_) => div().into_any_element(),
             ChatItem::Edits { turn, files } => {
                 self.render_edits(ix, *turn, files, cx).into_any_element()
             }

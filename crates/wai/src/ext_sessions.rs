@@ -118,6 +118,10 @@ pub fn item_json(item: &ChatItem) -> Value {
             "fields": fields_json(&request.fields),
             "answered": answered,
         }),
+        ChatItem::Prepare(p) => json!({"kind": "prepare", "name": p.name}),
+        ChatItem::ScriptAsk(a) => {
+            json!({"kind": "script_ask", "command": a.command, "answered": a.answered})
+        }
         ChatItem::Notice { text, kind } => {
             let level = match kind {
                 NoticeKind::Info => "info",

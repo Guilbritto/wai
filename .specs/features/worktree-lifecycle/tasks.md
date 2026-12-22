@@ -592,9 +592,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `chat::model::tests::wt_script_ask_needs_you_until_answered` and `wt_prepare_steps_update_in_place` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ chat::model::`
-- [ ] Test count: 72 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `chat::model::tests::wt_script_ask_needs_you_until_answered` and `wt_prepare_steps_update_in_place` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ chat::model::`
+- [x] Test count: 72 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
@@ -1104,7 +1104,7 @@ Proof: `grep -q "Settings row with status line" docs/design-system.md && grep -q
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** (orchestrator) `#[allow(dead_code)]` marked `ponytail:` on helpers without a caller yet; each goes when its caller lands, and none remain after T34. `save_state` fills the new `AppState` fields from `..AppState::default()` until T24 keeps them.
-**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, returned 1d0a9b8; batch 2 (Phase 2, T9-T16) from 1d0a9b8, returned 50a4e3f; batch 3 (Phase 3, T17-T24) from 50a4e3f, 2026-12-21.
+**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, returned 1d0a9b8; batch 2 (Phase 2, T9-T16) from 1d0a9b8, returned 50a4e3f; batch 3 (Phase 3, T17-T24) from 50a4e3f, returned fbc2d4f; batch 4 (Phase 4, T25-T30) from fbc2d4f, 2026-12-21.
 **Walked:** not yet.
 
 ---

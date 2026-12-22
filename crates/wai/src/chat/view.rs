@@ -1305,6 +1305,8 @@ impl ChatSession {
             ChatItem::User { .. }
             | ChatItem::Steered { .. }
             | ChatItem::Question { .. }
+            | ChatItem::Prepare(_)
+            | ChatItem::ScriptAsk(_)
             | ChatItem::Notice { .. }
             | ChatItem::Edits { .. } => {}
         }
