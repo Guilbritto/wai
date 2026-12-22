@@ -1,9 +1,9 @@
 # agent-tools proofs
 
-**HEAD**: 57be091
+**HEAD**: 088e4bc
 **Tree**: clean
 **Shell**: /bin/sh
-**Result**: 62 pass, 2 fail
+**Result**: 64 pass, 2 fail
 
 | Check | Proof | Result |
 | --- | --- | --- |
@@ -39,6 +39,7 @@
 | C29 | `run wai / agent_tools::tests::r06_child_requests_reach_the_user ... ok` | pass |
 | C30 | `run wai / agent_tools::tests::r06_prompt_idle_session_sends ... ok` | pass |
 | C31 | `run wai / agent_tools::tests::r06_prompt_busy_session_queues ... ok` | pass |
+| C63 | `run wai / agent_tools::tests::r06_prompt_waiting_session_queues ... ok` | pass |
 | C32 | `run wai / agent_tools::tests::r06_queued_prompt_stays_when_the_agent_exits ... ok` | pass |
 | C33 | `run wai / agent_tools::tests::r06_prompt_unloaded_session_loads_then_sends ... ok` | pass |
 | C34 | `run wai / agent_tools::tests::r06_session_cannot_target_itself ... ok` | pass |
@@ -48,16 +49,17 @@
 | C38 | `run wai / agent_tools::tests::r06_close_refuses_a_working_session ... ok` | pass |
 | C39 | `run wai / agent_tools::tests::r06_settle_self_at_turn_end ... ok` | pass |
 | C40 | `run wai / agent_tools::tests::r06_settle_other_now_or_at_turn_end ... ok` | pass |
+| C64 | `run wai / agent_tools::tests::r06_settle_waiting_session_at_turn_end ... ok` | pass |
 | C41 | `run wai / agent_tools::tests::r06_settle_done_session_changes_nothing ... ok` | pass |
 | C42 | `run wai / agent_tools::tests::r06_link_pr_links_and_tags_the_row ... ok` | pass |
 | C43 | `run wai / pr::tests::r06_pr_ref_reads_a_number_or_url ... ok` | pass |
 | C44 | `run wai / agent_tools::tests::r06_link_pr_refuses_another_repo ... ok` | pass |
 | C45 | `run wai / pr::tests::r06_repo_name_reads_name_with_owner ... ok` | pass |
-| C46 | `browser captures/r06-children-light.running.png` | **not judged** (screens.md) |
+| C46 | `browser captures/r06-children-light.running.png` | **diverges** (screens.md) |
 | C47 | `run wai / sidebar::tests::nesting::r06_children_nest_under_their_opener ... ok` | pass |
 | C48 | `run wai / sidebar::tests::r06_nested_rows_step_in_with_lines ... ok` | pass |
 | C49 | `run wai / sidebar::tests::r06_snoozed_opener_keeps_its_working_child ... ok` | pass |
-| C50 | `browser captures/r06-children-dark.running.png` | **not judged** (screens.md) |
+| C50 | `browser captures/r06-children-dark.running.png` | **diverges** (screens.md) |
 | C51 | `run wai / sidebar::tests::nesting::r06_siblings_in_open_order ... ok` | pass |
 | C52 | `run wai / sidebar::tests::r06_child_row_keeps_its_parts ... ok` | pass |
 | C53 | `run wai / sidebar::tests::r06_child_row_hover_names_its_opener ... ok` | pass |
@@ -77,20 +79,20 @@
 `Run wai` - exit 0
 
 ```
-test sidebar::tests::r06_section_count_counts_nested_rows ... ok
 test sidebar::tests::r06_snoozed_opener_keeps_its_working_child ... ok
+test sidebar::tests::r06_section_count_counts_nested_rows ... ok
 test workspace::tests::r06_opener_survives_a_restart ... ok
 
-test result: ok. 65 passed; 0 failed; 0 ignored; 0 measured; 1569 filtered out; finished in 8.84s
+test result: ok. 67 passed; 0 failed; 0 ignored; 0 measured; 1569 filtered out; finished in 9.29s
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.52s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s
    Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/agent-tools/crates/wai)
 warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
   |
   = note: `#[warn(linker_messages)]` on by default
 
 warning: `wai` (bin "wai" test) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.28s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.50s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 
@@ -109,7 +111,7 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
      Running unittests src/lib.rs (target/debug/deps/wai_settings-a8208f3ec9f33911)
    Doc-tests wai_settings
 ```
