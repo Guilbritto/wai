@@ -525,8 +525,8 @@ T22 → T23
 
 **Done when**:
 
-- [ ] The C61 `grep` proof passes
-- [ ] `**Build**` line passes
+- [x] The C61 `grep` proof passes
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build

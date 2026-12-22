@@ -252,3 +252,12 @@ gpui-component sizes its widgets' text in rems and the window rem is the theme's
 ### Inspector Worktree section
 
 `agents_view::worktree_section` (id `inspector-worktree`, rows `inspector-worktree-<label>`), the inspector block between Agents and Source Control, only for a session in a linked worktree. An ordinary `section("Worktree", ..)` (13 px semibold `tinta` title over a `borda` rule, 16 px padding, 8 px between rows) whose rows are `fact` lines: 12 px, the label in `nevoa` at the left, the value in `tinta` at the right, truncated. Rows: Branch, From, Path (relative to the main checkout, ".worktrees/<name>"), Copied ("N files") and Setup (Waiting for you, Running, Done, Failed, Skipped); From, Copied and Setup come from the saved record and are left out without one.
+
+## Agent tools additions
+
+### Nested session row
+
+`sidebar::Sidebar::open_row` with `nest_lines` (ids `("row-rail", ix * 8 + level)`, `("row-tick", ix)`, `("row-stem", ix)`), a session opened by another session, drawn under its opener in the opener's section. The row is the ordinary 44 px session row indented 22 px per level (`NEST_STEP`, so the left padding is 8 + 22 per level); rows stay contiguous. The lines are 1 px wide in `nevoa` at 45 % (`aurora::nevoa(cx).alpha(0.45)`), measured from the row's outer edge. The rail of each level sits at `(level - 1) * 22 + 16` from the left and runs the full row height, except where that ancestor was the last child (no line, a gap). The tick is the elbow into the row: 22 px from the row's top and 12 px wide. The stem goes from the opener's glyph down to the row, starting 32 px from the top of the opener's row; the last child's rail is only 22 px tall, so it ends at the tick. Hovering the row shows the tooltip "Started by <opener's title>" (and the same text as its accessible description). A child that needs the owner also appears again as a top-level row in Needs You; section counts count every row drawn, nested ones included.
+
+Used by: the sidebar's Needs You, Working, Active, Snoozed and Done sections, and by nothing outside it (groups nest the same way, the work area's list does not nest).
+- Capture trigger: `WAI_SHOT_AGENT_TOOLS=children` (the sidebar with a session that opened three children, one of them with a child of its own).
