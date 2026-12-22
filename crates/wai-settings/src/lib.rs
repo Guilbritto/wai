@@ -334,7 +334,7 @@ impl Settings {
     /// Merges defaults, then `<user_dir>/settings.toml`, then `<project_dir>/.wai/settings.toml`.
     /// An error in the user's file fails the load. The project file may not set `agents` or
     /// `terminal` (R15: opening a cloned repository must not choose what wai runs), nor `updates`,
-    /// `models`, `conversation`, `extensions` or `browser`; its `default_agent` counts only when the user already chose one, and names it,
+    /// `models`, `conversation`, `extensions`, `browser` or `agent_tools`; its `default_agent` counts only when the user already chose one, and names it,
     /// an agent in the user's own `[agents]`, or an extension agent (an id with a `/`). Those
     /// tables, or a project file that does not load, are left out; the returned notices say so.
     pub fn load(
@@ -410,6 +410,12 @@ impl Settings {
             if layer.remove("browser").is_some() {
                 notices.push(format!(
                     "Ignored browser settings from {}: only user settings can choose where links open.",
+                    path.display()
+                ));
+            }
+            if layer.remove("agent_tools").is_some() {
+                notices.push(format!(
+                    "Ignored agent_tools from {}: only user settings can give sessions wai's tools.",
                     path.display()
                 ));
             }
@@ -911,6 +917,30 @@ mod tests {
         assert!(!Settings::load(d.path(), None).unwrap().0.agent_tools);
         write(d.path(), "settings.toml", "agent_tools = true\n");
         assert!(Settings::load(d.path(), None).unwrap().0.agent_tools);
+    }
+
+    #[test]
+    fn r06_project_cannot_turn_tools_on() {
+        let (u, p) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        write(p.path(), ".wai/settings.toml", "agent_tools = true\n");
+        let (s, notices) = Settings::load(u.path(), Some(p.path())).unwrap();
+        assert!(!s.agent_tools);
+        let path = p.path().join(".wai").join("settings.toml");
+        assert_eq!(
+            notices,
+            [format!(
+                "Ignored agent_tools from {}: only user settings can give sessions wai's tools.",
+                path.display()
+            )]
+        );
+        write(u.path(), "settings.toml", "agent_tools = true\n");
+        write(p.path(), ".wai/settings.toml", "agent_tools = false\n");
+        assert!(
+            Settings::load(u.path(), Some(p.path()))
+                .unwrap()
+                .0
+                .agent_tools
+        );
     }
 
     #[test]

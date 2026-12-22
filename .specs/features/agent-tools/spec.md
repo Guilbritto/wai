@@ -67,6 +67,7 @@ An agent in a wai session cannot hand work to another agent: only extensions rea
 4. WHILE the switch is on, every session wai starts or loads SHALL get the MCP server "wai" with the tools `list_sessions`, `read_session`, `open_session`, `prompt_session`, `cancel_session`, `close_session`, `settle_session` and `link_pr` (AT-04)
 5. WHILE the switch is off, no session wai starts or loads SHALL get the server "wai" (AT-05)
 6. IF the switch is off when a session that already has the server calls a tool THEN the call SHALL be refused with "Tools for agents are off in wai's settings." (AT-06)
+7. IF a project's `.wai/settings.toml` sets `agent_tools` THEN wai SHALL ignore it and give the notice "Ignored agent_tools from <path>: only user settings can give sessions wai's tools." (AT-43)
 
 **Independent Test**: Turn the switch on, start a session, and see `wai` in its MCP servers with the eight tools; turn it off, start another, and see no `wai` server.
 
@@ -260,6 +261,7 @@ An agent in a wai session cannot hand work to another agent: only extensions rea
 | AT-40 | P1: Children nest under their opener in the sidebar | Design | Pending |
 | AT-41 | P1: Children nest under their opener in the sidebar | Design | Pending |
 | AT-42 | P3: Design system entry | Design | Pending |
+| AT-43 | P1: Turn the tools on | Design | Pending |
 
 ---
 

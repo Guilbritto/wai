@@ -587,6 +587,9 @@ Proof: run wai | agent_tools::tests::r06_calls_are_refused_when_off ... ok
 **C10** - Turned off while a child starts, the child starts and its calls are refused (AT-06, AC 6)
 Proof: run wai | agent_tools::tests::r06_switch_off_while_a_child_starts ... ok
 
+**C62** - A project's settings file cannot turn the tools on, and its notice says so (AT-43, AC 7)
+Proof: run settings | tests::r06_project_cannot_turn_tools_on ... ok
+
 ### P1: See and read other sessions
 
 **C11** - `list_sessions` gives one entry per listed session with every AT-07 field (AT-07, AC 1)
@@ -758,7 +761,7 @@ Proof: `grep -q "### Nested session row" docs/design-system.md && grep -q "(leve
 
 The feature's live state, written as it happens - a compaction gives no warning.
 
-**Settled mid-build:** none
+**Settled mid-build:** AT-43 (my call, found by B1): a project's `.wai/settings.toml` cannot set `agent_tools`, as it cannot set `browser` (R15: a cloned repository must not choose what wai runs)
 **Dispatched:** B1 (Phase 1, T1-T5) batch worker, 2026-12-22, from 0eb64cd
 **Walked:** none
 
