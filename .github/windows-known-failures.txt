@@ -68,3 +68,8 @@ chat::view::tests::wt_
 # and pass on macOS; cause not found yet.
 workspace::tests::successful_session_clears_signed_out
 workspace::tests::state_saved_on_new_session
+# agent tools (2026-12-22): these r06_ tests open a workspace with fake agents, the load that made later
+# workspace agent tests time out on the Windows runner (inbox_, rev_, cpr_, wt_). They run on macOS; the
+# agent_tools protocol and relay tests, the sidebar nesting, settings view and wai-settings r06_ tests still run here.
+sidebar::tests::r06_
+workspace::tests::r06_
