@@ -1,9 +1,9 @@
 # agent-tools proofs
 
-**HEAD**: 088e4bc
+**HEAD**: 567e575
 **Tree**: clean
 **Shell**: /bin/sh
-**Result**: 64 pass, 2 fail
+**Result**: 66 pass, 0 fail
 
 | Check | Proof | Result |
 | --- | --- | --- |
@@ -55,11 +55,11 @@
 | C43 | `run wai / pr::tests::r06_pr_ref_reads_a_number_or_url ... ok` | pass |
 | C44 | `run wai / agent_tools::tests::r06_link_pr_refuses_another_repo ... ok` | pass |
 | C45 | `run wai / pr::tests::r06_repo_name_reads_name_with_owner ... ok` | pass |
-| C46 | `browser captures/r06-children-light.running.png` | **diverges** (screens.md) |
+| C46 | `browser captures/r06-children-light.running.png` | pass |
 | C47 | `run wai / sidebar::tests::nesting::r06_children_nest_under_their_opener ... ok` | pass |
 | C48 | `run wai / sidebar::tests::r06_nested_rows_step_in_with_lines ... ok` | pass |
 | C49 | `run wai / sidebar::tests::r06_snoozed_opener_keeps_its_working_child ... ok` | pass |
-| C50 | `browser captures/r06-children-dark.running.png` | **diverges** (screens.md) |
+| C50 | `browser captures/r06-children-dark.running.png` | pass |
 | C51 | `run wai / sidebar::tests::nesting::r06_siblings_in_open_order ... ok` | pass |
 | C52 | `run wai / sidebar::tests::r06_child_row_keeps_its_parts ... ok` | pass |
 | C53 | `run wai / sidebar::tests::r06_child_row_hover_names_its_opener ... ok` | pass |
@@ -81,18 +81,18 @@
 ```
 test sidebar::tests::r06_snoozed_opener_keeps_its_working_child ... ok
 test sidebar::tests::r06_section_count_counts_nested_rows ... ok
+test sidebar::tests::r06_nested_rows_step_in_with_lines ... ok
 test workspace::tests::r06_opener_survives_a_restart ... ok
 
-test result: ok. 67 passed; 0 failed; 0 ignored; 0 measured; 1569 filtered out; finished in 9.29s
+test result: ok. 67 passed; 0 failed; 0 ignored; 0 measured; 1569 filtered out; finished in 9.47s
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s
-   Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/agent-tools/crates/wai)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.32s
 warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
   |
   = note: `#[warn(linker_messages)]` on by default
 
 warning: `wai` (bin "wai" test) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.50s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.60s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 
@@ -104,7 +104,7 @@ test tests::r06_agent_tools_is_off_without_the_key ... ok
 test edit::tests::r06_writes_agent_tools ... ok
 test tests::r06_project_cannot_turn_tools_on ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 118 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 118 filtered out; finished in 0.01s
 
 
 running 0 tests

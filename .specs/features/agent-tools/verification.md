@@ -39,6 +39,7 @@
 | C29 | `agent_tools::tests::r06_child_requests_reach_the_user` | yes |
 | C30 | `agent_tools::tests::r06_prompt_idle_session_sends` | yes |
 | C31 | `agent_tools::tests::r06_prompt_busy_session_queues` | no - AT-21 names a working session and one that waits on the user; only the working case is asserted (own example: a needs_you session answers "Queued", so the code holds) |
+| C63 | `agent_tools::tests::r06_prompt_waiting_session_queues` | yes - added in the fix pass (7a54b0f) for the C31/C40 finding, judged by the orchestrator: a session waiting on a permission answers "Queued" and its prompt file still holds only "first" |
 | C32 | `agent_tools::tests::r06_queued_prompt_stays_when_the_agent_exits` | yes |
 | C33 | `agent_tools::tests::r06_prompt_unloaded_session_loads_then_sends` | yes |
 | C34 | `agent_tools::tests::r06_session_cannot_target_itself` | yes |
@@ -48,6 +49,7 @@
 | C38 | `agent_tools::tests::r06_close_refuses_a_working_session` | yes |
 | C39 | `agent_tools::tests::r06_settle_self_at_turn_end` | yes |
 | C40 | `agent_tools::tests::r06_settle_other_now_or_at_turn_end` | no - AT-29 names idle, working and waiting on the user; the waiting case is not asserted (own example: it answers "Done when its turn ends", holds) |
+| C64 | `agent_tools::tests::r06_settle_waiting_session_at_turn_end` | yes - added in the fix pass (7a54b0f) for the C31/C40 finding, judged by the orchestrator: a session waiting on a permission answers "Done when its turn ends" and stays Active |
 | C41 | `agent_tools::tests::r06_settle_done_session_changes_nothing` | yes |
 | C42 | `agent_tools::tests::r06_link_pr_links_and_tags_the_row` | yes |
 | C43 | `pr::tests::r06_pr_ref_reads_a_number_or_url` | no - covers `41`, `#41` and the plain pull URL, not the shapes a user pastes (`/pull/41/files`, other hosts); see finding 1 |
@@ -75,6 +77,6 @@
 
 | Finding | Evidence | Fix | Closed |
 | --- | --- | --- | --- |
-| `link_pr` answers the wrong sentence for a URL that is not a pull request of the repository | AT-32: "a URL that is not a pull request of the session's GitHub repository" must give "That is not a pull request of <owner>/<repo>."; `pr.rs` `parse_ref` returns `None` for an issues URL, another host or a real pull URL with a tail (`.../pull/41/files`), and `link_for_agent` answers "The pull request is not a number or a pull request URL." Own example run at HEAD: all three gave that sentence (C43/C44 only try a well-formed other-repo URL) | when the text is a URL, refuse with "That is not a pull request of <repo>." (read `repo_name` first), or accept `/pull/<n>/...` tails; add the three URLs to C44/C43 || 7a54b0f - a URL that is no pull request of any repository now gets the AT-32 sentence, a `/pull/<n>/...` tail reads as that pull request; C44 tries the three URLs, C43 the tails |
-| C11 does not hold the state and lifecycle values | `list_sessions_has_every_listed_session` asserts `idle`/`active` only; AT-07 fixes four states and three lifecycles | assert `working`, `needs_you`, `error`, `snoozed` and `done` entries || 7a54b0f - C11 now asserts working, needs_you, error, snoozed and done |
-| C31 and C40 skip the waits-on-the-user case | AT-21 and AT-29 name it; tests use a working target only (own example `--ask-permission` child: prompt "Queued", settle "Done when its turn ends", both correct) | add the needs_you target to both tests || 7a54b0f - C63 (prompt to a waiting session: "Queued", text held) and C64 (settle a waiting session: "Done when its turn ends", still Active) |
+| `link_pr` answers the wrong sentence for a URL that is not a pull request of the repository | AT-32: "a URL that is not a pull request of the session's GitHub repository" must give "That is not a pull request of <owner>/<repo>."; `pr.rs` `parse_ref` returns `None` for an issues URL, another host or a real pull URL with a tail (`.../pull/41/files`), and `link_for_agent` answers "The pull request is not a number or a pull request URL." Own example run at HEAD: all three gave that sentence (C43/C44 only try a well-formed other-repo URL) | when the text is a URL, refuse with "That is not a pull request of <repo>." (read `repo_name` first), or accept `/pull/<n>/...` tails; add the three URLs to C44/C43 | 7a54b0f - a URL that is no pull request of any repository now gets the AT-32 sentence, a `/pull/<n>/...` tail reads as that pull request; C44 tries the three URLs, C43 the tails |
+| C11 does not hold the state and lifecycle values | `list_sessions_has_every_listed_session` asserts `idle`/`active` only; AT-07 fixes four states and three lifecycles | assert `working`, `needs_you`, `error`, `snoozed` and `done` entries | 7a54b0f - C11 now asserts working, needs_you, error, snoozed and done |
+| C31 and C40 skip the waits-on-the-user case | AT-21 and AT-29 name it; tests use a working target only (own example `--ask-permission` child: prompt "Queued", settle "Done when its turn ends", both correct) | add the needs_you target to both tests | 7a54b0f - C63 (prompt to a waiting session: "Queued", text held) and C64 (settle a waiting session: "Done when its turn ends", still Active) |
