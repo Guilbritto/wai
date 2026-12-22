@@ -306,9 +306,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_settle_self_at_turn_end` (still Active during the turn, Done after), `r06_settle_other_now_or_at_turn_end` (an idle one at once; a working one after its turn) and `r06_settle_done_session_changes_nothing` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 31 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_settle_self_at_turn_end` (still Active during the turn, Done after), `r06_settle_other_now_or_at_turn_end` (an idle one at once; a working one after its turn) and `r06_settle_done_session_changes_nothing` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 31 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -762,7 +762,7 @@ Proof: `grep -q "### Nested session row" docs/design-system.md && grep -q "(leve
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** AT-43 (my call, found by B1): a project's `.wai/settings.toml` cannot set `agent_tools`, as it cannot set `browser` (R15: a cloned repository must not choose what wai runs)
-**Dispatched:** B1 (Phase 1, T1-T5) batch worker, 2026-12-22, from 0eb64cd, returned (ac13eb9..27f1b16); B2 (Phase 2, T6-T10) batch worker, 2026-12-22, from 9b6fbb5
+**Dispatched:** B1 (Phase 1, T1-T5) batch worker, 2026-12-22, from 0eb64cd, returned (ac13eb9..27f1b16); B2 (Phase 2, T6-T10) batch worker, 2026-12-22, from 9b6fbb5, returned (24ff5bf..38e6402; full wai suite 1597 ok); B3 (Phases 3-4, T11-T18) batch worker, 2026-12-22, from 38e6402
 **Walked:** none
 
 ---

@@ -1747,6 +1747,12 @@ impl Workspace {
                 ChatEvent::TurnEnded(_) => {
                     this.send_held(session, window, cx);
                     this.settle(session, window, cx);
+                    let settle =
+                        session.read(cx).settle_at_end && Self::can_be_done(session.read(cx));
+                    if settle {
+                        session.update(cx, |s, _| s.settle_at_end = false);
+                        this.mark_done(session, window, cx);
+                    }
                     if let Some(sc) = session.read(cx).source_control.clone() {
                         sc.update(cx, |sc, cx| sc.refresh(cx));
                     }

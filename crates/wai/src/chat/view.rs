@@ -299,6 +299,8 @@ pub struct ChatSession {
     pub pr: Option<wai_settings::PullRequest>,
     /// The id of the session that opened this one with `open_session`.
     pub opened_by: Option<String>,
+    /// An agent asked for Done: it comes when the turn ends. Not saved.
+    pub(crate) settle_at_end: bool,
     /// The session's repository, once its folder is known to be in one.
     pub(crate) source_control: Option<Entity<crate::source_control::SourceControl>>,
     pub(super) _subscriptions: Vec<Subscription>,
@@ -421,6 +423,7 @@ impl ChatSession {
             review_comments: Vec::new(),
             pr: None,
             opened_by: None,
+            settle_at_end: false,
             source_control: None,
             _subscriptions: subscriptions,
         };

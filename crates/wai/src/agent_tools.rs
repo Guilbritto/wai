@@ -421,8 +421,31 @@ impl Workspace {
                 self.archive_session(&target, window, cx);
                 Ok(json!("Closed"))
             }),
+            "settle_session" => {
+                let session = target.clone().unwrap_or_else(|| caller.clone());
+                self.settle_for_agent(&session, session == caller, window, cx)
+            }
             _ => Err(format!("Unknown tool {tool}.")),
         })
+    }
+
+    /// `settle_session`: Done now when `session` is another idle one, else when its turn ends.
+    fn settle_for_agent(
+        &mut self,
+        session: &Entity<ChatSession>,
+        caller: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Value, String> {
+        if session.read(cx).model.lifecycle == crate::lifecycle::Lifecycle::Done {
+            return Err("That session is already done.".into());
+        }
+        if caller || !Self::can_be_done(session.read(cx)) {
+            session.update(cx, |s, _| s.settle_at_end = true);
+            return Ok(json!("Done when its turn ends"));
+        }
+        self.mark_done(session, window, cx);
+        Ok(json!("Done"))
     }
 
     /// `read_session`: as `sessions/read` pages the transcript.
@@ -1417,5 +1440,94 @@ mod tests {
             Err("That session is working. Cancel its turn first.".to_string())
         );
         workspace.read_with(cx, |w, _| assert_eq!(w.sessions.len(), 2));
+    }
+
+    #[cfg(unix)]
+    fn lifecycle(
+        session: &Entity<ChatSession>,
+        cx: &mut VisualTestContext,
+    ) -> crate::lifecycle::Lifecycle {
+        session.read_with(cx, |s, _| s.model.lifecycle)
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_settle_self_at_turn_end(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("--chunk-delay-ms 600", true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        working(&caller, cx);
+
+        let answer = tool(&workspace, &token, "settle_session", json!({}), cx);
+        assert_eq!(answer, Ok(json!("Done when its turn ends")));
+        assert_eq!(lifecycle(&caller, cx), crate::lifecycle::Lifecycle::Active);
+        wait_until(cx, "the turn end", |cx| {
+            lifecycle(&caller, cx) == crate::lifecycle::Lifecycle::Done
+        });
+        assert!(caller.read_with(cx, |s, _| s.model.state == TurnState::Idle));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_settle_other_now_or_at_turn_end(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("--chunk-delay-ms 600", true, cx);
+        let caller = start_now(&workspace, cx);
+        let idle = start_now(&workspace, cx);
+        let busy = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        working(&busy, cx);
+        let id = |s: &Entity<ChatSession>, cx: &mut VisualTestContext| {
+            s.read_with(cx, |s, _| s.id.clone())
+        };
+
+        let (idle_id, busy_id) = (id(&idle, cx), id(&busy, cx));
+        tool(
+            &workspace,
+            &token,
+            "settle_session",
+            json!({"session": idle_id}),
+            cx,
+        )
+        .unwrap();
+        assert_eq!(lifecycle(&idle, cx), crate::lifecycle::Lifecycle::Done);
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "settle_session",
+            json!({"session": busy_id}),
+            cx,
+        );
+        assert_eq!(answer, Ok(json!("Done when its turn ends")));
+        assert_eq!(lifecycle(&busy, cx), crate::lifecycle::Lifecycle::Active);
+        wait_until(cx, "the turn end", |cx| {
+            lifecycle(&busy, cx) == crate::lifecycle::Lifecycle::Done
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_settle_done_session_changes_nothing(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let caller = start_now(&workspace, cx);
+        let target = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        let id = target.read_with(cx, |s, _| s.id.clone());
+        target.update(cx, |s, cx| {
+            s.set_lifecycle(crate::lifecycle::Lifecycle::Done, cx)
+        });
+        let rev = target.read_with(cx, |s, _| s.model.lifecycle_rev);
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "settle_session",
+            json!({"session": id}),
+            cx,
+        );
+        assert_eq!(answer, Err("That session is already done.".to_string()));
+        assert_eq!(lifecycle(&target, cx), crate::lifecycle::Lifecycle::Done);
+        assert_eq!(target.read_with(cx, |s, _| s.model.lifecycle_rev), rev);
+        assert!(!target.read_with(cx, |s, _| s.settle_at_end));
     }
 }
