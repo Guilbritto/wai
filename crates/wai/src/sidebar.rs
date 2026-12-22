@@ -2812,7 +2812,7 @@ fn line_two(id: impl Into<ElementId>, detail: Detail, live: usize, cx: &App) -> 
     let theme = cx.theme();
     let hold = matches!(
         detail,
-        Detail::Edit { .. } | Detail::Approval { .. } | Detail::Question { .. }
+        Detail::Edit { .. } | Detail::Approval { .. } | Detail::Question { .. } | Detail::Setup
     );
     let text = words(&detail).replace('\n', " ");
     // Extra facts are their own elements, not joined by a middle dot.

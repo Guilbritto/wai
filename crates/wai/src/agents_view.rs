@@ -332,9 +332,14 @@ impl Workspace {
                 .tooltip(tip)
                 .accessibility_label(tip)
         };
+        // A starting draft shows the chat of its send: its worktree is prepared there.
         let session = (self.agents_right)
-            .then(|| self.panes.get(self.focused_pane).and_then(Pane::session))
+            .then(|| match self.panes.get(self.focused_pane) {
+                Some(Pane::Draft(d)) => d.read(cx).starting.clone(),
+                p => p.and_then(Pane::session).cloned(),
+            })
             .flatten();
+        let session = session.as_ref();
         let snoozed = session.and_then(|s| snoozed_section(s.read(cx), cx));
         let why = session.and_then(|s| why_section(s.read(cx), cx));
         let worktree =

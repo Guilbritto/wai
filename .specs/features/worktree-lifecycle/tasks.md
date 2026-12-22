@@ -1029,6 +1029,9 @@ Proof: run wai | proc::tests::wt_run_until_stops_on_cancel ... ok
 **C87** - A stop while the setup card waits returns to the draft and keeps the worktree (WT-45, AC 15)
 Proof: run wai | start::tests::wt_stop_while_the_card_waits_returns_to_the_draft ... ok
 
+**C88** - While the worktree is prepared the inspector shows its Worktree section, and its agent row reads "Starts after setup" until the setup ends (WT-44, WT-47, WT-49, AC 14)
+Proof: run wai | start::tests::wt_inspector_shows_the_worktree_while_it_is_prepared ... ok
+
 **C66** - With neither `copy` nor `setup`, the group holds only the add step (WT-46, AC 16)
 Proof: run wai | start::tests::wt_no_config_gives_only_the_add_step ... ok
 
@@ -1106,8 +1109,8 @@ Proof: `grep -q "Settings row with status line" docs/design-system.md && grep -q
 
 The feature's live state, written as it happens - a compaction gives no warning.
 
-**Settled mid-build:** (orchestrator) `#[allow(dead_code)]` marked `ponytail:` on helpers without a caller yet; each goes when its caller lands, and none remain after T34. `save_state` fills the new `AppState` fields from `..AppState::default()` until T24 keeps them. T30 added `wt_stop_while_the_card_waits_returns_to_the_draft` (C87), so every later running `wt_` count in `wai` is one higher than its task states.
-**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, returned 1d0a9b8; batch 2 (Phase 2, T9-T16) from 1d0a9b8, returned 50a4e3f; batch 3 (Phase 3, T17-T24) from 50a4e3f, returned fbc2d4f; batch 4 (Phase 4, T25-T30) from fbc2d4f, returned 831cf07; batch 5 (Phases 5-6, T31-T36) from 831cf07, 2026-12-21.
+**Settled mid-build:** (orchestrator) `#[allow(dead_code)]` marked `ponytail:` on helpers without a caller yet; each goes when its caller lands, and none remain after T34. `save_state` fills the new `AppState` fields from `..AppState::default()` until T24 keeps them. T30 added `wt_stop_while_the_card_waits_returns_to_the_draft` (C87), so every later running `wt_` count in `wai` is one higher than its task states. After batch 5 the pictures showed the inspector empty while a worktree was prepared: the inspector now reads a starting draft's chat, `prepare_worktree` sets its head and records Setup Running before the script runs, and `wt_inspector_shows_the_worktree_while_it_is_prepared` (C88) holds it; the Worktrees page took the capture's circle icons, its script notes under the label, and its row menu's icons in one column under the button's right edge; "Waiting to run setup" is orange like the other Needs You rows.
+**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, returned 1d0a9b8; batch 2 (Phase 2, T9-T16) from 1d0a9b8, returned 50a4e3f; batch 3 (Phase 3, T17-T24) from 50a4e3f, returned fbc2d4f; batch 4 (Phase 4, T25-T30) from fbc2d4f, returned 831cf07; batch 5 (Phases 5-6, T31-T36) from 831cf07, 2026-12-21, returned d400db5.
 **Walked:** not yet.
 
 ---

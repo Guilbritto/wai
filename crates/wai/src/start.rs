@@ -518,6 +518,17 @@ async fn prepare_worktree(
         copied: None,
         setup: None,
     };
+    // The inspector draws the new worktree, and "Starts after setup", while it is prepared.
+    let head = cx
+        .background_spawn({
+            let path = wt.path.clone();
+            async move { git::head(&path) }
+        })
+        .await;
+    chat.update(cx, |chat, cx| {
+        chat.preparing = config.setup.is_some();
+        chat.set_home(head, cx);
+    });
     if !config.copy.is_empty() {
         let k = chat.update(cx, |chat, cx| {
             chat.prepare_step(group, prep("Copying files", false, StepState::Running), cx)
@@ -570,6 +581,7 @@ async fn prepare_worktree(
                     step.meta = "Skipped".into();
                     record.setup = Some(wai_settings::SetupState::Skipped);
                     chat.update(cx, |chat, cx| {
+                        chat.preparing = false;
                         chat.set_prepare_step(group, asked.unwrap_or_default(), step, cx)
                     });
                     this.update(cx, |this, cx| {
@@ -590,15 +602,17 @@ async fn prepare_worktree(
             step.state = StepState::Running;
             step.meta = String::new();
         }
-        let k = chat.update(cx, |chat, cx| {
-            chat.preparing = true;
-            match asked {
-                Some(k) => {
-                    chat.set_prepare_step(group, k, step.clone(), cx);
-                    k
-                }
-                None => chat.prepare_step(group, step.clone(), cx),
+        record.setup = Some(wai_settings::SetupState::Running);
+        this.update(cx, |this, cx| {
+            this.record_worktree(wt.path.clone(), record.clone(), cx)
+        })
+        .ok()?;
+        let k = chat.update(cx, |chat, cx| match asked {
+            Some(k) => {
+                chat.set_prepare_step(group, k, step.clone(), cx);
+                k
             }
+            None => chat.prepare_step(group, step.clone(), cx),
         });
         let shell = this.update(cx, |this, _| this.shell.clone()).ok()?;
         // A real thread outside the executor, like the agent's own I/O: the script may
@@ -1726,6 +1740,61 @@ mod tests {
 
     #[cfg(unix)]
     #[gpui_kit::test]
+    fn wt_inspector_shows_the_worktree_while_it_is_prepared(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let hold = tmp.path().join("hold");
+        let command = format!(
+            "while [ ! -f {} ]; do sleep 0.05; done; touch ready",
+            hold.display()
+        );
+        let (workspace, cx, _root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            &format!("copy = [\"secret.env\"]\nsetup = '{command}'\n"),
+            None,
+            "See it",
+        );
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
+        workspace.update(cx, |w, _| w.agents_right = true);
+        wait_card(cx);
+        let said =
+            |id: &'static str, cx: &mut VisualTestContext| crate::sidebar::tests::label(id, cx);
+        let agent = |cx: &mut VisualTestContext| {
+            crate::sidebar::tests::label(("inspector-agent", 0usize), cx)
+        };
+        let waiting = |cx: &mut VisualTestContext| {
+            said("inspector-worktree-setup", cx).as_deref() == Some("Setup, Waiting for you")
+        };
+        wait_until(cx, "the Worktree section", waiting);
+        assert_eq!(
+            said("inspector-worktree-branch", cx).as_deref(),
+            Some("Branch, wai/see-it")
+        );
+        assert_eq!(
+            said("inspector-worktree-path", cx).as_deref(),
+            Some("Path, .worktrees/see-it")
+        );
+        assert_eq!(
+            said("inspector-worktree-copied", cx).as_deref(),
+            Some("Copied, 1 file")
+        );
+        assert_eq!(agent(cx).as_deref(), Some("fake, Starts after setup"));
+        click("script-run-once", cx);
+        wait_until(cx, "the script running", |cx| {
+            said("inspector-worktree-setup", cx).as_deref() == Some("Setup, Running")
+        });
+        assert_eq!(agent(cx).as_deref(), Some("fake, Starts after setup"));
+        std::fs::write(&hold, "").unwrap();
+        one_session(&workspace, cx);
+        wait_until(cx, "the setup done", |cx| {
+            said("inspector-worktree-setup", cx).as_deref() == Some("Setup, Done")
+        });
+        assert_ne!(agent(cx).as_deref(), Some("fake, Starts after setup"));
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
     fn wt_run_once_records_no_approval(cx: &mut TestAppContext) {
         let (workspace, cx, root, _dir) = worktree_send(
             cx,
@@ -1862,16 +1931,15 @@ mod tests {
         assert!(alive());
         cx.simulate_keystrokes("escape");
         wait_until(cx, "the script to end", |_| !alive());
+        // The record says Running while the script runs, then Skipped.
         wait_until(cx, "the record", |cx| {
-            workspace.read_with(cx, |w, _| !w.worktree_records.is_empty())
+            workspace.read_with(cx, |w, _| {
+                (w.worktree_records.values().next())
+                    .is_some_and(|r| r.setup == Some(wai_settings::SetupState::Skipped))
+            })
         });
         assert!(root.join(".worktrees/stop-it").exists());
         assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
-        let record = workspace.read_with(cx, |w, _| w.worktree_records.values().next().cloned());
-        assert_eq!(
-            record.unwrap().setup,
-            Some(wai_settings::SetupState::Skipped)
-        );
         leave(&workspace, cx);
     }
 
