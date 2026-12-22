@@ -452,9 +452,9 @@ pub(crate) fn worktree_list(root: &Path) -> Result<Vec<WorktreeEntry>, String> {
         .collect())
 }
 
-/// Lines of `status --porcelain`, untracked files included.
+/// Lines of `status --porcelain`, untracked files included one by one (`-uall`).
 pub(crate) fn uncommitted(path: &Path) -> usize {
-    run(path, &["status", "--porcelain"]).map_or(0, |s| s.lines().count())
+    run(path, &["status", "--porcelain", "-uall"]).map_or(0, |s| s.lines().count())
 }
 
 /// Commits `branch` holds that `default` does not.
@@ -2173,6 +2173,12 @@ pub(crate) mod tests {
             std::fs::write(wt.join(f), f).unwrap();
         }
         assert_eq!(uncommitted(&wt), 4);
+        std::fs::create_dir(wt.join("dir")).unwrap();
+        for f in ["d1", "d2", "d3"] {
+            std::fs::write(wt.join("dir").join(f), f).unwrap();
+        }
+        assert_eq!(uncommitted(&wt), 7, "an untracked folder counts its files");
+        std::fs::remove_dir_all(wt.join("dir")).unwrap();
         git(&root, &["merge", "wai/x"]);
         assert_eq!(ahead(&root, "main", "wai/x"), 0);
         assert!(contains(&root, "main", "wai/x"));

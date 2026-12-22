@@ -920,6 +920,9 @@ Proof: run wai | settings_view::worktrees::tests::wt_merged_dirty_row_has_no_del
 **C91** - A blocked worktree opens no delete dialog (WT-19, WT-21)
 Proof: run wai | workspace::tests::wt_delete_blocked_opens_no_dialog ... ok
 
+**C95** - An untracked folder of 3 files counts 3 uncommitted files (WT-06, WT-19, WT-21)
+Proof: run wai | git::tests::wt_uncommitted_and_ahead_counts ... ok
+
 ### P1: The project's worktree settings
 
 **C29** - The fields show `copy` joined by ", ", `setup` and `on_archive` (WT-23, AC 1)
