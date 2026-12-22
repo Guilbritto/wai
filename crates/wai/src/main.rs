@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod account;
+mod agent_tools;
 mod agents;
 mod agents_view;
 mod app;

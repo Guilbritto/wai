@@ -146,9 +146,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_initialize_echoes_the_version`, `r06_lists_the_eight_tools` (exactly the eight names, in that order), `r06_open_session_takes_no_agent_mode_or_model` (its schema's properties are `prompt`, `title` and `worktree`), `r06_tools_call_becomes_a_call` and `r06_unknown_method_is_an_error` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- r06_`
-- [ ] Test count: 5 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_initialize_echoes_the_version`, `r06_lists_the_eight_tools` (exactly the eight names, in that order), `r06_open_session_takes_no_agent_mode_or_model` (its schema's properties are `prompt`, `title` and `worktree`), `r06_tools_call_becomes_a_call` and `r06_unknown_method_is_an_error` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- r06_`
+- [x] Test count: 5 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
