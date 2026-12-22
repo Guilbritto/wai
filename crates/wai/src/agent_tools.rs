@@ -306,6 +306,8 @@ pub(crate) fn with_tools(mcp: &mut Vec<McpServer>, token: &str, cx: &App) {
     });
 }
 
+const OFF: &str = "Tools for agents are off in wai's settings.";
+
 impl Workspace {
     /// Starts the server the sessions' `wai` relays reach, before any session starts.
     pub fn serve_agent_tools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -329,9 +331,72 @@ impl Workspace {
         .detach();
     }
 
-    /// One call from a session, answered on its `reply`.
-    pub(crate) fn agent_tool(&mut self, call: Call, _window: &mut Window, _cx: &mut Context<Self>) {
-        call.reply.try_send(Err("Unknown tool.".into())).ok();
+    /// One call from a session, answered on its `reply` now or, for a tool that waits, later.
+    pub(crate) fn agent_tool(&mut self, call: Call, window: &mut Window, cx: &mut Context<Self>) {
+        let Call {
+            token,
+            tool,
+            args,
+            reply,
+        } = call;
+        if let Some(answer) = self.run_tool(&token, &tool, &args, &reply, window, cx) {
+            reply.try_send(answer).ok();
+        }
+    }
+
+    /// `None`: the tool answers on `reply` itself.
+    fn run_tool(
+        &mut self,
+        token: &str,
+        tool: &str,
+        args: &Value,
+        _reply: &Sender<Result<Value, String>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Result<Value, String>> {
+        if !self.settings.agent_tools {
+            return Some(Err(OFF.into()));
+        }
+        if !self
+            .sessions
+            .iter()
+            .any(|s| s.read(cx).browser_token == token)
+        {
+            return Some(Err("This session is not open in wai.".into()));
+        }
+        if let Some(id) = args.get("session").and_then(Value::as_str)
+            && !self.visible_sessions().any(|s| s.read(cx).id == id)
+        {
+            return Some(Err(format!("No session {id} is open in wai.")));
+        }
+        Some(match tool {
+            "list_sessions" => Ok(self.list_for_agent(cx)),
+            _ => Err(format!("Unknown tool {tool}.")),
+        })
+    }
+
+    /// `list_sessions`: the sessions the sidebar lists.
+    fn list_for_agent(&self, cx: &App) -> Value {
+        let sessions: Vec<_> = (self.visible_sessions())
+            .map(|session| {
+                let s = session.read(cx);
+                let branch = (s.head.as_ref())
+                    .filter(|h| h.worktree)
+                    .and_then(|h| h.branch.clone());
+                json!({
+                    "session": s.id,
+                    "agent": s.agent,
+                    "title": s.model.named_title(),
+                    "state": crate::workspace::state_name(s.status()),
+                    "lifecycle": crate::lifecycle::name(&s.model.lifecycle),
+                    "folder": s.cwd,
+                    "branch": branch,
+                    "pr": s.pr.as_ref().map(crate::pr::ext_json),
+                    "opened_by": s.opened_by,
+                })
+            })
+            .collect();
+        json!({"sessions": sessions})
     }
 }
 
@@ -720,5 +785,172 @@ mod tests {
             servers
         });
         assert!(servers.is_empty(), "{servers:?}");
+    }
+
+    /// A tool call the app's way: over the real server, from a thread, as the relay does.
+    #[cfg(unix)]
+    pub(crate) fn tool(
+        _workspace: &Entity<Workspace>,
+        token: &str,
+        name: &str,
+        args: Value,
+        cx: &mut VisualTestContext,
+    ) -> Result<Value, String> {
+        let addr = cx.update(|_, cx| cx.global::<AgentTools>().addr.clone());
+        let (at, owned) = (format!("{addr}/{token}"), name.to_string());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(call(&at, &owned, args)).ok());
+        let mut answer = None;
+        wait_until(cx, name, |_| {
+            answer = answer.take().or(rx.try_recv().ok());
+            answer.is_some()
+        });
+        answer.unwrap()
+    }
+
+    #[cfg(unix)]
+    fn ids(list: &Value) -> Vec<&str> {
+        list["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["session"].as_str().unwrap())
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_calls_are_refused_when_off(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let session = start_now(&workspace, cx);
+        let token = token_of(&session, cx);
+        assert!(tool(&workspace, &token, "list_sessions", json!({}), cx).is_ok());
+        workspace.update(cx, |w, _| w.settings.agent_tools = false);
+        assert_eq!(
+            tool(&workspace, &token, "list_sessions", json!({}), cx),
+            Err("Tools for agents are off in wai's settings.".to_string())
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_unknown_token_is_refused(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        start_now(&workspace, cx);
+        assert_eq!(
+            tool(&workspace, "no-such-token", "list_sessions", json!({}), cx),
+            Err("This session is not open in wai.".to_string())
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_list_sessions_has_every_listed_session(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let first = start_now(&workspace, cx);
+        let second = start_now(&workspace, cx);
+        let third = start_now(&workspace, cx);
+        let id_of = |s: &Entity<ChatSession>, cx: &mut VisualTestContext| {
+            s.read_with(cx, |s, _| s.id.clone())
+        };
+        let (first_id, second_id, third_id) =
+            (id_of(&first, cx), id_of(&second, cx), id_of(&third, cx));
+        let folder = std::env::temp_dir().join("wai-r06-worktree");
+        second.update(cx, |s, cx| {
+            s.rename(Some("Fix the build".into()), cx);
+            s.head = Some(crate::git::Head {
+                root: folder.clone(),
+                folder: std::env::temp_dir(),
+                branch: Some("feat/fix-build".into()),
+                worktree: true,
+            });
+            s.pr = Some(wai_settings::PullRequest {
+                number: 42,
+                url: "https://github.com/acme/app/pull/42".into(),
+                title: "Fix the build".into(),
+                ..Default::default()
+            });
+            s.opened_by = Some(first_id.clone());
+            s.cwd = folder.clone();
+        });
+        let token = token_of(&second, cx);
+        let list = tool(&workspace, &token, "list_sessions", json!({}), cx).unwrap();
+        assert_eq!(ids(&list), [&first_id, &second_id, &third_id]);
+        let entries = list["sessions"].as_array().unwrap();
+        assert_eq!(entries[1]["agent"], "fake");
+        assert_eq!(entries[1]["title"], "Fix the build");
+        assert_eq!(entries[1]["state"], "idle");
+        assert_eq!(entries[1]["lifecycle"], "active");
+        assert_eq!(entries[1]["folder"], folder.to_str().unwrap());
+        assert_eq!(entries[1]["branch"], "feat/fix-build");
+        assert_eq!(entries[1]["pr"]["number"], 42);
+        assert_eq!(
+            entries[1]["pr"]["url"],
+            "https://github.com/acme/app/pull/42"
+        );
+        assert_eq!(entries[1]["opened_by"], first_id);
+        for plain in [&entries[0], &entries[2]] {
+            assert_eq!(plain["agent"], "fake");
+            assert_eq!(plain["state"], "idle");
+            assert_eq!(plain["lifecycle"], "active");
+            assert_eq!(
+                plain["folder"],
+                crate::sidebar::canonical(&std::env::temp_dir())
+                    .to_str()
+                    .unwrap()
+            );
+            assert!(plain["branch"].is_null() && plain["pr"].is_null());
+            assert!(plain["opened_by"].is_null());
+        }
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_hidden_session_is_neither_listed_nor_reached(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let caller = start_now(&workspace, cx);
+        let hidden = start_now(&workspace, cx);
+        let id = hidden.read_with(cx, |s, _| s.id.clone());
+        let ext = wai_ext::ExtId::new("opener").unwrap();
+        workspace.update(cx, |w, _| {
+            w.hidden.insert(hidden.entity_id(), ext);
+        });
+        let token = token_of(&caller, cx);
+        let list = tool(&workspace, &token, "list_sessions", json!({}), cx).unwrap();
+        assert_eq!(list["sessions"].as_array().unwrap().len(), 1);
+        assert!(!ids(&list).contains(&id.as_str()));
+        for name in [
+            "read_session",
+            "prompt_session",
+            "cancel_session",
+            "close_session",
+            "settle_session",
+            "link_pr",
+        ] {
+            let args = json!({"session": id, "text": "hi", "pr": "1"});
+            assert_eq!(
+                tool(&workspace, &token, name, args, cx),
+                Err(format!("No session {id} is open in wai.")),
+                "{name}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_unknown_session_is_refused(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let session = start_now(&workspace, cx);
+        let token = token_of(&session, cx);
+        assert_eq!(
+            tool(
+                &workspace,
+                &token,
+                "read_session",
+                json!({"session": "s9"}),
+                cx
+            ),
+            Err("No session s9 is open in wai.".to_string())
+        );
     }
 }

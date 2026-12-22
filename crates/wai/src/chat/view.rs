@@ -297,6 +297,8 @@ pub struct ChatSession {
     pub review_comments: Vec<ReviewComment>,
     /// The pull request this session opened, and the state of its watch.
     pub pr: Option<wai_settings::PullRequest>,
+    /// The id of the session that opened this one with `open_session`.
+    pub opened_by: Option<String>,
     /// The session's repository, once its folder is known to be in one.
     pub(crate) source_control: Option<Entity<crate::source_control::SourceControl>>,
     pub(super) _subscriptions: Vec<Subscription>,
@@ -418,6 +420,7 @@ impl ChatSession {
             terminal: None,
             review_comments: Vec::new(),
             pr: None,
+            opened_by: None,
             source_control: None,
             _subscriptions: subscriptions,
         };

@@ -226,9 +226,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_calls_are_refused_when_off` (a session started while on; the switch turned off; its call gets the sentence), `r06_unknown_token_is_refused`, `r06_list_sessions_has_every_listed_session` (three sessions, one on a worktree branch with a PR and an opener: every field), `r06_hidden_session_is_neither_listed_nor_reached` and `r06_unknown_session_is_refused` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 17 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_calls_are_refused_when_off` (a session started while on; the switch turned off; its call gets the sentence), `r06_unknown_token_is_refused`, `r06_list_sessions_has_every_listed_session` (three sessions, one on a worktree branch with a PR and an opener: every field), `r06_hidden_session_is_neither_listed_nor_reached` and `r06_unknown_session_is_refused` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 17 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

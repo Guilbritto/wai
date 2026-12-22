@@ -6465,7 +6465,7 @@ fn fork_failure(error: &AgentError) -> String {
 }
 
 /// A session's state as extensions see it.
-fn state_name(state: &TurnState) -> &'static str {
+pub(crate) fn state_name(state: &TurnState) -> &'static str {
     match state {
         TurnState::Idle => "idle",
         TurnState::Working => "working",
