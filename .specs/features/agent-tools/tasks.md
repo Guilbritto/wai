@@ -425,9 +425,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_child_runs_in_the_openers_mode` (opener in `plan`, child in `plan` before its first prompt) and `r06_refused_mode_ends_the_child` (no session left, no prompt sent, the sentence answered) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 43 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_child_runs_in_the_openers_mode` (opener in `plan`, child in `plan` before its first prompt) and `r06_refused_mode_ends_the_child` (no session left, no prompt sent, the sentence answered) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 43 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

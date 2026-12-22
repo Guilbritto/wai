@@ -631,6 +631,22 @@ impl ChatSession {
         }
     }
 
+    /// Takes the first message back, so no mode or option change sends it as it settles.
+    pub(crate) fn hold_first(&mut self) -> Option<Message> {
+        self.first.take()
+    }
+
+    /// Whether the mode and option changes asked of the agent have all been answered.
+    pub(crate) fn mode_settled(&self) -> bool {
+        self.settling == 0
+    }
+
+    /// Puts back the message `hold_first` took, and sends it.
+    pub(crate) fn release_first(&mut self, first: Option<Message>, cx: &mut Context<Self>) {
+        self.first = first;
+        self.send_first(cx);
+    }
+
     /// What the user typed here while the session started, then the messages queued, a blank
     /// line apart: it goes back to the draft.
     pub fn leftover(&self, cx: &App) -> Message {

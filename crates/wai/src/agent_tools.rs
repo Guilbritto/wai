@@ -292,7 +292,7 @@ pub(crate) struct AgentTools {
 impl Global for AgentTools {}
 
 /// The mode a session runs in: its mode option when the agent has one, else its ACP mode.
-fn mode_of(s: &ChatSession) -> Option<String> {
+pub(crate) fn mode_of(s: &ChatSession) -> Option<String> {
     let option = (s.model.config.iter()).find(|o| o.category == ConfigCategory::Mode);
     match option {
         Some(option) => Some(option.current.clone()),
@@ -1902,5 +1902,72 @@ mod tests {
             assert!(w.drafts.is_empty());
             assert_eq!(w.sessions.len(), 1);
         });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_child_runs_in_the_openers_mode(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (flags, file) = prompt_flags(&dir, "");
+        let (workspace, cx) = serving(&flags, true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        caller.update(cx, |s, cx| s.set_mode("plan".into(), cx));
+        wait_until(cx, "the mode", |cx| {
+            caller.read_with(cx, |s, _| s.mode_settled())
+        });
+        assert_eq!(caller.read_with(cx, |s, _| mode_of(s)), Some("plan".into()));
+
+        let id = opened_id(tool(
+            &workspace,
+            &token,
+            "open_session",
+            json!({"prompt": "plan it"}),
+            cx,
+        ));
+        wait_until(cx, "the prompt", |_| !prompts(&file).is_empty());
+        let child = workspace.read_with(cx, |w, cx| {
+            (w.sessions.iter())
+                .find(|c| c.read(cx).id == id)
+                .cloned()
+                .expect("the child")
+        });
+        assert_eq!(child.read_with(cx, |s, _| mode_of(s)), Some("plan".into()));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_refused_mode_ends_the_child(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let reject = dir.path().join("reject");
+        let (flags, file) = prompt_flags(
+            &dir,
+            &format!("--reject-mode-file {}", wai_agent::quote(&reject)),
+        );
+        let (workspace, cx) = serving(&flags, true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        caller.update(cx, |s, cx| s.set_mode("plan".into(), cx));
+        wait_until(cx, "the mode", |cx| {
+            caller.read_with(cx, |s, _| s.mode_settled())
+        });
+        std::fs::write(&reject, "").unwrap();
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "open_session",
+            json!({"prompt": "plan it"}),
+            cx,
+        );
+        assert_eq!(
+            answer,
+            Err("wai could not start the new session in this session's mode.".to_string())
+        );
+        workspace.read_with(cx, |w, _| {
+            assert!(w.drafts.is_empty());
+            assert_eq!(w.sessions.len(), 1);
+        });
+        assert!(prompts(&file).is_empty());
     }
 }

@@ -8,6 +8,7 @@ use gpui_kit::*;
 use wai_agent::{AgentError, ConfigCategory, SessionStarted};
 use wai_settings::{NewSessions, agent_label, shown};
 
+use crate::agent_tools::{Opener, mode_of};
 use crate::agents::AgentStatus;
 use crate::chat::addressed;
 use crate::chat::model::{PrepStep, ScriptAsk, ScriptChoice, ScriptKind, StepState};
@@ -406,7 +407,9 @@ impl Workspace {
                     });
                 }
                 this.land(chat.clone(), early, model, window, cx);
-                if let Some(mode) = mode {
+                // A child's first message waits until its agent took the opener's mode.
+                let held = by.is_some().then(|| chat.update(cx, |chat, _| chat.hold_first()));
+                if let Some(mode) = mode.clone() {
                     chat.update(cx, |chat, cx| {
                         let option = (chat.model.config.iter())
                             .find(|o| o.category == ConfigCategory::Mode)
@@ -420,7 +423,12 @@ impl Workspace {
                         }
                     });
                 }
-                chat.update(cx, |chat, cx| chat.send_first(cx));
+                match (by, held) {
+                    (Some(by), Some(held)) => {
+                        this.finish_child(chat.clone(), held, mode, by, window, cx)
+                    }
+                    _ => chat.update(cx, |chat, cx| chat.send_first(cx)),
+                }
                 this.drafts.retain(|d| *d != draft);
                 let pane = this.panes.iter().position(|p| p.draft() == Some(&draft));
                 if let Some(ix) = pane {
@@ -433,10 +441,43 @@ impl Workspace {
                 }
                 this.save_state(cx);
                 cx.notify();
-                if let Some(by) = by {
-                    let session = chat.read(cx).id.clone();
-                    by.reply.try_send(Ok(serde_json::json!({ "session": session }))).ok();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Once the child's agent settled the opener's `mode`, sends its first message and answers
+    /// the opener the child's id; an agent that refused the mode ends the child unprompted.
+    fn finish_child(
+        &mut self,
+        chat: Entity<ChatSession>,
+        held: Option<gpui_kit::component::input::InputContent>,
+        mode: Option<String>,
+        by: Opener,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            // ponytail: polls every 20 ms; the mode change has no end event of its own.
+            while chat.read_with(cx, |chat, _| !chat.mode_settled()) {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(20))
+                    .await;
+            }
+            this.update_in(cx, |this, window, cx| {
+                let took = mode.is_none_or(|m| mode_of(chat.read(cx)) == Some(m));
+                if !took {
+                    this.end_session(&chat, window, cx);
+                    let refused = "wai could not start the new session in this session's mode.";
+                    by.reply.try_send(Err(refused.into())).ok();
+                    return;
                 }
+                chat.update(cx, |chat, cx| chat.release_first(held, cx));
+                let session = chat.read(cx).id.clone();
+                by.reply
+                    .try_send(Ok(serde_json::json!({ "session": session })))
+                    .ok();
             })
             .ok();
         })
