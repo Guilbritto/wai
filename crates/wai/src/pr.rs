@@ -776,6 +776,41 @@ pub(crate) fn read(gh: &Path, root: &Path, number: u64) -> Result<Read, String> 
     parse_view(&view, &lines)
 }
 
+/// `<owner>/<repo>` of the GitHub repository `root` is in.
+pub(crate) fn repo_name(gh: &Path, root: &Path) -> Result<String, String> {
+    let out = gh_run(
+        gh,
+        root,
+        &[
+            "repo",
+            "view",
+            "--json",
+            "nameWithOwner",
+            "-q",
+            ".nameWithOwner",
+        ],
+        GH_TIMEOUT,
+        None,
+    )?;
+    Ok(out.trim().to_string())
+}
+
+/// A pull request given as `41`, `#41` or `https://github.com/<owner>/<repo>/pull/41`: its
+/// `<owner>/<repo>` when a URL names one, and its number.
+pub(crate) fn parse_ref(text: &str) -> Option<(Option<String>, u64)> {
+    let text = text.trim();
+    if let Ok(n) = text.trim_start_matches('#').parse() {
+        return Some((None, n));
+    }
+    let path = text.strip_prefix("https://github.com/")?;
+    let mut parts = path.trim_end_matches('/').split('/');
+    let (owner, repo, pull, n) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    if pull != "pull" || owner.is_empty() || repo.is_empty() || parts.next().is_some() {
+        return None;
+    }
+    Some((Some(format!("{owner}/{repo}")), n.parse().ok()?))
+}
+
 /// The login `gh` is signed in as.
 pub(crate) fn me(gh: &Path, root: &Path) -> Result<String, String> {
     let out = gh_run(
@@ -1554,7 +1589,7 @@ pub(crate) mod tests {
     }
 
     /// A fake `gh` in `dir`: it answers from `<key>.out`, `<key>.err` and `<key>.code` files the
-    /// test writes with `answer` (key `pr_create`, `pr_view`, `api_user` or `api`), and logs each
+    /// test writes with `answer` (key `pr_create`, `pr_view`, `api_user`, `repo_view` or `api`), and logs each
     /// call's arguments, `GH_PROMPT_DISABLED` and the size of its stdin; the last stdin is kept
     /// in `stdin`.
     #[cfg(unix)]
@@ -1565,7 +1600,7 @@ pub(crate) mod tests {
             "#!/bin/sh\nd='{d}'\nbody=$(cat)\necho \"$* [$GH_PROMPT_DISABLED] stdin=${{#body}}\" >> \"$d/log\"\n\
              printf %s \"$body\" > \"$d/stdin\"\n\
              if [ -f \"$d/delay\" ]; then echo s >> \"$d/span\"; sleep $(cat \"$d/delay\"); echo e >> \"$d/span\"; fi\n\
-             case \"$1 $2\" in \"pr create\") k=pr_create;; \"pr view\") k=pr_view;; \"api user\") k=api_user;; *) k=api;; esac\n\
+             case \"$1 $2\" in \"pr create\") k=pr_create;; \"pr view\") k=pr_view;; \"api user\") k=api_user;; \"repo view\") k=repo_view;; *) k=api;; esac\n\
              [ -f \"$d/$k.err\" ] && cat \"$d/$k.err\" >&2\n[ -f \"$d/$k.out\" ] && cat \"$d/$k.out\"\n\
              [ -f \"$d/$k.code\" ] && exit $(cat \"$d/$k.code\")\nexit 0\n",
             d = dir.display()
@@ -1581,6 +1616,34 @@ pub(crate) mod tests {
         std::fs::write(dir.join(format!("{key}.out")), out).unwrap();
         std::fs::write(dir.join(format!("{key}.err")), err).unwrap();
         std::fs::write(dir.join(format!("{key}.code")), code.to_string()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn r06_repo_name_reads_name_with_owner() {
+        let tmp = tempfile::tempdir().unwrap();
+        let gh = fake_gh(tmp.path());
+        answer(tmp.path(), "repo_view", "Guilbritto/wai\n", "", 0);
+        assert_eq!(repo_name(&gh, tmp.path()), Ok("Guilbritto/wai".to_string()));
+        assert_eq!(
+            gh_log(tmp.path()).lines().next(),
+            Some("repo view --json nameWithOwner -q .nameWithOwner [1] stdin=0")
+        );
+        answer(tmp.path(), "repo_view", "", "no git remotes found\n", 1);
+        assert!(repo_name(&gh, tmp.path()).is_err());
+    }
+
+    #[test]
+    fn r06_pr_ref_reads_a_number_or_url() {
+        assert_eq!(parse_ref("41"), Some((None, 41)));
+        assert_eq!(parse_ref("#41"), Some((None, 41)));
+        assert_eq!(
+            parse_ref("https://github.com/o/r/pull/41"),
+            Some((Some("o/r".to_string()), 41))
+        );
+        assert_eq!(parse_ref("https://github.com/o/r/issues/41"), None);
+        assert_eq!(parse_ref("the pull request"), None);
+        assert_eq!(parse_ref(""), None);
     }
 
     #[cfg(unix)]

@@ -326,9 +326,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `pr::tests::r06_repo_name_reads_name_with_owner` (arguments and answer; a failing `gh` is an error) and `r06_pr_ref_reads_a_number_or_url` (the three forms; an issue URL and text are `None`) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 33 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `pr::tests::r06_repo_name_reads_name_with_owner` (arguments and answer; a failing `gh` is an error) and `r06_pr_ref_reads_a_number_or_url` (the three forms; an issue URL and text are `None`) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 33 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
