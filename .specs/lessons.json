@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 58,
+  "next_id": 64,
   "lessons": [
     {
       "id": "L-001",
@@ -335,17 +335,19 @@
       "text": "Prove a criterion through the code path the app calls, not a helper nothing uses",
       "signal": "weak_test",
       "scope": "tests",
-      "status": "candidate",
+      "status": "confirmed",
       "features": [
-        "wai-login"
+        "wai-login",
+        "worktree-lifecycle"
       ],
-      "recurrence": 1,
+      "recurrence": 2,
       "harmful": 0,
       "evidence": [
-        "C9, C10 (tests)"
+        "C9, C10 (tests)",
+        ".specs/features/worktree-lifecycle/verification.md F4 (tests)"
       ],
       "created": "2026-12-13T20:38:46Z",
-      "last_seen": "2026-12-13T20:38:46Z"
+      "last_seen": "2026-12-22T11:05:04Z"
     },
     {
       "id": "L-020",
@@ -515,17 +517,19 @@
       "text": "Compare against a literal expected value at a fixed clock, never against the function under test",
       "signal": "weak_test",
       "scope": "tests",
-      "status": "candidate",
+      "status": "confirmed",
       "features": [
-        "session-lifecycle"
+        "session-lifecycle",
+        "worktree-lifecycle"
       ],
-      "recurrence": 1,
+      "recurrence": 2,
       "harmful": 0,
       "evidence": [
-        "verification.md F8 (C41) (tests)"
+        "verification.md F8 (C41) (tests)",
+        ".specs/features/worktree-lifecycle/verification.md F7 (tests)"
       ],
       "created": "2026-12-18T18:43:02Z",
-      "last_seen": "2026-12-18T18:43:02Z"
+      "last_seen": "2026-12-22T11:05:04Z"
     },
     {
       "id": "L-030",
@@ -625,17 +629,19 @@
       "text": "Prove a disabled rule in every state the criterion lists, at the control the user clicks",
       "signal": "weak_test",
       "scope": "ui",
-      "status": "candidate",
+      "status": "confirmed",
       "features": [
-        "review-pane"
+        "review-pane",
+        "worktree-lifecycle"
       ],
-      "recurrence": 1,
+      "recurrence": 2,
       "harmful": 0,
       "evidence": [
-        "verification.md F3 (C64) (ui)"
+        "verification.md F3 (C64) (ui)",
+        ".specs/features/worktree-lifecycle/verification.md F8 (ui)"
       ],
       "created": "2026-12-19T19:04:54Z",
-      "last_seen": "2026-12-19T19:04:54Z"
+      "last_seen": "2026-12-22T11:05:04Z"
     },
     {
       "id": "L-036",
@@ -1032,6 +1038,114 @@
       ],
       "created": "2026-12-21T09:58:42Z",
       "last_seen": "2026-12-21T09:58:42Z"
+    },
+    {
+      "id": "L-058",
+      "key": "ac_gap::send every control that runs an action through the same guard as its menu item",
+      "text": "Send every control that runs an action through the same guard as its menu item",
+      "signal": "ac_gap",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "worktree-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        ".specs/features/worktree-lifecycle/verification.md F1 (ui)"
+      ],
+      "created": "2026-12-22T11:05:04Z",
+      "last_seen": "2026-12-22T11:05:04Z"
+    },
+    {
+      "id": "L-059",
+      "key": "ac_gap::match a merged pull request to a branch by its tip and merge time not its name alone",
+      "text": "Match a merged pull request to a branch by its tip and merge time, not its name alone",
+      "signal": "ac_gap",
+      "scope": "git",
+      "status": "candidate",
+      "features": [
+        "worktree-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        ".specs/features/worktree-lifecycle/verification.md F2 (git)"
+      ],
+      "created": "2026-12-22T11:05:04Z",
+      "last_seen": "2026-12-22T11:05:04Z"
+    },
+    {
+      "id": "L-060",
+      "key": "ac_gap::keep a timed out process s captured output for its failure message",
+      "text": "Keep a timed-out process's captured output for its failure message",
+      "signal": "ac_gap",
+      "scope": "",
+      "status": "candidate",
+      "features": [
+        "worktree-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        ".specs/features/worktree-lifecycle/verification.md F3"
+      ],
+      "created": "2026-12-22T11:05:04Z",
+      "last_seen": "2026-12-22T11:05:04Z"
+    },
+    {
+      "id": "L-061",
+      "key": "ac_gap::count untracked files with git status uall since plain porcelain folds a folder into one line",
+      "text": "Count untracked files with git status -uall, since plain porcelain folds a folder into one line",
+      "signal": "ac_gap",
+      "scope": "git",
+      "status": "candidate",
+      "features": [
+        "worktree-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        ".specs/features/worktree-lifecycle/verification.md F5 (git)"
+      ],
+      "created": "2026-12-22T11:05:04Z",
+      "last_seen": "2026-12-22T11:05:04Z"
+    },
+    {
+      "id": "L-062",
+      "key": "ac_gap::read and write a setting at the same path its consumer reads",
+      "text": "Read and write a setting at the same path its consumer reads",
+      "signal": "ac_gap",
+      "scope": "",
+      "status": "candidate",
+      "features": [
+        "worktree-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        ".specs/features/worktree-lifecycle/verification.md F6"
+      ],
+      "created": "2026-12-22T11:05:04Z",
+      "last_seen": "2026-12-22T11:05:04Z"
+    },
+    {
+      "id": "L-063",
+      "key": "weak_test::expose a glyph s tone where a test can read it and assert it",
+      "text": "Expose a glyph's tone where a test can read it, and assert it",
+      "signal": "weak_test",
+      "scope": "ui",
+      "status": "candidate",
+      "features": [
+        "worktree-lifecycle"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        ".specs/features/worktree-lifecycle/verification.md F9 (ui)"
+      ],
+      "created": "2026-12-22T11:05:04Z",
+      "last_seen": "2026-12-22T11:05:04Z"
     }
   ]
 }

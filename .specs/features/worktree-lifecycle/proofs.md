@@ -1,16 +1,16 @@
 # worktree-lifecycle proofs
 
-**HEAD**: 45e9647
+**HEAD**: 3258375
 **Tree**: clean
 **Shell**: /bin/sh
-**Result**: 96 pass, 4 fail
+**Result**: 100 pass, 0 fail
 
 | Check | Proof | Result |
 | --- | --- | --- |
 | C1 | `run wai / settings_view::tests::wt_nav_has_this_project_group ... ok` | pass |
-| C2 | `browser captures/r02-worktrees-light.running.png` | **diverges** (screens.md) |
+| C2 | `browser captures/r02-worktrees-light.running.png` | pass |
 | C3 | `run wai / settings_view::worktrees::tests::wt_page_shows_header_intro_cards_and_note ... ok` | pass |
-| C4 | `browser captures/r02-worktrees-dark.running.png` | **diverges** (screens.md) |
+| C4 | `browser captures/r02-worktrees-dark.running.png` | pass |
 | C5 | `run wai / settings_view::worktrees::tests::wt_rows_list_main_first_with_count ... ok` | pass |
 | C6 | `run wai / settings_view::worktrees::tests::wt_main_row_shows_branch_tag_and_home_path ... ok` | pass |
 | C7 | `run wai / worktrees::tests::wt_status_line_follows_the_ladder ... ok` | pass |
@@ -54,9 +54,9 @@
 | C38 | `run wai / workspace::tests::wt_disk_change_shows_within_two_seconds ... ok` | pass |
 | C39 | `run settings / edit::tests::wt_refuses_a_file_that_does_not_parse ... ok` | pass |
 | C40 | `run wai / workspace::tests::wt_bad_project_file_shows_a_toast ... ok` | pass |
-| C41 | `browser captures/r02-setup-light.running.png` | **diverges** (screens.md) |
+| C41 | `browser captures/r02-setup-light.running.png` | pass |
 | C42 | `run wai / start::tests::wt_prepare_group_replaces_the_creating_steps ... ok` | pass |
-| C43 | `browser captures/r02-setup-dark.running.png` | **diverges** (screens.md) |
+| C43 | `browser captures/r02-setup-dark.running.png` | pass |
 | C44 | `run wai / start::tests::wt_add_step_shows_the_command_and_duration ... ok` | pass |
 | C45 | `run wai / worktrees::tests::wt_step_duration_words ... ok` | pass |
 | C46 | `run wai / git::tests::wt_copy_copies_matches_without_overwriting ... ok` | pass |
@@ -113,11 +113,11 @@
 `Run wai` - exit 0
 
 ```
-test worktrees::tests::wt_script_timeout_fails ... ok
 test worktrees::tests::wt_read_page_without_gh_has_no_merged_line ... ok
+test worktrees::tests::wt_script_timeout_fails ... ok
 test worktrees::tests::wt_reused_branch_name_is_not_merged ... ok
 
-test result: ok. 119 passed; 0 failed; 0 ignored; 0 measured; 1450 filtered out; finished in 26.27s
+test result: ok. 119 passed; 0 failed; 0 ignored; 0 measured; 1450 filtered out; finished in 26.54s
 
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
    Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/worktree-lifecycle/crates/wai)
@@ -126,17 +126,17 @@ warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dw
   = note: `#[warn(linker_messages)]` on by default
 
 warning: `wai` (bin "wai" test) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.92s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.94s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 
 `Run settings` - exit 0
 
 ```
-test edit::tests::wt_creates_the_project_file ... ok
+test worktree::tests::wt_reads_the_worktree_table ... ok
 test tests::wt_state_keeps_approvals_and_records ... ok
-test edit::tests::wt_writes_worktree_keys_keeping_comments ... ok
 test edit::tests::wt_empty_value_removes_the_key ... ok
+test edit::tests::wt_writes_worktree_keys_keeping_comments ... ok
 
 test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 109 filtered out; finished in 0.00s
 
@@ -145,7 +145,7 @@ running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
      Running unittests src/lib.rs (target/debug/deps/wai_settings-a8208f3ec9f33911)
    Doc-tests wai_settings
 ```

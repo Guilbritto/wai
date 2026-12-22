@@ -8,11 +8,29 @@
 
 Corroborated across multiple features. Safe to apply as guidance.
 
+### L-019 - Prove a criterion through the code path the app calls, not a helper nothing uses
+- signal: `weak_test` · recurrence: 2 feature(s) · scope: `tests` · harmful: 0
+- features: wai-login, worktree-lifecycle
+- evidence: C9, C10 (tests) (+1 more)
+- last seen: 2026-12-22T11:05:04Z
+
+### L-029 - Compare against a literal expected value at a fixed clock, never against the function under test
+- signal: `weak_test` · recurrence: 2 feature(s) · scope: `tests` · harmful: 0
+- features: session-lifecycle, worktree-lifecycle
+- evidence: verification.md F8 (C41) (tests) (+1 more)
+- last seen: 2026-12-22T11:05:04Z
+
 ### L-032 - Take screen captures with the mockup's extensions and window size so environment rows do not hide real differences
 - signal: `spec_deviation` · recurrence: 2 feature(s) · scope: `screenshots` · harmful: 0
 - features: session-lifecycle, review-pane
 - evidence: screens.md round 2 (C1 C2 C39 C40) (screenshots) (+1 more)
 - last seen: 2026-12-19T19:04:54Z
+
+### L-035 - Prove a disabled rule in every state the criterion lists, at the control the user clicks
+- signal: `weak_test` · recurrence: 2 feature(s) · scope: `ui` · harmful: 0
+- features: review-pane, worktree-lifecycle
+- evidence: verification.md F3 (C64) (ui) (+1 more)
+- last seen: 2026-12-22T11:05:04Z
 
 ## Candidates (under observation - do NOT load as guidance yet)
 
@@ -126,12 +144,6 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: verification.md finding 2 (store.rs recorded) (sync)
 - last seen: 2026-12-13T20:38:46Z
 
-### L-019 - Prove a criterion through the code path the app calls, not a helper nothing uses
-- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
-- features: wai-login
-- evidence: C9, C10 (tests)
-- last seen: 2026-12-13T20:38:46Z
-
 ### L-020 - A no-secrets-on-disk test must hand its folder to the code under test and scan for every secret
 - signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
 - features: wai-login
@@ -186,12 +198,6 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: verification.md F7 (C68) (ui)
 - last seen: 2026-12-18T18:43:02Z
 
-### L-029 - Compare against a literal expected value at a fixed clock, never against the function under test
-- signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
-- features: session-lifecycle
-- evidence: verification.md F8 (C41) (tests)
-- last seen: 2026-12-18T18:43:02Z
-
 ### L-030 - Assert absence before and presence after an action, by id
 - signal: `weak_test` · recurrence: 1 feature(s) · scope: `tests` · harmful: 0
 - features: session-lifecycle
@@ -214,12 +220,6 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - signal: `ac_gap` · recurrence: 1 feature(s) · scope: `git` · harmful: 0
 - features: review-pane
 - evidence: verification.md F2 (C21-C23) (git)
-- last seen: 2026-12-19T19:04:54Z
-
-### L-035 - Prove a disabled rule in every state the criterion lists, at the control the user clicks
-- signal: `weak_test` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
-- features: review-pane
-- evidence: verification.md F3 (C64) (ui)
 - last seen: 2026-12-19T19:04:54Z
 
 ### L-036 - Decide a file size limit from the file on disk, not from git's own threshold
@@ -353,6 +353,42 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - features: commit-pr
 - evidence: screens.md round 2, r03-source-control-menu header (screenshots)
 - last seen: 2026-12-21T09:58:42Z
+
+### L-058 - Send every control that runs an action through the same guard as its menu item
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: worktree-lifecycle
+- evidence: .specs/features/worktree-lifecycle/verification.md F1 (ui)
+- last seen: 2026-12-22T11:05:04Z
+
+### L-059 - Match a merged pull request to a branch by its tip and merge time, not its name alone
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `git` · harmful: 0
+- features: worktree-lifecycle
+- evidence: .specs/features/worktree-lifecycle/verification.md F2 (git)
+- last seen: 2026-12-22T11:05:04Z
+
+### L-060 - Keep a timed-out process's captured output for its failure message
+- signal: `ac_gap` · recurrence: 1 feature(s) · harmful: 0
+- features: worktree-lifecycle
+- evidence: .specs/features/worktree-lifecycle/verification.md F3
+- last seen: 2026-12-22T11:05:04Z
+
+### L-061 - Count untracked files with git status -uall, since plain porcelain folds a folder into one line
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `git` · harmful: 0
+- features: worktree-lifecycle
+- evidence: .specs/features/worktree-lifecycle/verification.md F5 (git)
+- last seen: 2026-12-22T11:05:04Z
+
+### L-062 - Read and write a setting at the same path its consumer reads
+- signal: `ac_gap` · recurrence: 1 feature(s) · harmful: 0
+- features: worktree-lifecycle
+- evidence: .specs/features/worktree-lifecycle/verification.md F6
+- last seen: 2026-12-22T11:05:04Z
+
+### L-063 - Expose a glyph's tone where a test can read it, and assert it
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `ui` · harmful: 0
+- features: worktree-lifecycle
+- evidence: .specs/features/worktree-lifecycle/verification.md F9 (ui)
+- last seen: 2026-12-22T11:05:04Z
 
 ## Quarantined (failed when applied - ignore)
 
