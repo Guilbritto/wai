@@ -55,3 +55,12 @@ chat::render::tests::cpr_
 pr_watch::tests::cpr_
 hidden_ask::tests::cpr_
 review::tests::cpr_
+# worktree lifecycle (2026-12-22): these wt_ tests open a workspace with fake agents or terminals, the load
+# that made later workspace agent tests time out on the Windows runner (inbox_, rev_, cpr_). They run on
+# macOS; the git, worktrees, proc, pr, chat model/render, settings view and wai-settings wt_ tests still run here.
+start::tests::wt_
+sidebar::tests::wt_
+terminals::tests::wt_
+workspace::tests::wt_
+agents_view::tests::wt_
+chat::view::tests::wt_
