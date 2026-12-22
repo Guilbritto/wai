@@ -154,4 +154,20 @@
 - **Decision**: the inspector draws Agents, Worktree, then Source Control; the R-02 captures draw Worktree above Agents. The R-02 captures bind only the parts R-02 adds (the Worktrees settings page, the "This Project" group, the setup approval card, the "Preparing worktree" steps, the Worktree section, the "Waiting to run setup" row subtitle and the "Starts after setup" agent words); the sidebar's other rows, the transcript's messages and status line, the composer, the bottom bar and the Settings nav's other entries stay wai's existing ones.
 - **Rationale**: Asked "R-02: o mockup desenha a seção 'Worktree' (Branch, From, Path, Copied, Setup) no TOPO do painel da direita, acima de 'Agents'. No R-03 você escolheu deixar Agents em cima de Source Control. Onde fica a seção Worktree?", the user answered "Agents, Worktree, Source Control (Recomendado)". Asked "R-02: os mockups também desenham partes do app que já existem e que o R-02 não muda: barra lateral, chat, caixa de mensagem e a lista de páginas das configurações. Onde o app atual for diferente do desenho, qual vale?", the user answered "Vale o app atual (Recomendado)".
 
+### AD-020: The R-06 capture binds the nested rows; tool calls keep the agent's titles
+
+- **Status**: active (AD-020)
+- **Date**: 2026-12-22
+- **Feature**: agent-tools
+- **Decision**: the R-06 captures bind only what R-06 adds to the sidebar (the nested rows, their lines and a child shown again in Needs You); the transcript, the composer, the inspector and the bottom bar stay wai's existing ones, as AD-019 does for R-02. Calls to wai's tools show in the transcript with the title the agent gives them; wai does not retitle them as the capture's "wai: Opened <title>" rows do.
+- **Rationale**: Asked "Na conversa do mockup do R-06, as chamadas às ferramentas do wai aparecem com nomes legíveis (\"wai: Opened Notes: Familiar section\"). Mas o wai mostra o nome que o próprio agente dá à chamada, que pode vir cru (algo como \"open_session\"). O que a especificação deve exigir?", the user answered "Nome do agente (Recomendado)".
+
+### AD-021: wai's own MCP server for sessions is the wai binary relaying over loopback
+
+- **Status**: active (AD-021)
+- **Date**: 2026-12-22
+- **Feature**: agent-tools
+- **Decision**: the tools wai gives its sessions (R-06) are served by the wai binary itself, run by the agent as the stdio MCP server `wai` (`wai --agent-tools`). It relays each call to the running wai over a loopback port, with the calling session's `browser_token` as both the secret and the caller's identity, passed in the server's environment (`WAI_AGENT_TOOLS`), never in its arguments. Later host tools for sessions (the settings tools included) join this server instead of adding another.
+- **Rationale**: asked how a session should reach wai, the user answered "O próprio wai (Recomendado)". Every agent wai runs speaks stdio MCP, and `links.rs` already proves the loopback-with-token path.
+
 ## Handoff
