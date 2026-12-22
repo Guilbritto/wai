@@ -346,9 +346,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_link_pr_links_and_tags_the_row` (by number to a named session and by URL to the caller; the session's `pr` is #41 and its row shows the tag) and `r06_link_pr_refuses_another_repo` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 35 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_link_pr_links_and_tags_the_row` (by number to a named session and by URL to the caller; the session's `pr` is #41 and its row shows the tag) and `r06_link_pr_refuses_another_repo` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 35 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

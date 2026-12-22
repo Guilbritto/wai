@@ -425,6 +425,13 @@ impl Workspace {
                 let session = target.clone().unwrap_or_else(|| caller.clone());
                 self.settle_for_agent(&session, session == caller, window, cx)
             }
+            "link_pr" => {
+                let session = target.clone().unwrap_or_else(|| caller.clone());
+                match self.link_for_agent(session, args, reply.clone(), cx) {
+                    Ok(()) => return None,
+                    Err(e) => Err(e),
+                }
+            }
             _ => Err(format!("Unknown tool {tool}.")),
         })
     }
@@ -446,6 +453,66 @@ impl Workspace {
         }
         self.mark_done(session, window, cx);
         Ok(json!("Done"))
+    }
+
+    /// `link_pr`: reads the pull request off the UI thread, then links it and answers on `reply`.
+    fn link_for_agent(
+        &mut self,
+        session: Entity<ChatSession>,
+        args: &Value,
+        reply: Sender<Result<Value, String>>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let given = match args.get("pr") {
+            Some(Value::Number(n)) => n.as_u64().map(|n| (None, n)),
+            Some(Value::String(text)) => crate::pr::parse_ref(text),
+            _ => None,
+        };
+        let Some((named, number)) = given else {
+            return Err("The pull request is not a number or a pull request URL.".into());
+        };
+        let Some(gh) = self.gh.clone() else {
+            return Err("Install gh to link a pull request.".into());
+        };
+        let root = {
+            let s = session.read(cx);
+            match &s.source_control {
+                Some(sc) => sc.read(cx).root.clone(),
+                None => s.cwd.clone(),
+            }
+        };
+        let fetch = cx.background_executor().spawn(async move {
+            if let Some(named) = &named {
+                let repo = crate::pr::repo_name(&gh, &root)?;
+                if !repo.eq_ignore_ascii_case(named) {
+                    return Err(format!("That is not a pull request of {repo}."));
+                }
+            }
+            crate::pr::read(&gh, &root, number)
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = match fetch.await {
+                Ok(read) => this
+                    .update(cx, |this, cx| {
+                        let pr = wai_settings::PullRequest {
+                            number: read.number,
+                            url: read.url,
+                            title: read.title,
+                            head: read.head,
+                            base: read.base,
+                            watching: true,
+                            ..Default::default()
+                        };
+                        this.set_pr(&session, Some(pr), cx);
+                        json!(format!("Linked #{}", read.number))
+                    })
+                    .map_err(|e| e.to_string()),
+                Err(e) => Err(e),
+            };
+            reply.try_send(answer).ok();
+        })
+        .detach();
+        Ok(())
     }
 
     /// `read_session`: as `sessions/read` pages the transcript.
@@ -1529,5 +1596,77 @@ mod tests {
         assert_eq!(lifecycle(&target, cx), crate::lifecycle::Lifecycle::Done);
         assert_eq!(target.read_with(cx, |s, _| s.model.lifecycle_rev), rev);
         assert!(!target.read_with(cx, |s, _| s.settle_at_end));
+    }
+
+    #[cfg(unix)]
+    fn pr_gh(dir: &std::path::Path) -> std::path::PathBuf {
+        let gh = crate::pr::tests::fake_gh(dir);
+        let view = r#"{"number":41,"url":"https://github.com/o/r/pull/41","title":"Retry","state":"OPEN","headRefName":"feat/x","baseRefName":"main","headRefOid":"abc","mergeable":"MERGEABLE","reviewDecision":"","statusCheckRollup":[],"reviews":[],"comments":[]}"#;
+        crate::pr::tests::answer(dir, "pr_view", view, "", 0);
+        crate::pr::tests::answer(dir, "api", "[]", "", 0);
+        crate::pr::tests::answer(dir, "repo_view", "o/r\n", "", 0);
+        gh
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_link_pr_links_and_tags_the_row(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let gh = pr_gh(dir.path());
+        let (workspace, cx) = serving("", true, cx);
+        workspace.update(cx, |w, _| w.gh = Some(gh));
+        let caller = start_now(&workspace, cx);
+        let target = start_now(&workspace, cx);
+        let id = target.read_with(cx, |s, _| s.id.clone());
+        let token = token_of(&caller, cx);
+
+        tool(
+            &workspace,
+            &token,
+            "link_pr",
+            json!({"session": id, "pr": 41}),
+            cx,
+        )
+        .unwrap();
+        let pr = target.read_with(cx, |s, _| s.pr.clone().unwrap());
+        assert_eq!((pr.number, pr.watching), (41, true));
+        assert_eq!(crate::pr::row(&pr).tag, "#41");
+        assert!(caller.read_with(cx, |s, _| s.pr.is_none()));
+
+        tool(
+            &workspace,
+            &token,
+            "link_pr",
+            json!({"pr": "https://github.com/o/r/pull/41"}),
+            cx,
+        )
+        .unwrap();
+        let pr = caller.read_with(cx, |s, _| s.pr.clone().unwrap());
+        assert_eq!(pr.number, 41);
+        assert_eq!(crate::pr::row(&pr).tag, "#41");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_link_pr_refuses_another_repo(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let gh = pr_gh(dir.path());
+        let (workspace, cx) = serving("", true, cx);
+        workspace.update(cx, |w, _| w.gh = Some(gh));
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "link_pr",
+            json!({"pr": "https://github.com/other/thing/pull/41"}),
+            cx,
+        );
+        assert_eq!(
+            answer,
+            Err("That is not a pull request of o/r.".to_string())
+        );
+        assert!(caller.read_with(cx, |s, _| s.pr.is_none()));
     }
 }
