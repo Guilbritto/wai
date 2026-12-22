@@ -220,7 +220,6 @@ pub(crate) fn failure_text(failure: Failure, output: &str) -> String {
 }
 
 /// The inspector's Worktree rows; `None` for a main checkout or a folder not in Git.
-#[allow(dead_code)] // ponytail: no caller until the inspector and cleanup land (Phase 5); drop then
 pub(crate) fn inspector_rows(
     head: Option<&Head>,
     record: Option<&WorktreeRecord>,

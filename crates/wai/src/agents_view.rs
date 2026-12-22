@@ -337,6 +337,8 @@ impl Workspace {
             .flatten();
         let snoozed = session.and_then(|s| snoozed_section(s.read(cx), cx));
         let why = session.and_then(|s| why_section(s.read(cx), cx));
+        let worktree =
+            session.and_then(|s| worktree_section(s.read(cx), &self.worktree_records, cx));
         // Source Control replaces Proposed changes in a repository.
         let changes = session.and_then(|s| match &s.read(cx).source_control {
             Some(sc) => Some(source_control_section(sc, cx)),
@@ -400,6 +402,7 @@ impl Workspace {
         inspector
             .child(agents)
             .children(why.map(|c| c.flex_none()))
+            .children(worktree.map(|c| c.flex_none()))
             .children(changes.map(|c| c.flex_none()))
             .children(pull_request.map(|c| c.flex_none()))
             .children(watching.map(|c| c.flex_none()))
@@ -487,6 +490,30 @@ fn snoozed_section(s: &ChatSession, cx: &App) -> Option<Stateful<Div>> {
     Some(section("Snoozed", facts, cx).id("inspector-snoozed"))
 }
 
+/// "Worktree": branch, where it came from, its path and what wai prepared; only for a session in
+/// a linked worktree.
+fn worktree_section(
+    s: &ChatSession,
+    records: &std::collections::BTreeMap<std::path::PathBuf, wai_settings::WorktreeRecord>,
+    cx: &App,
+) -> Option<Stateful<Div>> {
+    let record = s.head.as_ref().and_then(|h| records.get(&h.root));
+    let home = dirs::home_dir().unwrap_or_default();
+    let rows = crate::worktrees::inspector_rows(s.head.as_ref(), record, &home)?;
+    let facts = v_flex()
+        .gap_2()
+        .children(rows.into_iter().map(|(label, value)| {
+            fact(label, value.clone(), cx)
+                .id(SharedString::from(format!(
+                    "inspector-worktree-{}",
+                    label.to_lowercase()
+                )))
+                .aria_label(format!("{label}, {value}"))
+                .test_support()
+        }));
+    Some(section("Worktree", facts, cx).id("inspector-worktree"))
+}
+
 /// A `label  value` row, 12 px.
 fn fact(label: &'static str, value: String, cx: &App) -> Div {
     h_flex()
@@ -536,6 +563,7 @@ fn agent_rows(s: &ChatSession) -> Vec<AgentRow> {
         _ => short_age(since.elapsed()),
     });
     let said = match live.is_empty() {
+        true if s.preparing => "Starts after setup".to_string(),
         true => words(&asked),
         false => {
             let names: Vec<_> = live.iter().map(|a| a.title.as_str()).collect();
@@ -2806,5 +2834,204 @@ mod tests {
         wait_until(cx, "the next action to clear it", |cx| {
             sc_label("sc-hint", cx).as_deref() != Some("line one")
         });
+    }
+
+    /// A repository with a linked worktree `.worktrees/dock-dark`: (main checkout, worktree).
+    #[cfg(unix)]
+    fn linked(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        use crate::git::tests::{git, repo_with};
+        let main = repo_with(&dir.join("repo"), &[]);
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                ".worktrees/dock-dark",
+                "-b",
+                "wai/dock-dark",
+            ],
+        );
+        let wt = wai_settings::canonical(&main.join(".worktrees/dock-dark"));
+        (main, wt)
+    }
+
+    fn record() -> wai_settings::WorktreeRecord {
+        wai_settings::WorktreeRecord {
+            from: "main".into(),
+            copied: Some(2),
+            setup: Some(wai_settings::SetupState::Done),
+        }
+    }
+
+    /// `set_project` reloads settings from the user's folder: put the fake agent there.
+    #[cfg(unix)]
+    fn keep_fake_agent(
+        workspace: &Entity<Workspace>,
+        user: &std::path::Path,
+        cx: &mut VisualTestContext,
+    ) {
+        let command = fake_settings("").agents["fake"].command.clone();
+        let file =
+            format!("default_agent = \"fake\"\n[agents.fake]\ncommand = \'\'\'{command}\'\'\'\n");
+        std::fs::write(user.join("settings.toml"), file).unwrap();
+        workspace.update(cx, |w, _| w.user_dir = user.to_path_buf());
+    }
+
+    /// A session in `folder` once its inspector shows: the workspace keeps `records` in `state`.
+    #[cfg(unix)]
+    fn in_folder<'a>(
+        cx: &'a mut TestAppContext,
+        folder: &std::path::Path,
+        records: &[(&std::path::Path, wai_settings::WorktreeRecord)],
+        state: &std::path::Path,
+    ) -> (
+        Entity<Workspace>,
+        Entity<crate::chat::ChatSession>,
+        &'a mut VisualTestContext,
+    ) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        if !state.exists() {
+            AppState {
+                worktrees: records
+                    .iter()
+                    .map(|(p, r)| (p.to_path_buf(), r.clone()))
+                    .collect(),
+                ..AppState::default()
+            }
+            .save(state)
+            .unwrap();
+        }
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(state.to_path_buf()));
+        keep_fake_agent(&workspace, state.parent().unwrap(), cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.restore(window, cx)));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        workspace.update(cx, |w, _| w.agents_right = true);
+        let folder = folder.to_path_buf();
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.set_project(folder, window, cx)));
+        let session = start_now(&workspace, cx);
+        wait_until(cx, "the session's repository", |cx| {
+            session.read_with(cx, |s, _| s.head.is_some())
+        });
+        (workspace, session, cx)
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_worktree_section_between_agents_and_source_control(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (main, wt) = linked(tmp.path());
+        let (_w, _s, cx) = in_folder(cx, &wt, &[(&wt, record())], &tmp.path().join("state.json"));
+        wait_until(cx, "the section", |cx| {
+            found("inspector-worktree-branch", cx)
+        });
+        wait_until(cx, "Source Control", |cx| found("sc-branch", cx));
+        let top = |id: &'static str, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(id).bounds().top()
+            })
+        };
+        let (agents, section, sc) = (
+            top("agents-move", cx),
+            top("inspector-worktree-branch", cx),
+            top("sc-branch", cx),
+        );
+        assert!(
+            agents < section && section < sc,
+            "{agents:?} {section:?} {sc:?}"
+        );
+        let said = |id: &str, cx: &mut VisualTestContext| sc_label(id, cx).unwrap();
+        assert_eq!(
+            said("inspector-worktree-branch", cx),
+            "Branch, wai/dock-dark"
+        );
+        assert_eq!(said("inspector-worktree-from", cx), "From, main");
+        assert_eq!(
+            said("inspector-worktree-path", cx),
+            "Path, .worktrees/dock-dark"
+        );
+        assert_eq!(said("inspector-worktree-copied", cx), "Copied, 2 files");
+        assert_eq!(said("inspector-worktree-setup", cx), "Setup, Done");
+        drop(main);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_worktree_section_survives_a_relaunch(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_main, wt) = linked(tmp.path());
+        let state = tmp.path().join("state.json");
+        // The first run records the worktree and saves its state...
+        AppState::default().save(&state).unwrap();
+        let (first, first_cx) = open_at(cx, fake_settings(""), Some(state.clone()));
+        first.update(first_cx, |w, cx| {
+            w.record_worktree(wt.clone(), record(), cx)
+        });
+        assert_eq!(AppState::load(&state).worktrees[&wt], record());
+        first_cx.update(|window, _| window.remove_window());
+        // ...and the next run, loading that file, shows the same section.
+        let (_w, _s, cx) = in_folder(cx, &wt, &[], &state);
+        wait_until(cx, "the section", |cx| {
+            found("inspector-worktree-branch", cx)
+        });
+        let said = |id: &str, cx: &mut VisualTestContext| sc_label(id, cx);
+        assert_eq!(
+            said("inspector-worktree-from", cx).as_deref(),
+            Some("From, main")
+        );
+        assert_eq!(
+            said("inspector-worktree-copied", cx).as_deref(),
+            Some("Copied, 2 files")
+        );
+        assert_eq!(
+            said("inspector-worktree-setup", cx).as_deref(),
+            Some("Setup, Done")
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_no_worktree_section_for_the_main_checkout(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (main, wt) = linked(tmp.path());
+        // A record for the main checkout itself changes nothing: it is not a linked worktree.
+        let (workspace, _s, cx) =
+            in_folder(cx, &main, &[(&main, record())], &tmp.path().join("s.json"));
+        wait_until(cx, "Source Control", |cx| found("sc-branch", cx));
+        assert!(!found("inspector-worktree-branch", cx));
+        // Nor a folder outside Git.
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.set_project(plain, window, cx)));
+        let second = start_now(&workspace, cx);
+        cx.run_until_parked();
+        assert!(second.read_with(cx, |s, _| s.head.is_none()));
+        assert!(found("agents-move", cx));
+        assert!(!found("inspector-worktree-branch", cx));
+        drop(wt);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_agent_row_starts_after_setup(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_main, wt) = linked(tmp.path());
+        let (_w, session, cx) = in_folder(cx, &wt, &[], &tmp.path().join("state.json"));
+        session.update(cx, |s, cx| {
+            s.preparing = true;
+            cx.notify();
+        });
+        assert_eq!(
+            crate::sidebar::tests::label(("inspector-agent", 0usize), cx).as_deref(),
+            Some("fake, Starts after setup")
+        );
+        session.update(cx, |s, cx| {
+            s.preparing = false;
+            cx.notify();
+        });
+        assert_ne!(
+            crate::sidebar::tests::label(("inspector-agent", 0usize), cx).as_deref(),
+            Some("fake, Starts after setup")
+        );
     }
 }

@@ -713,9 +713,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `agents_view::tests::wt_worktree_section_between_agents_and_source_control`, `wt_worktree_section_survives_a_relaunch` (the state written, a new workspace loads it, same From, Copied and Setup), `wt_no_worktree_section_for_the_main_checkout` (and a folder outside Git) and `wt_agent_row_starts_after_setup` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 96 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `agents_view::tests::wt_worktree_section_between_agents_and_source_control`, `wt_worktree_section_survives_a_relaunch` (the state written, a new workspace loads it, same From, Copied and Setup), `wt_no_worktree_section_for_the_main_checkout` (and a folder outside Git) and `wt_agent_row_starts_after_setup` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 96 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
@@ -1026,6 +1026,9 @@ Proof: run wai | start::tests::wt_stop_during_setup_returns_to_the_draft ... ok
 **C65** - A cancelled run kills the script (WT-45, AC 15)
 Proof: run wai | proc::tests::wt_run_until_stops_on_cancel ... ok
 
+**C87** - A stop while the setup card waits returns to the draft and keeps the worktree (WT-45, AC 15)
+Proof: run wai | start::tests::wt_stop_while_the_card_waits_returns_to_the_draft ... ok
+
 **C66** - With neither `copy` nor `setup`, the group holds only the add step (WT-46, AC 16)
 Proof: run wai | start::tests::wt_no_config_gives_only_the_add_step ... ok
 
@@ -1103,8 +1106,8 @@ Proof: `grep -q "Settings row with status line" docs/design-system.md && grep -q
 
 The feature's live state, written as it happens - a compaction gives no warning.
 
-**Settled mid-build:** (orchestrator) `#[allow(dead_code)]` marked `ponytail:` on helpers without a caller yet; each goes when its caller lands, and none remain after T34. `save_state` fills the new `AppState` fields from `..AppState::default()` until T24 keeps them.
-**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, returned 1d0a9b8; batch 2 (Phase 2, T9-T16) from 1d0a9b8, returned 50a4e3f; batch 3 (Phase 3, T17-T24) from 50a4e3f, returned fbc2d4f; batch 4 (Phase 4, T25-T30) from fbc2d4f, 2026-12-21.
+**Settled mid-build:** (orchestrator) `#[allow(dead_code)]` marked `ponytail:` on helpers without a caller yet; each goes when its caller lands, and none remain after T34. `save_state` fills the new `AppState` fields from `..AppState::default()` until T24 keeps them. T30 added `wt_stop_while_the_card_waits_returns_to_the_draft` (C87), so every later running `wt_` count in `wai` is one higher than its task states.
+**Dispatched:** batch 1 (Phase 1, T1-T8) from 2c88475, returned 1d0a9b8; batch 2 (Phase 2, T9-T16) from 1d0a9b8, returned 50a4e3f; batch 3 (Phase 3, T17-T24) from 50a4e3f, returned fbc2d4f; batch 4 (Phase 4, T25-T30) from fbc2d4f, returned 831cf07; batch 5 (Phases 5-6, T31-T36) from 831cf07, 2026-12-21.
 **Walked:** not yet.
 
 ---
