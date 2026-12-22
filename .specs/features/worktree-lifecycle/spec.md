@@ -253,6 +253,7 @@ wai creates a worktree for a session and then forgets it. Worktrees pile up unde
 - IF `.wai/settings.toml` does not exist THEN the fields SHALL be empty, the switch off, Clean Up Never, and a new worktree SHALL get only the `git worktree add` step (WT-23, WT-46)
 - IF a `copy` pattern names a folder THEN the files under it SHALL be copied (WT-34)
 - IF the setup script prints nothing and fails THEN the step SHALL show only "Exited with code <N>" (WT-43)
+- IF the branch has a commit newer than its pull request's merge THEN the pull request SHALL not count as merged for it: no "Merged in…" line, no cleanup, and the branch kept unless the default branch contains it (WT-06, WT-17, WT-58)
 
 ---
 

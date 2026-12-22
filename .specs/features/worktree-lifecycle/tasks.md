@@ -1107,6 +1107,15 @@ Proof: run wai | workspace::tests::wt_cleanup_toast_names_the_removed ... ok
 **C85** - With Clean Up Never, nothing is removed (WT-61, AC 4)
 Proof: run wai | workspace::tests::wt_cleanup_never_removes_nothing ... ok
 
+**C92** - A merged pull request counts for a branch only when its tip is not newer than the merge (WT-06, WT-17, WT-58)
+Proof: run wai | worktrees::tests::wt_pr_counts_only_without_a_newer_commit ... ok
+
+**C93** - A reused branch name with a commit after the merge shows no "Merged in…" line and keeps its branch on removal (WT-06, WT-17)
+Proof: run wai | worktrees::tests::wt_reused_branch_name_is_not_merged ... ok
+
+**C94** - The cleanup keeps a worktree whose branch name was reused after the merge (WT-58)
+Proof: run wai | worktrees::tests::wt_cleanup_keeps_a_reused_branch_name ... ok
+
 ### P3: Design system entries
 
 **C86** - `docs/design-system.md` describes the settings row with a status line, the script approval card, the Preparing worktree step group and the inspector's Worktree section (WT-62, AC 1)

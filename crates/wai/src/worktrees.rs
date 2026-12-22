@@ -108,6 +108,12 @@ pub(crate) fn branch_goes(contains: bool, pr_merged: bool) -> bool {
     contains || pr_merged
 }
 
+/// A merged pull request is the branch's own only when the branch has no commit newer than the
+/// merge: the name may have been reused. An unreadable tip never counts.
+pub(crate) fn counts_as_merged(tip: Option<i64>, merged_at: i64) -> bool {
+    tip.is_some_and(|t| t <= merged_at)
+}
+
 /// The files to copy, as the field shows them.
 pub(crate) fn copy_field(copy: &[String]) -> String {
     copy.join(", ")
@@ -386,9 +392,10 @@ pub(crate) fn read_page(project: &Path, gh: Option<&Path>) -> Page {
                 merged: branch
                     .filter(|_| !e.main)
                     .and_then(|b| {
+                        let tip = git::tip_time(&repo.root, b);
                         merged
                             .iter()
-                            .filter(|p| p.head == b)
+                            .filter(|p| p.head == b && counts_as_merged(tip, p.merged_at))
                             .max_by_key(|p| p.merged_at)
                     })
                     .map(|p| (p.number, p.merged_at)),
@@ -565,6 +572,14 @@ pub(crate) mod tests {
         assert!(branch_goes(true, false));
         assert!(branch_goes(false, true));
         assert!(branch_goes(true, true));
+    }
+
+    #[test]
+    fn wt_pr_counts_only_without_a_newer_commit() {
+        assert!(counts_as_merged(Some(NOW - 1), NOW));
+        assert!(counts_as_merged(Some(NOW), NOW));
+        assert!(!counts_as_merged(Some(NOW + 1), NOW));
+        assert!(!counts_as_merged(None, NOW));
     }
 
     #[test]
@@ -1108,5 +1123,48 @@ pub(crate) mod tests {
                 .iter()
                 .all(|n| root.join(".worktrees").join(n).exists())
         );
+    }
+
+    /// Commit 200 000 000 s after the fixtures' epoch: past any merge the tests answer.
+    #[cfg(unix)]
+    fn commit_after_the_merge(tree: &Path) {
+        std::fs::write(tree.join("again"), "again").unwrap();
+        crate::git::tests::commit_all(tree, 200_000_000, "again");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_reused_branch_name_is_not_merged() {
+        use crate::pr::tests::{answer, fake_gh};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with_worktrees(tmp.path());
+        commit_after_the_merge(&root.join(".worktrees/a"));
+        let gh = fake_gh(tmp.path());
+        answer(tmp.path(), "api", &merged_json(&["wai/a", "wai/c"]), "", 0);
+        let (_, default, rows) = listed(read_page(&root, Some(&gh)));
+        let by = |n: &str| rows.iter().find(|r| r.name == n).unwrap().clone();
+        assert_eq!(by("a").merged, None, "a commit after the merge");
+        assert!(by("c").merged.is_some());
+        assert_eq!(
+            status_line(&by("a"), &default, NOW).icon,
+            Lucide::GitCommitHorizontal
+        );
+        // The branch rule: nothing deletes the reused branch.
+        assert_eq!(remove(&root, &by("a"), &default), Ok(()));
+        assert!(branches(&root).contains(&"wai/a".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn wt_cleanup_keeps_a_reused_branch_name() {
+        use crate::pr::tests::{answer, fake_gh};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with_worktrees(tmp.path());
+        commit_after_the_merge(&root.join(".worktrees/a"));
+        let gh = fake_gh(tmp.path());
+        answer(tmp.path(), "api", &merged_json(&["wai/a", "wai/c"]), "", 0);
+        assert_eq!(cleanup_merged(&root, Some(&gh), Some(0), &[], NOW), ["c"]);
+        assert!(root.join(".worktrees/a").exists());
+        assert!(branches(&root).contains(&"wai/a".to_string()));
     }
 }

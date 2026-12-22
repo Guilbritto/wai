@@ -468,6 +468,14 @@ pub(crate) fn ahead(root: &Path, default: &str, branch: &str) -> usize {
     .unwrap_or(0)
 }
 
+/// When `branch`'s tip was committed, in Unix seconds.
+pub(crate) fn tip_time(root: &Path, branch: &str) -> Option<i64> {
+    run(root, &["log", "-1", "--format=%ct", branch])
+        .ok()?
+        .parse()
+        .ok()
+}
+
 /// Whether `default` holds every commit of `branch`.
 pub(crate) fn contains(root: &Path, default: &str, branch: &str) -> bool {
     ok(root, &["merge-base", "--is-ancestor", branch, default])
