@@ -1,4 +1,7 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use gpui_kit::component::input::InputContent;
 use gpui_kit::*;
@@ -7,10 +10,12 @@ use wai_settings::{NewSessions, agent_label, shown};
 
 use crate::agents::AgentStatus;
 use crate::chat::addressed;
+use crate::chat::model::{PrepStep, StepState};
 use crate::chat::{ChatEvent, ChatSession, DraftData, DraftEvent, DraftView, signed_out};
 use crate::git::{self, Repo};
 use crate::sidebar::canonical;
 use crate::workspace::{Pane, Workspace, started_modes};
+use crate::worktrees;
 
 impl Workspace {
     /// The project, then the open sessions' folders (newest first), then History's.
@@ -197,12 +202,18 @@ impl Workspace {
         });
         crate::browser::with_browser(&mut mcp, &chat.read(cx).browser_token, cx);
         let weak = draft.downgrade();
+        // Esc or Stop ends a running setup script.
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
         cx.subscribe_in(&chat, window, move |this, _, event, window, cx| {
             let Some(draft) = weak.upgrade() else {
                 return;
             };
             match event {
-                ChatEvent::StopStart => this.revert_draft(&draft, None, window, cx),
+                ChatEvent::StopStart => {
+                    stop.store(true, Ordering::Relaxed);
+                    this.revert_draft(&draft, None, window, cx)
+                }
                 ChatEvent::Hide => {
                     let pane = this.panes.iter().position(|p| p.draft() == Some(&draft));
                     if let Some(ix) = pane {
@@ -225,12 +236,20 @@ impl Workspace {
         }
         let label = agent_label(&agent);
         let git_step = job.as_ref().map(|job| {
-            let title = match job {
-                GitJob::Worktree { .. } => "Creating worktree".to_string(),
-                GitJob::Checkout { branch } => format!("Checking out {branch}"),
-            };
-            chat.update(cx, |chat, cx| chat.step(title, cx))
+            chat.update(cx, |chat, cx| match job {
+                GitJob::Worktree { slug, .. } => {
+                    let group = chat.prepare(slug.clone(), cx);
+                    let add = prep(worktrees::add_title(slug), true, StepState::Running);
+                    chat.prepare_step(group, add, cx);
+                    group
+                }
+                GitJob::Checkout { branch } => chat.step(format!("Checking out {branch}"), cx),
+            })
         });
+        let base_root = match &job {
+            Some(GitJob::Worktree { repo, .. }) => repo.root.clone(),
+            _ => PathBuf::new(),
+        };
         let remembered_base = match &job {
             Some(GitJob::Worktree { repo, base, .. }) => Some((repo.root.clone(), base.clone())),
             _ => None,
@@ -242,6 +261,7 @@ impl Workspace {
             *self.starting.entry(agent.clone()).or_default() += 1;
         }
         cx.spawn_in(window, async move |this, cx| {
+            let began = Instant::now();
             let (mut folder, mut step) = (folder, start_step);
             if let Some(job) = job {
                 let (base, root) = match &job {
@@ -291,16 +311,14 @@ impl Workspace {
                                         let note_ix = chat.step(note.clone(), cx);
                                         chat.end_step(note_ix, note, false, cx);
                                     }
-                                    let title = format!(
-                                        "Created worktree {} on branch {} from {}",
-                                        shown(&wt.path),
-                                        wt.branch,
-                                        wt.from
-                                    );
-                                    chat.end_step(ix, title, false, cx);
+                                    let name = (wt.path.file_name())
+                                        .map_or_else(String::new, |n| n.to_string_lossy().into());
+                                    let mut add = prep(worktrees::add_title(&name), true, StepState::Done);
+                                    add.meta = worktrees::step_duration(began.elapsed());
+                                    chat.set_prepare_step(ix, 0, add, cx);
                                     chat.cwd = cwd.clone();
                                 });
-                                cwd
+                                return Some(Next::Prepare(cwd, wt, ix));
                             }
                             Ok(None) => {
                                 if !current {
@@ -314,12 +332,30 @@ impl Workspace {
                         *this.starting.entry(agent.clone()).or_default() += 1;
                         let title = format!("Starting {label}");
                         let step = chat.update(cx, |chat, cx| chat.step(title, cx));
-                        Some((cwd, step))
+                        Some(Next::Start(cwd, step))
                     })
                     .ok()
                     .flatten();
-                let Some((cwd, next)) = next else {
-                    return;
+                let (cwd, next) = match next {
+                    None => return,
+                    Some(Next::Start(cwd, step)) => (cwd, step),
+                    Some(Next::Prepare(cwd, wt, group)) => {
+                        let root = base_root.clone();
+                        let prepared =
+                            prepare_worktree(&this, cx, &chat, root, wt, group, &cancel).await;
+                        if prepared.is_none() {
+                            return;
+                        }
+                        let step = this.update(cx, |this, cx| {
+                            *this.starting.entry(agent.clone()).or_default() += 1;
+                            let title = format!("Starting {label}");
+                            chat.update(cx, |chat, cx| chat.step(title, cx))
+                        });
+                        let Ok(step) = step else {
+                            return;
+                        };
+                        (cwd, step)
+                    }
                 };
                 (folder, step) = (cwd, Some(next));
             }
@@ -445,6 +481,121 @@ impl Workspace {
     }
 }
 
+/// What follows the git work of a send.
+enum Next {
+    /// A checkout or an existing folder: the "Starting" step is already there.
+    Start(PathBuf, usize),
+    /// A created worktree to prepare, with its group's row.
+    Prepare(PathBuf, git::Worktree, usize),
+}
+
+fn prep(title: impl Into<String>, code: bool, state: StepState) -> PrepStep {
+    PrepStep {
+        title: title.into(),
+        code,
+        state,
+        meta: String::new(),
+        output: String::new(),
+    }
+}
+
+/// The steps between the new worktree and its agent: the files copied, the setup script. `None`
+/// when a stop ended it.
+async fn prepare_worktree(
+    this: &WeakEntity<Workspace>,
+    cx: &mut AsyncWindowContext,
+    chat: &Entity<ChatSession>,
+    root: PathBuf,
+    wt: git::Worktree,
+    group: usize,
+    cancel: &Arc<AtomicBool>,
+) -> Option<()> {
+    let config = wai_settings::worktree::read(&root).unwrap_or_default();
+    let mut record = wai_settings::WorktreeRecord {
+        from: wt.from.clone(),
+        copied: None,
+        setup: None,
+    };
+    if !config.copy.is_empty() {
+        let k = chat.update(cx, |chat, cx| {
+            chat.prepare_step(group, prep("Copying files", false, StepState::Running), cx)
+        });
+        let names = cx
+            .background_spawn({
+                let (root, to) = (root.clone(), wt.path.clone());
+                async move { git::copy_untracked(&root, &to, &config.copy) }
+            })
+            .await;
+        record.copied = Some(names.len());
+        let done = prep(worktrees::copied_title(&names), false, StepState::Done);
+        chat.update(cx, |chat, cx| chat.set_prepare_step(group, k, done, cx));
+    }
+    if let Some(command) = config.setup {
+        let approved = this
+            .update(cx, |this, _| this.script_approved(&root, &command))
+            .ok()?;
+        let mut step = prep(command.clone(), true, StepState::Running);
+        if !approved {
+            step.state = StepState::Skipped;
+            step.meta = "Skipped".into();
+            record.setup = Some(wai_settings::SetupState::Skipped);
+            chat.update(cx, |chat, cx| chat.prepare_step(group, step, cx));
+        } else {
+            let k = chat.update(cx, |chat, cx| {
+                chat.preparing = true;
+                chat.prepare_step(group, step.clone(), cx)
+            });
+            let shell = this.update(cx, |this, _| this.shell.clone()).ok()?;
+            // A real thread outside the executor, like the agent's own I/O: the script may
+            // run for minutes and a test can watch it run.
+            let outcome = smol::unblock({
+                let (command, path, root, cancel) = (
+                    command.clone(),
+                    wt.path.clone(),
+                    root.clone(),
+                    cancel.clone(),
+                );
+                move || {
+                    worktrees::run_script(
+                        &command,
+                        &path,
+                        &root,
+                        shell.as_deref(),
+                        &[],
+                        worktrees::SCRIPT_TIMEOUT,
+                        &cancel,
+                    )
+                }
+            })
+            .await;
+            use worktrees::ScriptOutcome;
+            match outcome {
+                ScriptOutcome::Cancelled => return None,
+                ScriptOutcome::Done(took) => {
+                    step.state = StepState::Done;
+                    step.meta = worktrees::step_duration(took);
+                    record.setup = Some(wai_settings::SetupState::Done);
+                }
+                ScriptOutcome::Failed(text) => {
+                    step.state = StepState::Failed;
+                    step.meta = "Failed".into();
+                    step.output = text;
+                    record.setup = Some(wai_settings::SetupState::Failed);
+                }
+            }
+            chat.update(cx, |chat, cx| {
+                chat.preparing = false;
+                chat.set_prepare_step(group, k, step, cx)
+            });
+        }
+    }
+    this.update(cx, |this, cx| {
+        this.record_worktree(wt.path.clone(), record, cx)
+    })
+    .ok()?;
+    Some(())
+}
+
 /// The git work a send does before the agent starts.
 enum GitJob {
     Worktree {
@@ -490,6 +641,7 @@ mod tests {
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
     use wai_settings::Settings;
 
+    use crate::chat::model::{PrepStep, StepState};
     use crate::chat::{ChatItem, ChatSession, DraftView, TurnState, signed_out};
     use crate::git::tests::{cloned, git, repo_with};
     use crate::git::{self, SUBMODULE_HINT};
@@ -928,6 +1080,43 @@ mod tests {
         })
     }
 
+    /// The steps of the chat's preparation group.
+    fn prepared(chat: &Entity<ChatSession>, cx: &mut VisualTestContext) -> Vec<PrepStep> {
+        chat.read_with(cx, |c, _| {
+            (c.model.items.iter())
+                .find_map(|item| match item {
+                    ChatItem::Prepare(p) => Some(p.steps.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        })
+    }
+
+    /// A repository whose `.wai/settings.toml` holds `worktree`, committed.
+    fn configured(dir: &Path, worktree: &str) -> PathBuf {
+        let root = repo_with(&dir.join("r"), &[]);
+        mkdir(&root, ".wai");
+        std::fs::write(
+            root.join(".wai/settings.toml"),
+            format!("[worktree]\n{worktree}"),
+        )
+        .unwrap();
+        std::fs::write(root.join("secret.env"), "k=v").unwrap();
+        std::fs::write(root.join(".gitignore"), "secret.env\n.worktrees\n").unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-m", "config"]);
+        root
+    }
+
+    fn approve(
+        workspace: &Entity<Workspace>,
+        root: &Path,
+        command: &str,
+        cx: &mut VisualTestContext,
+    ) {
+        workspace.update(cx, |w, cx| w.approve_script(root, command, cx));
+    }
+
     fn one_session(
         workspace: &Entity<Workspace>,
         cx: &mut VisualTestContext,
@@ -1076,9 +1265,9 @@ mod tests {
             git(&bare, &["rev-parse", "main"])
         );
         assert!(
-            steps(&session, cx)
+            prepared(&session, cx)
                 .iter()
-                .any(|(t, _)| t.starts_with("Created worktree"))
+                .any(|s| s.title.starts_with("git worktree add"))
         );
         leave(&workspace, cx);
     }
@@ -1163,9 +1352,9 @@ mod tests {
         wait_until(cx, "the worktree step", |cx| {
             let chat = draft.read_with(cx, |d, _| d.starting.clone());
             chat.is_some_and(|chat| {
-                steps(&chat, cx)
+                prepared(&chat, cx)
                     .iter()
-                    .any(|(t, _)| t.starts_with("Created worktree"))
+                    .any(|s| s.title.starts_with("git worktree add") && s.state == StepState::Done)
             })
         });
         cx.simulate_keystrokes("escape");
@@ -1180,6 +1369,202 @@ mod tests {
         let session = one_session(&workspace, cx);
         session.read_with(cx, |s, _| assert_eq!(canonical(&s.cwd), wt));
         assert_eq!(worktrees(&root), 1);
+        leave(&workspace, cx);
+    }
+
+    fn worktree_send<'a>(
+        cx: &'a mut TestAppContext,
+        settings: Settings,
+        worktree: &str,
+        command: Option<&str>,
+        text: &str,
+    ) -> (
+        Entity<Workspace>,
+        &'a mut VisualTestContext,
+        PathBuf,
+        tempfile::TempDir,
+    ) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let root = configured(dir.path(), worktree);
+        let (workspace, cx) = open(cx, settings);
+        if let Some(command) = command {
+            approve(&workspace, &canonical(&root), command, cx);
+        }
+        let draft = repo_draft(&workspace, cx, &root);
+        draft.update(cx, |d, cx| d.set_worktree(true, cx));
+        type_and_send(cx, text);
+        (workspace, cx, root, dir)
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_prepare_group_replaces_the_creating_steps(cx: &mut TestAppContext) {
+        let (workspace, cx, _root, _dir) =
+            worktree_send(cx, fake_settings(""), "", None, "Group it");
+        let session = one_session(&workspace, cx);
+        session.read_with(cx, |c, _| {
+            let groups = (c.model.items.iter())
+                .filter(|i| matches!(i, ChatItem::Prepare(_)))
+                .count();
+            assert_eq!(groups, 1);
+            assert!(!(c.model.items.iter()).any(|i| matches!(
+                i,
+                ChatItem::Tool(t) if t.title.starts_with("Creating worktree") || t.title.starts_with("Created worktree")
+            )));
+        });
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_add_step_shows_the_command_and_duration(cx: &mut TestAppContext) {
+        let (workspace, cx, _root, _dir) =
+            worktree_send(cx, fake_settings(""), "", None, "Show add");
+        let session = one_session(&workspace, cx);
+        let steps = prepared(&session, cx);
+        assert_eq!(
+            steps[0].title,
+            "git worktree add .worktrees/show-add -b wai/show-add"
+        );
+        assert!(steps[0].code);
+        assert_eq!(steps[0].state, StepState::Done);
+        assert!(steps[0].meta.ends_with('s'), "{:?}", steps[0].meta);
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_copy_step_copies_and_names_the_files(cx: &mut TestAppContext) {
+        let (workspace, cx, root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            "copy = [\"secret.env\"]\n",
+            None,
+            "Copy it",
+        );
+        let session = one_session(&workspace, cx);
+        let steps = prepared(&session, cx);
+        assert_eq!(steps[1].title, "Copied `secret.env`");
+        assert_eq!(steps[1].state, StepState::Done);
+        let copied = root.join(".worktrees/copy-it/secret.env");
+        assert_eq!(std::fs::read_to_string(copied).unwrap(), "k=v");
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_approved_setup_runs_at_once(cx: &mut TestAppContext) {
+        let command = "touch ready";
+        let (workspace, cx, root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            &format!("setup = \"{command}\"\n"),
+            Some(command),
+            "Run setup",
+        );
+        let session = one_session(&workspace, cx);
+        assert!(root.join(".worktrees/run-setup/ready").exists());
+        let steps = prepared(&session, cx);
+        assert_eq!(steps[1].title, command);
+        assert_eq!(steps[1].state, StepState::Done);
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_setup_step_spins_then_shows_its_duration(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let hold = tmp.path().join("hold");
+        let command = format!("while [ ! -f {} ]; do sleep 0.05; done", hold.display());
+        let (workspace, cx, _root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            &format!("setup = '{command}'\n"),
+            Some(&command),
+            "Spin it",
+        );
+        wait_until(cx, "the running step", |cx| {
+            let chat = workspace.read_with(cx, |w, cx| {
+                w.drafts.iter().find_map(|d| d.read(cx).starting.clone())
+            });
+            chat.is_some_and(|chat| {
+                prepared(&chat, cx)
+                    .get(1)
+                    .is_some_and(|s| s.state == StepState::Running)
+            })
+        });
+        std::fs::write(&hold, "").unwrap();
+        let session = one_session(&workspace, cx);
+        let step = prepared(&session, cx)[1].clone();
+        assert_eq!(step.state, StepState::Done);
+        assert!(step.meta.ends_with('s'), "{:?}", step.meta);
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_failed_setup_shows_its_output_and_the_agent_starts(cx: &mut TestAppContext) {
+        let command = "echo boom; exit 3";
+        let (workspace, cx, _root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            &format!("setup = \"{command}\"\n"),
+            Some(command),
+            "Fail it",
+        );
+        let session = one_session(&workspace, cx);
+        let step = prepared(&session, cx)[1].clone();
+        assert_eq!(step.state, StepState::Failed);
+        assert!(
+            step.output.contains("Exited with code 3"),
+            "{:?}",
+            step.output
+        );
+        assert!(step.output.contains("boom"));
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_agent_starts_after_the_setup(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let hold = tmp.path().join("hold");
+        let command = format!(
+            "while [ ! -f {} ]; do sleep 0.05; done; touch ready",
+            hold.display()
+        );
+        let (workspace, cx, root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            &format!("setup = '{command}'\n"),
+            Some(&command),
+            "Order it",
+        );
+        let ready = root.join(".worktrees/order-it/ready");
+        wait_until(cx, "the worktree", |_| {
+            root.join(".worktrees/order-it").exists()
+        });
+        assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
+        assert!(!ready.exists());
+        std::fs::write(&hold, "").unwrap();
+        let session = one_session(&workspace, cx);
+        assert!(ready.exists(), "the session landed before the setup ended");
+        let steps = steps(&session, cx);
+        assert!(
+            steps.iter().any(|(t, _)| t.starts_with("Started")),
+            "{steps:?}"
+        );
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_no_config_gives_only_the_add_step(cx: &mut TestAppContext) {
+        let (workspace, cx, _root, _dir) =
+            worktree_send(cx, fake_settings(""), "", None, "Plain one");
+        let session = one_session(&workspace, cx);
+        assert_eq!(prepared(&session, cx).len(), 1);
         leave(&workspace, cx);
     }
 

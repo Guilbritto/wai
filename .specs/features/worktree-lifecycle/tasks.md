@@ -672,10 +672,10 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `start::tests::wt_prepare_group_replaces_the_creating_steps`, `wt_add_step_shows_the_command_and_duration`, `wt_copy_step_copies_and_names_the_files`, `wt_approved_setup_runs_at_once`, `wt_setup_step_spins_then_shows_its_duration`, `wt_failed_setup_shows_its_output_and_the_agent_starts`, `wt_agent_starts_after_the_setup` (the fake agent's first message arrives after `ready` exists) and `wt_no_config_gives_only_the_add_step` pass
-- [ ] The existing `start::tests::` pass, the two named above reading the add step
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 86 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `start::tests::wt_prepare_group_replaces_the_creating_steps`, `wt_add_step_shows_the_command_and_duration`, `wt_copy_step_copies_and_names_the_files`, `wt_approved_setup_runs_at_once`, `wt_setup_step_spins_then_shows_its_duration`, `wt_failed_setup_shows_its_output_and_the_agent_starts`, `wt_agent_starts_after_the_setup` (the fake agent's first message arrives after `ready` exists) and `wt_no_config_gives_only_the_add_step` pass
+- [x] The existing `start::tests::` pass, the two named above reading the add step
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 86 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

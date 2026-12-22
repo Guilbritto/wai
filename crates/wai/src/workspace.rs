@@ -4853,7 +4853,6 @@ impl Workspace {
         self.save_state(cx);
     }
 
-    #[allow(dead_code)] // ponytail: no caller until a worktree is prepared (Phase 4); drop then
     pub(crate) fn record_worktree(
         &mut self,
         root: PathBuf,

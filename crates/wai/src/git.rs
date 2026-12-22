@@ -494,7 +494,6 @@ pub(crate) fn delete_branch(root: &Path, branch: &str) -> Result<(), String> {
 /// Copies the main checkout's untracked and ignored files matching the pathspec `patterns` to
 /// the same paths in `worktree`, never over a file there. Absolute patterns and ones holding
 /// `..` are skipped. Returns the relative paths copied, sorted.
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 pub(crate) fn copy_untracked(main: &Path, worktree: &Path, patterns: &[String]) -> Vec<String> {
     let patterns: Vec<&str> = patterns
         .iter()
@@ -532,7 +531,6 @@ pub(crate) fn copy_untracked(main: &Path, worktree: &Path, patterns: &[String]) 
 }
 
 /// Copies `from` to `to`, creating its folders; an existing `to` is an error.
-#[allow(dead_code)] // ponytail: no caller until the worktree tasks use it; drop then
 fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir)?;

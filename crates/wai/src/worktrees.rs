@@ -1,6 +1,5 @@
 //! The worktree rules the user sees (words, icons, order, what is removed) and the I/O that
 //! composes Git, `gh` and repository scripts.
-#![allow(dead_code)] // ponytail: no caller until the settings page and start flow land; drop then
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -221,6 +220,7 @@ pub(crate) fn failure_text(failure: Failure, output: &str) -> String {
 }
 
 /// The inspector's Worktree rows; `None` for a main checkout or a folder not in Git.
+#[allow(dead_code)] // ponytail: no caller until the inspector and cleanup land (Phase 5); drop then
 pub(crate) fn inspector_rows(
     head: Option<&Head>,
     record: Option<&WorktreeRecord>,
@@ -264,6 +264,7 @@ pub(crate) fn inspector_rows(
 
 /// The worktrees under `<root>/.worktrees/` that are clean, unused and whose branch's pull
 /// request merged at least `days` days ago. `None` selects nothing.
+#[allow(dead_code)] // ponytail: no caller until the inspector and cleanup land (Phase 5); drop then
 pub(crate) fn cleanup_selection(
     rows: &[RowFacts],
     root: &Path,
@@ -424,6 +425,7 @@ pub(crate) fn remove(root: &Path, row: &RowFacts, default: &str) -> Result<(), S
 /// Removes the clean, unused worktrees under `.worktrees/` whose pull request merged at least
 /// `days` days ago; `used` holds the open sessions' folders. Returns the removed names, none
 /// when `gh` is missing or fails. Blocking: background executor.
+#[allow(dead_code)] // ponytail: no caller until the inspector and cleanup land (Phase 5); drop then
 pub(crate) fn cleanup_merged(
     project: &Path,
     gh: Option<&Path>,
