@@ -813,7 +813,7 @@ T35 → T36
 **Done when**:
 
 - [ ] `.specs/features/worktree-lifecycle/captures/r02-worktrees-light.running.png`, `r02-worktrees-dark.running.png`, `r02-setup-light.running.png` and `r02-setup-dark.running.png` saved at 1512x982 from the screenshot build (left untracked)
-- [ ] `**Build**` line passes
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build

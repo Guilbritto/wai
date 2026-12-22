@@ -446,6 +446,8 @@ fn type_text(text: &str, window: &mut Window, cx: &mut App) {
 /// `--sessions 6`.
 /// `WAI_SHOT_SOURCE_CONTROL=staged|menu|pr|failed`: see `source_control_shot`, run like
 /// `WAI_SHOT_REVIEW` with the fake agent at `--sessions 16`.
+/// `WAI_SHOT_WORKTREES=page|setup`: see `worktrees_shot`, run like `WAI_SHOT_SOURCE_CONTROL` with
+/// the fake agent at `--sessions 12`, a throwaway repository and a `gh` on the `PATH`.
 /// `WAI_SHOT_HISTORY=1`, with any of the above: the sidebar's History tab.
 /// `WAI_SHOT_DRAG=left|center|right`: see `drag_open_row`.
 #[cfg(feature = "screenshot")]
@@ -606,6 +608,8 @@ fn screenshot(
             executor.timer(Duration::from_secs(1)).await;
         } else if std::env::var("WAI_SHOT_REVIEW").is_ok() {
             review_shot((window, workspace.clone()), cx).await;
+        } else if let Ok(state) = std::env::var("WAI_SHOT_WORKTREES") {
+            worktrees_shot((window, workspace.clone()), &state, cx).await;
         } else if let Ok(state) = std::env::var("WAI_SHOT_SOURCE_CONTROL") {
             source_control_shot((window, workspace.clone()), &state, cx).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_LIFECYCLE") {
@@ -2175,6 +2179,254 @@ async fn source_control_shot(
         }
     }
     executor.timer(Duration::from_millis(1000)).await;
+}
+
+/// `WAI_SHOT_WORKTREES=page|setup`, light or dark by `[theme] mode`. The repository, its worktrees,
+/// the project file and `gh` are real (the script builds them); only what a click or a wait
+/// would reach is set here. `page`: Settings > Worktrees with the row menu of `theme-import`
+/// open. `setup`: a worktree session sent from a draft, so `dock-dark` is really created and
+/// its files copied, and its setup card waits for an answer, over a sidebar of resumed
+/// sessions; the inspector is open.
+#[cfg(feature = "screenshot")]
+async fn worktrees_shot(
+    (window, workspace): (AnyWindowHandle, Entity<Workspace>),
+    state: &str,
+    cx: &mut AsyncApp,
+) {
+    use crate::chat::{ChatItem, TurnState};
+    use crate::lifecycle::{self, Lifecycle, Preset};
+    use gpui_kit::test::TestWindowExt as _;
+    const COUNT: usize = 12;
+    if let Some((w, h)) = (std::env::var("WAI_SHOT_SIZE").ok()).and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        window
+            .update(cx, |_, window, _| window.resize(size(px(w), px(h))))
+            .ok();
+    }
+    let executor = cx.background_executor().clone();
+    if state == "page" {
+        window
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |w, cx| {
+                    w.open_settings(Section::Worktrees, None, window, cx)
+                })
+            })
+            .ok();
+        // The nav row is what reads the list.
+        executor.timer(Duration::from_millis(500)).await;
+        window
+            .update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.click("settings-nav-worktrees", cx)
+            })
+            .ok();
+        for _ in 0..100 {
+            let drawn = window.update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.try_find("wt-actions-button-theme-import").is_some()
+            });
+            if drawn.is_ok_and(|d| d) {
+                break;
+            }
+            executor.timer(Duration::from_millis(100)).await;
+        }
+        window
+            .update(cx, |_, window, cx| {
+                window.click("wt-actions-button-theme-import", cx)
+            })
+            .ok();
+        executor.timer(Duration::from_millis(1000)).await;
+        return;
+    }
+    workspace.update(cx, |w, cx| w.start_agent(cx));
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.history_rows().len() >= COUNT) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    let rows: Vec<_> = workspace.read_with(cx, |w, _| {
+        w.history_rows().into_iter().take(COUNT).cloned().collect()
+    });
+    for row in &rows {
+        window
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |w, cx| w.resume(row, false, window, cx))
+            })
+            .ok();
+    }
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.sessions.len() >= rows.len()) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    executor.timer(Duration::from_millis(3000)).await;
+    let titles = [
+        "Fix flaky ext_host tests",
+        "Release notes for 0.34",
+        "Theme import from Zed",
+        "Updater retries on 502",
+        "Terminal tab reorder",
+        "Bump GPUI to 0.4",
+        "Remote QR pairing",
+        "Tag the release",
+        "Publish the notes",
+        "Changelog format",
+        "Move the update check",
+        "Import the theme",
+    ];
+    let edit = |path: &str| wai_agent::FileDiff {
+        path: path.into(),
+        old_text: Some(String::new()),
+        new_text: "a\n".into(),
+    };
+    let ago = |secs: u64| std::time::Instant::now().checked_sub(Duration::from_secs(secs));
+    let now = lifecycle::unix_now();
+    let tomorrow = lifecycle::preset_until(Preset::Tomorrow, chrono::Local::now())
+        .map_or(now + 86400, |t| t.timestamp());
+    let sessions: Vec<_> = workspace.read_with(cx, |w, _| w.sessions.clone());
+    for (ix, (session, title)) in sessions.iter().zip(titles).enumerate() {
+        session.update(cx, |s, cx| {
+            s.rename(Some(title.into()), cx);
+            s.agent = "claude".into();
+            s.model.state = TurnState::Idle;
+            s.since = ago([42, 72, 728, 41 * 60, 5 * 60, 86400, 3 * 86400][ix.min(6)]);
+            match ix {
+                0 => {
+                    s.model.state = TurnState::NeedsYou;
+                    s.model.items.push(ChatItem::Tool(crate::chat::ToolItem {
+                        id: "t0".into(),
+                        title: "Edit".into(),
+                        kind: "edit".into(),
+                        status: wai_agent::ToolStatus::InProgress,
+                        text: String::new(),
+                        diffs: vec![edit("ext_host/mod.rs"), edit("ext_host/tests.rs")],
+                        locations: Vec::new(),
+                        first_sight: Vec::new(),
+                        expanded: false,
+                        subagent: None,
+                    }));
+                    s.model.on_permission(wai_agent::PermissionRequest {
+                        id: 1,
+                        session: s.id.clone(),
+                        tool_call_id: "t0".into(),
+                        title: "Edit".into(),
+                        diff: Some(edit("ext_host/mod.rs")),
+                        options: Vec::new(),
+                        subagent: None,
+                    });
+                }
+                1 => {
+                    s.model.state = TurnState::NeedsYou;
+                    s.model.on_question(wai_agent::QuestionRequest {
+                        id: 2,
+                        session: s.id.clone(),
+                        message: "which changelog format to follow".into(),
+                        fields: Vec::new(),
+                        subagent: None,
+                    });
+                }
+                2 => s.model.state = TurnState::Working,
+                3 => s.model.done = true,
+                4 => s.model.plan_written = true,
+                5 => s.set_lifecycle(
+                    Lifecycle::Snoozed {
+                        until: tomorrow,
+                        at: now,
+                    },
+                    cx,
+                ),
+                6 => s.set_lifecycle(Lifecycle::Done, cx),
+                _ => {}
+            }
+            s.sync_all(cx);
+            cx.notify();
+        });
+    }
+    let ids: Vec<String> = sessions
+        .iter()
+        .map(|s| s.read_with(cx, |s, _| s.id.clone()))
+        .collect();
+    workspace.update(cx, |w, cx| {
+        w.groups = vec![wai_settings::SessionGroup {
+            name: "Release 0.34".into(),
+            collapsed: true,
+            sessions: ids[7..11].to_vec(),
+            color: 0,
+        }];
+        w.work_areas = vec![wai_settings::WorkArea {
+            name: "theme-import".into(),
+            collapsed: true,
+            panes: vec![ids[11].clone()],
+            focused: 0,
+        }];
+        cx.notify();
+    });
+    // The drafts: one in the list, one sent into a new worktree.
+    window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.open_draft(
+                    "claude".into(),
+                    Some("Split bottom bar items".into()),
+                    window,
+                    cx,
+                );
+                w.open_draft("claude".into(), Some("dock dark".into()), window, cx);
+                w.agents_collapsed = false;
+            })
+        })
+        .ok();
+    let draft = workspace.read_with(cx, |w, _| w.drafts.last().cloned());
+    let Some(draft) = draft else {
+        return eprintln!("wai: no draft");
+    };
+    for _ in 0..100 {
+        if draft.read_with(cx, |d, _| d.repo.is_some()) {
+            break;
+        }
+        executor.timer(Duration::from_millis(100)).await;
+    }
+    window
+        .update(cx, |_, window, cx| {
+            draft.update(cx, |d, cx| d.set_worktree(true, cx));
+            workspace.update(cx, |w, cx| w.send_draft(draft.clone(), window, cx))
+        })
+        .ok();
+    // The setup card waits for an answer: the script is not approved.
+    // The chat of a start in progress lives in its draft until the session is ready.
+    let asking = |w: &Workspace, cx: &App| {
+        (w.drafts.iter())
+            .filter_map(|d| d.read(cx).starting.clone())
+            .find(|s| {
+                (s.read(cx).model.waiting.iter()).any(|i| matches!(i, ChatItem::ScriptAsk(_)))
+            })
+    };
+    let mut new = None;
+    for _ in 0..200 {
+        new = workspace.read_with(cx, asking);
+        if new.is_some() {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    let Some(new) = new else {
+        return eprintln!("wai: no setup card");
+    };
+    // Only the words differ from what was typed: the worktree is named after the first four.
+    new.update(cx, |s, cx| {
+        s.rename(Some("Dark mode for the dock".into()), cx);
+        for item in &mut s.model.items {
+            if let ChatItem::User { text } = item {
+                *text = "Make the dock follow dark mode, including the composer chips.".into();
+            }
+        }
+        cx.notify();
+    });
+    executor.timer(Duration::from_millis(1500)).await;
 }
 
 #[cfg(feature = "screenshot")]
