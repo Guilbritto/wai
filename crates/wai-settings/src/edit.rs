@@ -33,6 +33,8 @@ pub enum Change {
     Processing(Processing),
     NewSessions(NewSessions),
     OpenLinks(bool),
+    /// The top-level `agent_tools` switch.
+    AgentTools(bool),
     /// Appends an index URL to `[extensions] indexes`, unless it is there already.
     AddIndex(String),
     /// `[extensions.settings.<ext>] <key>`; `None` removes it, and tables left empty go too.
@@ -218,6 +220,7 @@ pub fn write_change(user_dir: &Path, change: &Change) -> Result<(), SettingsErro
         Change::OpenLinks(on) => {
             set(table(root, "browser"), "open_links", Some(value(*on)));
         }
+        Change::AgentTools(on) => set(root, "agent_tools", Some(value(*on))),
         Change::AddIndex(url) => {
             let ext = table(root, "extensions");
             if !ext.get("indexes").is_some_and(|i| i.is_array()) {
@@ -462,6 +465,25 @@ mod tests {
         let (s, notices) = Settings::load(d.path(), Some(&project)).unwrap();
         assert!(!s.browser.open_links);
         assert!(notices[0].starts_with("Ignored browser settings"));
+    }
+
+    #[test]
+    fn r06_writes_agent_tools() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("settings.toml");
+        std::fs::write(&p, "# mine\ntheme = \"light\"\n").unwrap();
+        write_change(d.path(), &Change::AgentTools(true)).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.starts_with("# mine\n"));
+        assert!(text.contains("theme = \"light\""));
+        assert!(text.contains("agent_tools = true"));
+        assert!(Settings::load(d.path(), None).unwrap().0.agent_tools);
+        write_change(d.path(), &Change::AgentTools(false)).unwrap();
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(text.contains("agent_tools = false"));
+        assert!(!text.contains("agent_tools = true"));
+        assert!(text.contains("# mine"));
+        assert!(!Settings::load(d.path(), None).unwrap().0.agent_tools);
     }
 
     #[test]

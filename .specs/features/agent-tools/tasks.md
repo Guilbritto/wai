@@ -126,9 +126,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `edit::tests::r06_writes_agent_tools` (a commented file keeps its comments and keys; on writes `agent_tools = true`, off writes `agent_tools = false`) passes
-- [ ] Gate check passes: `cargo test -p wai-settings -- r06_`
-- [ ] Test count: 3 `r06_` tests pass in `wai-settings` (no silent deletions)
+- [x] `edit::tests::r06_writes_agent_tools` (a commented file keeps its comments and keys; on writes `agent_tools = true`, off writes `agent_tools = false`) passes
+- [x] Gate check passes: `cargo test -p wai-settings -- r06_`
+- [x] Test count: 3 `r06_` tests pass in `wai-settings` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
