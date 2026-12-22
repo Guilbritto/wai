@@ -9,7 +9,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_ext::panel::Tone;
 use wai_settings::Change;
@@ -110,6 +111,22 @@ impl Fields {
             _subs,
         }
     }
+}
+
+/// A 12 px status glyph in its tone's colour. Its label and description name the tone and the
+/// icon, which nothing else exposes to the tests.
+fn glyph(id: String, icon: Lucide, tone: Tone, cx: &App) -> AnyElement {
+    div()
+        .id(id)
+        .aria_label(format!("{tone:?}"))
+        .aria_description(format!("{icon:?}"))
+        .child(
+            Icon::new(icon)
+                .with_size(px(12.))
+                .text_color(campo::tone_color(tone, cx)),
+        )
+        .test_support()
+        .into_any_element()
 }
 
 fn emit(view: &WeakEntity<SettingsView>, action: WorktreeAction, cx: &mut App) {
@@ -246,11 +263,10 @@ impl SettingsView {
                 .items_center()
                 .text_size(fonts::ui(cx, 12.))
                 .text_color(cx.theme().muted_foreground)
-                .children(n.icon.map(|icon| {
-                    Icon::new(icon)
-                        .with_size(px(12.))
-                        .text_color(campo::tone_color(n.tone, cx))
-                }))
+                .children(
+                    n.icon
+                        .map(|icon| glyph(format!("wt-glyph-{label}"), icon, n.tone, cx)),
+                )
                 .child(text)
                 .test_support()
         });
@@ -441,6 +457,7 @@ impl SettingsView {
     fn worktree_row(&self, row: &RowFacts, default: &str, now: i64, cx: &mut Context<Self>) -> Div {
         let muted = cx.theme().muted_foreground;
         let name = &row.name;
+        let line = status_line(row, default, now);
         let path = path_field::shorten(&row.path.to_string_lossy(), dirs::home_dir().as_deref());
         let body = match row.main {
             true => v_flex()
@@ -475,33 +492,41 @@ impl SettingsView {
                         .child(path)
                         .test_support(),
                 ),
-            false => {
-                let line = status_line(row, default, now);
-                v_flex()
-                    .gap(px(2.))
-                    .child(div().text_size(fonts::ui(cx, 13.)).child(name.clone()))
-                    .child(
-                        h_flex()
-                            .id(format!("wt-status-{name}"))
-                            .aria_label(line.text.clone())
-                            .gap_1()
-                            .items_center()
-                            .text_size(fonts::ui(cx, 12.))
-                            .text_color(muted)
-                            .child(
-                                Icon::new(line.icon)
-                                    .with_size(px(12.))
-                                    .text_color(campo::tone_color(line.tone, cx)),
-                            )
-                            .child(line.text)
-                            .test_support(),
-                    )
-            }
+            false => v_flex()
+                .gap(px(2.))
+                .child(div().text_size(fonts::ui(cx, 13.)).child(name.clone()))
+                .child(
+                    h_flex()
+                        .id(format!("wt-status-{name}"))
+                        .aria_label(line.text.clone())
+                        .gap_1()
+                        .items_center()
+                        .text_size(fonts::ui(cx, 12.))
+                        .text_color(muted)
+                        .child(glyph(format!("wt-glyph-{name}"), line.icon, line.tone, cx))
+                        .child(line.text.clone())
+                        .test_support(),
+                ),
         };
-        let delete = row.merged.is_some().then(|| {
+        // Only where the status line reads "Merged in…"; off where Delete Worktree… is off.
+        let delete = (line.icon == Lucide::GitMerge).then(|| {
             let (view, path) = (cx.entity().downgrade(), row.path.clone());
-            campo::danger(Button::new(format!("wt-delete-{name}")).label("Delete"), cx)
-                .on_click(move |_, _, cx| emit(&view, WorktreeAction::Delete(path.clone()), cx))
+            let why = delete_block(row);
+            let button = campo::danger(
+                Button::new(format!("wt-delete-{name}"))
+                    .label("Delete")
+                    .disabled(why.is_some()),
+                cx,
+            )
+            .on_click(move |_, _, cx| emit(&view, WorktreeAction::Delete(path.clone()), cx));
+            div()
+                .id(format!("wt-delete-why-{name}"))
+                .when_some(why, |el, tip| {
+                    el.aria_description(tip.clone())
+                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                })
+                .child(button)
+                .test_support()
         });
         let label = format!("Actions for {name}");
         let (view, row_menu) = (cx.entity().downgrade(), row.clone());
@@ -721,8 +746,47 @@ pub(crate) mod tests {
         let (cx, _view) = show(Some(listed(rows)), cx);
         let button = find("wt-delete-done", cx).expect("Delete on the merged row");
         assert_eq!(button.label(), Some("Delete"));
+        assert_ne!(button.disabled(), Some(true));
         assert!(find("wt-delete-open", cx).is_none());
         assert!(find("wt-delete-wai", cx).is_none());
+        // Before the actions button (its red comes from `campo::danger`).
+        let actions = find("wt-actions-done", cx).unwrap();
+        assert!(button.bounds().origin.x < actions.bounds().origin.x);
+        assert_eq!(
+            find("wt-glyph-done", cx).unwrap().description(),
+            Some("GitMerge")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn wt_merged_used_row_has_a_disabled_delete(cx: &mut TestAppContext) {
+        let mut used = facts("used", false);
+        used.merged = Some((7, 0));
+        used.used = true;
+        let (cx, view) = show(Some(listed(vec![facts("wai", true), used])), cx);
+        let seen = actions(&view, cx);
+        let button = find("wt-delete-used", cx).expect("Delete on the merged row");
+        assert_eq!(button.disabled(), Some(true));
+        assert_eq!(
+            find("wt-delete-why-used", cx).unwrap().description(),
+            Some("Archive its session first")
+        );
+        cx.simulate_click(button.bounds().center(), gpui_kit::Modifiers::none());
+        cx.run_until_parked();
+        assert!(seen.borrow().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn wt_merged_dirty_row_has_no_delete(cx: &mut TestAppContext) {
+        let mut dirty = facts("dirty", false);
+        dirty.merged = Some((7, 0));
+        dirty.uncommitted = 2;
+        let (cx, _view) = show(Some(listed(vec![facts("wai", true), dirty])), cx);
+        assert_eq!(
+            find("wt-status-dirty", cx).unwrap().label(),
+            Some("2 uncommitted files")
+        );
+        assert!(find("wt-delete-dirty", cx).is_none());
     }
 
     #[gpui_kit::test]

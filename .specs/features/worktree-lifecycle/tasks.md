@@ -911,6 +911,15 @@ Proof: run wai | settings_view::worktrees::tests::wt_delete_disabled_while_a_ses
 **C28** - A refused removal shows "Could not delete <name>" with Git's first line and keeps the row (WT-22, AC 8)
 Proof: run wai | workspace::tests::wt_refused_delete_shows_a_toast ... ok
 
+**C89** - A merged row whose worktree an open session uses shows a disabled Delete with "Archive its session first", and clicking it does nothing (WT-07, WT-21)
+Proof: run wai | settings_view::worktrees::tests::wt_merged_used_row_has_a_disabled_delete ... ok
+
+**C90** - A merged row with uncommitted files reads "uncommitted" and has no Delete button (WT-07, WT-19)
+Proof: run wai | settings_view::worktrees::tests::wt_merged_dirty_row_has_no_delete ... ok
+
+**C91** - A blocked worktree opens no delete dialog (WT-19, WT-21)
+Proof: run wai | workspace::tests::wt_delete_blocked_opens_no_dialog ... ok
+
 ### P1: The project's worktree settings
 
 **C29** - The fields show `copy` joined by ", ", `setup` and `on_archive` (WT-23, AC 1)

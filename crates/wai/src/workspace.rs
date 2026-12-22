@@ -5203,6 +5203,9 @@ impl Workspace {
         let Some(row) = rows.iter().find(|r| r.path == path).cloned() else {
             return;
         };
+        if crate::worktrees::delete_block(&row).is_some() {
+            return;
+        }
         let default = default.clone();
         let title = crate::worktrees::delete_title(&row.name);
         let body = crate::worktrees::DELETE_BODY;
@@ -12918,6 +12921,18 @@ pub(crate) mod tests {
             window.render_frame(cx);
             assert!(window.has_active_dialog(cx));
         });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_delete_blocked_opens_no_dialog(cx: &mut TestAppContext) {
+        let (workspace, cx, _tmp) = worktrees_listed(cx);
+        // `b` holds an uncommitted file.
+        ask_delete(&workspace, "b", cx);
+        cx.run_until_parked();
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        let dir = workspace.read_with(cx, |w, _| w.project.join(".worktrees/b"));
+        assert!(dir.exists());
     }
 
     #[cfg(unix)]
