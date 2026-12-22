@@ -1,16 +1,16 @@
 # Worktree lifecycle screens
 
 **Verifier**: independent sub-agent (author != verifier)
-**Round**: 1
+**Round**: 2
 
 Pictures retaken with `/tmp/shot-wt.sh` (3024x1766 px, 1512 pt wide as the captures; the window height is clamped by macOS, so the bottom of the Worktrees page is below the fold). Approved differences applied (spec `## Differences from the source`, AD-013, AD-019): inspector order Agents, Worktree, Source Control; no toolbar activity viewer; wai's existing nav entries, sidebar rows, composer, status line and bottom bar.
 
 | Screen | Compared with | Verdict | Finding |
 | --- | --- | --- | --- |
-| `captures/r02-worktrees-light.running.png` | `captures/r02-worktrees-light.png` | diverges | 5 rows differ |
-| `captures/r02-worktrees-dark.running.png` | `captures/r02-worktrees-dark.png` | diverges | 5 rows differ (same as light) |
-| `captures/r02-setup-light.running.png` | `captures/r02-setup-light.png` | diverges | 1 row differs |
-| `captures/r02-setup-dark.running.png` | `captures/r02-setup-dark.png` | diverges | 1 row differs (same as light) |
+| `captures/r02-worktrees-light.running.png` | `captures/r02-worktrees-light.png` | diverges | 3 rows differ |
+| `captures/r02-worktrees-dark.running.png` | `captures/r02-worktrees-dark.png` | diverges | 3 rows differ (same as light) |
+| `captures/r02-setup-light.running.png` | `captures/r02-setup-light.png` | matches | 0 rows differ |
+| `captures/r02-setup-dark.running.png` | `captures/r02-setup-dark.png` | matches | 0 rows differ |
 
 ### `captures/r02-worktrees-light.running.png` and `captures/r02-worktrees-dark.running.png`
 
@@ -25,16 +25,16 @@ Both modes give the same result row by row.
 | row `theme-import`, orange mark, "4 uncommitted files" | same | |
 | row `ext-host-flake`, commit mark, "2 commits ahead of main" | same | |
 | row `lazy-restore`, green merge mark, "Merged in #40, 3 days ago" | same | the capture's open menu covers the Delete button; the picture draws a red `Delete` pill before `...` |
-| order of the rows: main, theme-import, ext-host-flake, lazy-restore | differs | main, ext-host-flake, lazy-restore, theme-import |
+| order of the rows: main, theme-import, ext-host-flake, lazy-restore | differs | round 2: still differs; main, ext-host-flake, lazy-restore, theme-import (theme-import last, its menu open under it). The page pictures were retaken after the fixture dated its first commit before the merge, so lazy-restore reads "Merged in #40, 3 days ago" again |
 | row menu open under the `theme-import` button: Show in Finder, Open in Terminal, Go to Its Session, divider, Delete Worktree... with icons in one column | same | the menu is in the same place, under the last row's button; the button is drawn highlighted |
-| menu item states: `Delete Worktree...` dimmed, others normal | differs | `Go to Its Session` dimmed, `Delete Worktree...` normal |
-| section `When a Worktree Is Created`: `Copy files` + note + field `.env, .env.local` | same | field partly under the menu, as in the capture; field drawn without the capture's border |
-| `Setup script` + green check "Approved by you" + field | same | field without border |
-| section `When Its Session Is Archived`: `Archive script` + orange "Not approved yet. wai asks before the first run" + `cargo clean` | same | field without border |
+| menu item states: `Delete Worktree...` dimmed, others normal | same | round 2: `Delete Worktree...` dimmed, Show in Finder, Open in Terminal, Go to Its Session normal |
+| section `When a Worktree Is Created`: `Copy files` + note + field `.env, .env.local` | same | field partly under the menu, as in the capture; round 2: field now drawn with a border |
+| `Setup script` + green check "Approved by you" + field | same | round 2: field now bordered |
+| section `When Its Session Is Archived`: `Archive script` + orange "Not approved yet. wai asks before the first run" + `cargo clean` | same | round 2: field now bordered (faint in dark) |
 | `Remove the worktree` + "Only when it has no uncommitted changes." + switch on | same | |
 | section `Clean Up`: title, row label and note "Never while a session still uses it." | same | |
-| `After 7 Days` control: plain text with an up/down chevron on the right | differs | bordered pill with a single down chevron on the left of the text |
-| footnote "Saved in `.wai/settings.toml` under `[worktree]`... approve the exact command." | differs | not visible: the page is cut at the window's bottom edge inside the Clean Up card |
+| `After 7 Days` control: plain text with an up/down chevron on the right | differs | round 2: still differs; bordered pill with a single down chevron on the left of the text |
+| footnote "Saved in `.wai/settings.toml` under `[worktree]`... approve the exact command." | differs | round 2: still differs; not visible, the page is cut at the window bottom inside the Clean Up card |
 | settings nav: `This Project` group with `Worktrees` selected, green branch icon | same | other nav entries are wai's own (D6) |
 | bottom bar, other nav entries | same | wai's existing ones (D6) |
 
@@ -54,7 +54,7 @@ Both modes give the same result row by row.
 | buttons `Don't Run`, note "Asks again if the command changes", `Always Run This Command`, `Run Once` (blue) | same | |
 | sidebar row "Dark mode for the dock", orange hand, "Waiting to run setup", under `Needs You` | same | the row is third in the group, not first; the group's order is wai's (D6) |
 | inspector section `Worktree`: Branch wai/dock-dark, From main, Path .worktrees/dock-dark, Copied 2 files, Setup Waiting for you | same | |
-| inspector section `Agents`: `Claude` row, time, "Starts after setup" | differs | row mark is an orange hand and `0:02`; the capture draws a grey clock and `0:00` |
+| inspector section `Agents`: `Claude` row, time, "Starts after setup" | same | round 2: grey clock and `0:00`, "Starts after setup" |
 | inspector order | same | Agents, Worktree, Source Control (approved, AD-019) |
 | toolbar activity viewer | same | absent (approved, AD-013) |
 | rest of sidebar, composer, status line, bottom bar | same | wai's existing ones (D6) |
