@@ -872,10 +872,8 @@ impl ChatSession {
         }
     }
 
-    /// Whether a turn is running or waits on the user.
-    /// A history resume or restore is replaying.
     /// What a queued prompt put back in the prompt box: still unsent, or already in the box.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn unsent_text(&self, cx: &App) -> Option<String> {
         let text = match &self.unsent {
             Some(m) => m.text().to_string(),
@@ -884,10 +882,12 @@ impl ChatSession {
         (!text.is_empty()).then_some(text)
     }
 
+    /// A history resume or restore is replaying.
     pub(crate) fn is_loading(&self) -> bool {
         self.loading
     }
 
+    /// Whether a turn is running or waits on the user.
     pub fn busy(&self) -> bool {
         self.terminal.is_none()
             && !self.loading
