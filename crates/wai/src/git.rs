@@ -838,7 +838,7 @@ fn run_with(
     cmd.args(args);
     let out = proc::run(cmd, timeout, stdin).map_err(|e| match e {
         proc::RunError::Spawn(e) => format!("could not run git: {e}"),
-        proc::RunError::TimedOut => proc::timed_out(timeout),
+        proc::RunError::TimedOut(_) => proc::timed_out(timeout),
         proc::RunError::Cancelled => "Cancelled".into(),
     })?;
     if out.status.success() {

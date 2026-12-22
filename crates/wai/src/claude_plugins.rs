@@ -64,7 +64,7 @@ pub fn installed(claude: &Path, cwd: &Path) -> Vec<String> {
 pub(crate) fn run(cmd: Command, timeout: Duration) -> Result<(ExitStatus, String, String), String> {
     let out = proc::run(cmd, timeout, None).map_err(|e| match e {
         proc::RunError::Spawn(e) => format!("could not run claude: {e}"),
-        proc::RunError::TimedOut => format!("no answer in {} minutes", timeout.as_secs() / 60),
+        proc::RunError::TimedOut(_) => format!("no answer in {} minutes", timeout.as_secs() / 60),
         proc::RunError::Cancelled => "Cancelled".into(),
     })?;
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();

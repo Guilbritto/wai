@@ -1015,7 +1015,7 @@ Proof: run wai | worktrees::tests::wt_script_runs_in_the_worktree_with_its_env .
 Proof: run wai | start::tests::wt_setup_step_spins_then_shows_its_duration ... ok
 
 **C59** - A failure keeps "Exited with code <N>" or the timeout and the last 40 lines (WT-43, AC 13)
-Proof: run wai | worktrees::tests::wt_failure_text_keeps_the_last_40_lines ... ok
+Proof: run wai | worktrees::tests::wt_script_timeout_fails ... ok
 
 **C60** - A failed setup shows as failed with its output, and the agent starts (WT-43, AC 13)
 Proof: run wai | start::tests::wt_failed_setup_shows_its_output_and_the_agent_starts ... ok

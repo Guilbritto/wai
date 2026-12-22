@@ -667,7 +667,7 @@ fn gh_run(
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // CREATE_NO_WINDOW
     let out = proc::run(cmd, timeout, stdin).map_err(|e| match e {
         proc::RunError::Spawn(e) => format!("Could not run gh: {e}"),
-        proc::RunError::TimedOut => proc::timed_out(timeout),
+        proc::RunError::TimedOut(_) => proc::timed_out(timeout),
         proc::RunError::Cancelled => "Cancelled".into(),
     })?;
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();

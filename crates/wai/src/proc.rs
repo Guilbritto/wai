@@ -13,7 +13,8 @@ const CAPTURE_BYTES: u64 = 16 * 1024 * 1024;
 #[derive(Debug)]
 pub(crate) enum RunError {
     Spawn(String),
-    TimedOut,
+    /// The output collected until the kill: stdout, then stderr.
+    TimedOut(String),
     Cancelled,
 }
 
@@ -87,6 +88,7 @@ pub(crate) fn run_until(
         std::thread::spawn(move || pipe.write_all(&bytes).ok());
     }
     let (stdout, stderr) = (capture(child.stdout.take()), capture(child.stderr.take()));
+    let bytes = |rx: mpsc::Receiver<Vec<u8>>| rx.recv_timeout(CAPTURE_WAIT).unwrap_or_default();
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -99,7 +101,12 @@ pub(crate) fn run_until(
             Ok(None) if Instant::now() >= deadline => {
                 kill(&mut child);
                 child.wait().ok();
-                return Err(RunError::TimedOut);
+                let (out, err) = (bytes(stdout), bytes(stderr));
+                return Err(RunError::TimedOut(format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out),
+                    String::from_utf8_lossy(&err)
+                )));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => {
@@ -108,7 +115,6 @@ pub(crate) fn run_until(
             }
         }
     };
-    let bytes = |rx: mpsc::Receiver<Vec<u8>>| rx.recv_timeout(CAPTURE_WAIT).unwrap_or_default();
     Ok(Output {
         status,
         stdout: bytes(stdout),
@@ -136,7 +142,7 @@ mod tests {
         cmd.arg("30");
         let start = Instant::now();
         let got = run(cmd, Duration::from_millis(200), None);
-        assert!(matches!(got, Err(RunError::TimedOut)), "{got:?}");
+        assert!(matches!(got, Err(RunError::TimedOut(_))), "{got:?}");
         assert!(start.elapsed() < Duration::from_secs(10));
     }
 
@@ -149,7 +155,7 @@ mod tests {
         cmd.arg("-c")
             .arg(format!("sleep 30 & echo $! > '{}'; wait", file.display()));
         let got = run(cmd, Duration::from_millis(300), None);
-        assert!(matches!(got, Err(RunError::TimedOut)), "{got:?}");
+        assert!(matches!(got, Err(RunError::TimedOut(_))), "{got:?}");
         let pid = std::fs::read_to_string(&file).unwrap();
         let alive = || {
             Command::new("kill")
@@ -189,6 +195,17 @@ mod tests {
         let got = run_until(cmd, Duration::from_secs(30), None, &cancel);
         assert!(matches!(got, Err(RunError::Cancelled)), "{got:?}");
         assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn wt_timed_out_keeps_the_output_so_far() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "echo one; echo two >&2; exec sleep 30"]);
+        let got = run(cmd, Duration::from_millis(500), None);
+        let Err(RunError::TimedOut(text)) = got else {
+            panic!("{got:?}");
+        };
+        assert_eq!(text, "one\ntwo\n");
     }
 
     #[test]

@@ -336,8 +336,8 @@ pub(crate) fn run_script(
     let started = Instant::now();
     match proc::run_until(cmd, timeout, None, cancel) {
         Err(proc::RunError::Cancelled) => ScriptOutcome::Cancelled,
-        Err(proc::RunError::TimedOut) => {
-            ScriptOutcome::Failed(failure_text(Failure::Timeout(timeout), ""))
+        Err(proc::RunError::TimedOut(output)) => {
+            ScriptOutcome::Failed(failure_text(Failure::Timeout(timeout), &output))
         }
         Err(proc::RunError::Spawn(e)) => {
             ScriptOutcome::Failed(format!("Could not run {shell}: {e}"))
@@ -896,15 +896,17 @@ pub(crate) mod tests {
     fn wt_script_timeout_fails() {
         let tmp = tempfile::tempdir().unwrap();
         let out = run(
-            "sleep 30",
+            "echo building; echo broken >&2; exec sleep 30",
             tmp.path(),
-            Duration::from_millis(200),
+            Duration::from_millis(500),
             &AtomicBool::new(false),
         );
         let ScriptOutcome::Failed(text) = out else {
             panic!("{out:?}");
         };
-        assert!(text.starts_with("Timed out after "), "{text}");
+        let lines: Vec<_> = text.lines().collect();
+        assert!(lines[0].starts_with("Timed out after "), "{text}");
+        assert_eq!(lines[1..], ["building", "broken"], "{text}");
     }
 
     #[cfg(unix)]
