@@ -232,7 +232,7 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
 
 /// Every row with its section, the card it sits in (titled unless empty), its label and what it
 /// does: the search matches all three.
-const ROWS: [(Section, &str, &str, &str); 20] = [
+const ROWS: [(Section, &str, &str, &str); 21] = [
     (
         Section::Appearance,
         "Theme",
@@ -287,6 +287,12 @@ const ROWS: [(Section, &str, &str, &str); 20] = [
         "",
         "Shell",
         "Leave it empty for the system default.",
+    ),
+    (
+        Section::Ai,
+        "Tools for Agents",
+        "Let sessions manage other sessions",
+        "Each new session gets wai's tools to list, read, open and prompt other sessions, start one in a new worktree, link a pull request and mark a session done. Sessions already running get them when they start again.",
     ),
     (
         Section::Browser,
@@ -1813,6 +1819,17 @@ impl SettingsView {
                     })),
                 cx,
             ),
+            "Let sessions manage other sessions" => self.row(
+                "Let sessions manage other sessions",
+                "settings-agent-tools",
+                Switch::new("settings-agent-tools-switch")
+                    .checked(self.data.settings.agent_tools)
+                    .disabled(off)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        this.change(Change::AgentTools(*on), cx)
+                    })),
+                cx,
+            ),
             "Version" => self.version_row(cx),
             "Diagnostics" => self.row(
                 "Diagnostics",
@@ -1873,7 +1890,7 @@ impl SettingsView {
                 let agents = (self.data.agents.iter())
                     .filter(|a| a.label.to_lowercase().contains(query))
                     .count();
-                agents + usize::from(file_row_matches(query))
+                agents + rows + usize::from(file_row_matches(query))
             }
             Section::Plugins
             | Section::Mcp
@@ -3775,5 +3792,57 @@ mod tests {
             *events.borrow(),
             [("account".to_string(), Some("me".to_string()))]
         );
+    }
+
+    fn ai_page(
+        cx: &mut TestAppContext,
+    ) -> (Entity<Workspace>, &mut VisualTestContext, tempfile::TempDir) {
+        let (workspace, cx, dir) = settings_ws(cx);
+        workspace.update_in(cx, |w, window, cx| {
+            w.open_settings(Section::Ai, None, window, cx)
+        });
+        cx.run_until_parked();
+        (workspace, cx, dir)
+    }
+
+    #[gpui_kit::test]
+    fn r06_ai_page_has_the_tools_card(cx: &mut TestAppContext) {
+        let (_workspace, cx, _dir) = ai_page(cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let y = |id: &'static str| window.find(id).bounds().origin.y;
+            assert!(y("agent-claude") < y("settings-agent-tools-switch"));
+            assert!(y("settings-agent-tools-switch") < y("settings-open-file"));
+        });
+        let row = super::ROWS
+            .iter()
+            .find(|r| r.1 == "Tools for Agents")
+            .expect("the card");
+        assert_eq!(row.0, Section::Ai);
+        assert_eq!(row.2, "Let sessions manage other sessions");
+        assert_eq!(
+            row.3,
+            "Each new session gets wai's tools to list, read, open and prompt other sessions, start one in a new worktree, link a pull request and mark a session done. Sessions already running get them when they start again."
+        );
+    }
+
+    #[gpui_kit::test]
+    fn r06_switch_is_off_by_default(cx: &mut TestAppContext) {
+        let (_workspace, cx, _dir) = ai_page(cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("settings-agent-tools-switch").checked(),
+                Some(false)
+            );
+        });
+    }
+
+    #[gpui_kit::test]
+    fn r06_switch_writes_agent_tools(cx: &mut TestAppContext) {
+        let (_workspace, cx, dir) = ai_page(cx);
+        crate::extensions_view::tests::click("settings-agent-tools-switch", cx);
+        let text = std::fs::read_to_string(dir.path().join("settings.toml")).unwrap();
+        assert_eq!(text, "agent_tools = true\n");
     }
 }

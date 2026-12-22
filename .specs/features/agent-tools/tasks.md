@@ -505,9 +505,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `settings_view::tests::r06_ai_page_has_the_tools_card` (order Agents, Tools for Agents, Advanced; the row's words and note), `r06_switch_is_off_by_default` and `r06_switch_writes_agent_tools` (clicked on, the file holds `agent_tools = true`) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 65 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `settings_view::tests::r06_ai_page_has_the_tools_card` (order Agents, Tools for Agents, Advanced; the row's words and note), `r06_switch_is_off_by_default` and `r06_switch_writes_agent_tools` (clicked on, the file holds `agent_tools = true`) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 65 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
