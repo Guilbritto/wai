@@ -1,6 +1,6 @@
 # agent-tools proofs
 
-**HEAD**: 567e575
+**HEAD**: 94906f3
 **Tree**: clean
 **Shell**: /bin/sh
 **Result**: 66 pass, 0 fail
@@ -81,18 +81,18 @@
 ```
 test sidebar::tests::r06_snoozed_opener_keeps_its_working_child ... ok
 test sidebar::tests::r06_section_count_counts_nested_rows ... ok
-test sidebar::tests::r06_nested_rows_step_in_with_lines ... ok
 test workspace::tests::r06_opener_survives_a_restart ... ok
 
-test result: ok. 67 passed; 0 failed; 0 ignored; 0 measured; 1569 filtered out; finished in 9.47s
+test result: ok. 67 passed; 0 failed; 0 ignored; 0 measured; 1569 filtered out; finished in 9.19s
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.32s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.24s
+   Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/agent-tools/crates/wai)
 warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
   |
   = note: `#[warn(linker_messages)]` on by default
 
 warning: `wai` (bin "wai" test) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.60s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.69s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 
@@ -100,18 +100,18 @@ warning: `wai` (bin "wai" test) generated 1 warning
 
 ```
 test tests::r06_open_session_keeps_its_opener ... ok
-test tests::r06_agent_tools_is_off_without_the_key ... ok
 test edit::tests::r06_writes_agent_tools ... ok
+test tests::r06_agent_tools_is_off_without_the_key ... ok
 test tests::r06_project_cannot_turn_tools_on ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 118 filtered out; finished in 0.01s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 118 filtered out; finished in 0.00s
 
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.22s
      Running unittests src/lib.rs (target/debug/deps/wai_settings-a8208f3ec9f33911)
    Doc-tests wai_settings
 ```
