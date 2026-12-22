@@ -659,6 +659,9 @@ Proof: run wai | agent_tools::tests::r06_prompt_idle_session_sends ... ok
 **C31** - Prompting a working session answers "Queued" and sends at its turn end (AT-21, AC 2)
 Proof: run wai | agent_tools::tests::r06_prompt_busy_session_queues ... ok
 
+**C63** - Prompting a session that waits on the user answers "Queued" and holds the text (AT-21, AC 2)
+Proof: run wai | agent_tools::tests::r06_prompt_waiting_session_queues ... ok
+
 **C32** - A queued prompt stays in the queue when the agent exits (AT-21, AC 2)
 Proof: run wai | agent_tools::tests::r06_queued_prompt_stays_when_the_agent_exits ... ok
 
@@ -687,6 +690,9 @@ Proof: run wai | agent_tools::tests::r06_settle_self_at_turn_end ... ok
 
 **C40** - Another session goes to Done at once when idle, at its turn end when busy (AT-29, AC 2)
 Proof: run wai | agent_tools::tests::r06_settle_other_now_or_at_turn_end ... ok
+
+**C64** - Settling a session that waits on the user answers "Done when its turn ends" and leaves it Active (AT-29, AC 2)
+Proof: run wai | agent_tools::tests::r06_settle_waiting_session_at_turn_end ... ok
 
 **C41** - A Done session answers "That session is already done." and stays as it was (AT-30, AC 3)
 Proof: run wai | agent_tools::tests::r06_settle_done_session_changes_nothing ... ok

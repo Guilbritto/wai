@@ -566,9 +566,10 @@ impl Workspace {
             Some(Value::String(text)) => crate::pr::parse_ref(text),
             _ => None,
         };
-        let Some((named, number)) = given else {
+        let url = matches!(args.get("pr"), Some(Value::String(t)) if t.contains("://"));
+        if given.is_none() && !url {
             return Err("The pull request is not a number or a pull request URL.".into());
-        };
+        }
         let Some(gh) = self.gh.clone() else {
             return Err("Install gh to link a pull request.".into());
         };
@@ -580,6 +581,10 @@ impl Workspace {
             }
         };
         let fetch = cx.background_executor().spawn(async move {
+            let Some((named, number)) = given else {
+                let repo = crate::pr::repo_name(&gh, &root)?;
+                return Err(format!("That is not a pull request of {repo}."));
+            };
             if let Some(named) = &named {
                 let repo = crate::pr::repo_name(&gh, &root)?;
                 if !repo.eq_ignore_ascii_case(named) {
@@ -1196,6 +1201,41 @@ mod tests {
             assert!(plain["branch"].is_null() && plain["pr"].is_null());
             assert!(plain["opened_by"].is_null());
         }
+
+        use crate::lifecycle::Lifecycle;
+        for (state, lifecycle, words) in [
+            (TurnState::Working, Lifecycle::Active, ("working", "active")),
+            (
+                TurnState::NeedsYou,
+                Lifecycle::Active,
+                ("needs_you", "active"),
+            ),
+            (
+                TurnState::Error("x".into()),
+                Lifecycle::Active,
+                ("error", "active"),
+            ),
+            (
+                TurnState::Idle,
+                Lifecycle::Snoozed {
+                    until: i64::MAX,
+                    at: 0,
+                },
+                ("idle", "snoozed"),
+            ),
+            (TurnState::Idle, Lifecycle::Done, ("idle", "done")),
+        ] {
+            third.update(cx, |s, _| {
+                s.model.state = state;
+                s.model.lifecycle = lifecycle;
+            });
+            let list = tool(&workspace, &token, "list_sessions", json!({}), cx).unwrap();
+            let entry = listed(&list, &third_id);
+            assert_eq!(
+                (entry["state"].clone(), entry["lifecycle"].clone()),
+                (json!(words.0), json!(words.1))
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -1438,6 +1478,32 @@ mod tests {
         assert_eq!(prompts(&file), ["first"]);
         wait_until(cx, "the queued prompt", |_| prompts(&file).len() == 2);
         assert_eq!(prompts(&file), ["first", "after that"]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_prompt_waiting_session_queues(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (flags, file) = prompt_flags(&dir, "--ask-permission");
+        let (workspace, cx) = serving(&flags, true, cx);
+        let caller = start_now(&workspace, cx);
+        let target = start_now(&workspace, cx);
+        let id = target.read_with(cx, |s, _| s.id.clone());
+        let token = token_of(&caller, cx);
+        assert!(target.update(cx, |s, cx| s.send_settled("first", cx)));
+        wait_until(cx, "the request", |cx| {
+            target.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
+        });
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "prompt_session",
+            json!({"session": id, "text": "after that"}),
+            cx,
+        );
+        assert_eq!(answer, Ok(json!("Queued")));
+        assert_eq!(prompts(&file), ["first"]);
     }
 
     #[cfg(unix)]
@@ -1689,6 +1755,30 @@ mod tests {
 
     #[cfg(unix)]
     #[gpui_kit::test]
+    fn r06_settle_waiting_session_at_turn_end(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("--ask-permission", true, cx);
+        let caller = start_now(&workspace, cx);
+        let waiting = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        assert!(waiting.update(cx, |s, cx| s.send_settled("edit", cx)));
+        wait_until(cx, "the request", |cx| {
+            waiting.read_with(cx, |s, _| s.model.state == TurnState::NeedsYou)
+        });
+        let id = waiting.read_with(cx, |s, _| s.id.clone());
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "settle_session",
+            json!({"session": id}),
+            cx,
+        );
+        assert_eq!(answer, Ok(json!("Done when its turn ends")));
+        assert_eq!(lifecycle(&waiting, cx), crate::lifecycle::Lifecycle::Active);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
     fn r06_settle_done_session_changes_nothing(cx: &mut TestAppContext) {
         let (workspace, cx) = serving("", true, cx);
         let caller = start_now(&workspace, cx);
@@ -1782,6 +1872,18 @@ mod tests {
             answer,
             Err("That is not a pull request of o/r.".to_string())
         );
+        for url in [
+            "https://github.com/other/thing/pull/41/files",
+            "https://github.com/o/r/issues/41",
+            "https://gitlab.com/o/r/-/merge_requests/41",
+        ] {
+            let answer = tool(&workspace, &token, "link_pr", json!({"pr": url}), cx);
+            assert_eq!(
+                answer,
+                Err("That is not a pull request of o/r.".to_string()),
+                "{url}"
+            );
+        }
         assert!(caller.read_with(cx, |s, _| s.pr.is_none()));
     }
 

@@ -803,9 +803,10 @@ pub(crate) fn parse_ref(text: &str) -> Option<(Option<String>, u64)> {
         return Some((None, n));
     }
     let path = text.strip_prefix("https://github.com/")?;
-    let mut parts = path.trim_end_matches('/').split('/');
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let mut parts = path.split('/');
     let (owner, repo, pull, n) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-    if pull != "pull" || owner.is_empty() || repo.is_empty() || parts.next().is_some() {
+    if pull != "pull" || owner.is_empty() || repo.is_empty() {
         return None;
     }
     Some((Some(format!("{owner}/{repo}")), n.parse().ok()?))
@@ -1641,6 +1642,13 @@ pub(crate) mod tests {
             parse_ref("https://github.com/o/r/pull/41"),
             Some((Some("o/r".to_string()), 41))
         );
+        for tail in ["/", "/files", "/commits?w=1", "#issuecomment-7"] {
+            assert_eq!(
+                parse_ref(&format!("https://github.com/o/r/pull/41{tail}")),
+                Some((Some("o/r".to_string()), 41)),
+                "{tail}"
+            );
+        }
         assert_eq!(parse_ref("https://github.com/o/r/issues/41"), None);
         assert_eq!(parse_ref("the pull request"), None);
         assert_eq!(parse_ref(""), None);
