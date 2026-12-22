@@ -2207,6 +2207,27 @@ async fn worktrees_shot(
     }
     let executor = cx.background_executor().clone();
     if state == "page" {
+        // One open session in the `theme-import` worktree: its menu shows "Go to Its Session"
+        // and a disabled "Delete Worktree…".
+        workspace.update(cx, |w, cx| w.start_agent(cx));
+        for _ in 0..200 {
+            if workspace.read_with(cx, |w, _| !w.history_rows().is_empty()) {
+                break;
+            }
+            executor.timer(Duration::from_millis(50)).await;
+        }
+        let row = workspace.read_with(cx, |w, _| {
+            let mut row = w.history_rows().first().map(|&r| r.clone())?;
+            row.cwd = w.project.join(".worktrees/theme-import");
+            Some(row)
+        });
+        if let Some(row) = row {
+            window
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |w, cx| w.resume_now(&row, false, window, cx))
+                })
+                .ok();
+        }
         window
             .update(cx, |_, window, cx| {
                 workspace.update(cx, |w, cx| {
