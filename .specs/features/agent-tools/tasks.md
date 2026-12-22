@@ -386,9 +386,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_open_session_starts_with_the_callers_agent_and_folder` (the id answered is a listed session with the caller's agent and folder, its `opened_by` the caller, its `--prompt-file` holds the prompt), `r06_open_session_takes_the_title`, `r06_open_session_keeps_the_screen` (panes, focused pane and focus unchanged), `r06_two_open_sessions_at_once` (two ids, two sessions) and `r06_failed_open_answers_the_error_and_leaves_no_draft` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 41 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_open_session_starts_with_the_callers_agent_and_folder` (the id answered is a listed session with the caller's agent and folder, its `opened_by` the caller, its `--prompt-file` holds the prompt), `r06_open_session_takes_the_title`, `r06_open_session_keeps_the_screen` (panes, focused pane and focus unchanged), `r06_two_open_sessions_at_once` (two ids, two sessions) and `r06_failed_open_answers_the_error_and_leaves_no_draft` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 41 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

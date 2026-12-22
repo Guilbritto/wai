@@ -133,7 +133,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let d = draft.read(cx);
-        let live = cx.try_global::<crate::chat::ExtMentions>();
+        let live = cx
+            .try_global::<crate::chat::ExtMentions>()
+            .filter(|_| d.by.is_none());
         let to = live.and_then(|l| {
             let (m, rest) = addressed(&d.message(cx), &l.0)?;
             Some((m.ext.clone(), m.id.clone(), rest))
@@ -151,20 +153,17 @@ impl Workspace {
             return;
         }
         let (agent, folder, model) = (d.agent.clone(), d.folder.clone(), d.model.clone());
-        let mode = d.mode.clone();
+        let by = d.by.clone();
+        let mode = (by.as_ref().and_then(|b| b.mode.clone())).or_else(|| d.mode.clone());
         let message = d.message(cx);
         let (repo, worktree, branch) = (d.repo.clone(), d.worktree, d.branch.clone());
         if !folder.is_dir() {
             let error = format!("The folder {} no longer exists.", shown(&folder));
-            return draft.update(cx, |d, cx| {
-                d.fail(Some(error), InputContent::new(""), window, cx)
-            });
+            return self.fail_draft(&draft, error, window, cx);
         }
         let Some(handle) = self.registry.update(cx, |r, cx| r.handle(&agent, cx)) else {
             let error = format!("No agent named {agent} in the settings or extensions.");
-            return draft.update(cx, |d, cx| {
-                d.fail(Some(error), InputContent::new(""), window, cx)
-            });
+            return self.fail_draft(&draft, error, window, cx);
         };
         let job = match (repo, worktree, branch) {
             (None, true, _) => return,
@@ -178,9 +177,7 @@ impl Workspace {
             }
             (Some(repo), false, Some(branch)) if Some(&branch) != repo.current.as_ref() => {
                 if let Some(error) = self.shared_folder(&draft, &repo.root, &branch, cx) {
-                    return draft.update(cx, |d, cx| {
-                        d.fail(Some(error), InputContent::new(""), window, cx)
-                    });
+                    return self.fail_draft(&draft, error, window, cx);
                 }
                 Some(GitJob::Checkout { branch })
             }
@@ -400,6 +397,14 @@ impl Workspace {
                 if let Some((root, base)) = &remembered_base {
                     this.last_bases.insert(root.clone(), base.clone());
                 }
+                if let Some(by) = &by {
+                    chat.update(cx, |chat, cx| {
+                        chat.opened_by = Some(by.session.clone());
+                        if let Some(title) = &by.title {
+                            chat.rename(Some(title.clone()), cx);
+                        }
+                    });
+                }
                 this.land(chat.clone(), early, model, window, cx);
                 if let Some(mode) = mode {
                     chat.update(cx, |chat, cx| {
@@ -419,7 +424,7 @@ impl Workspace {
                 this.drafts.retain(|d| *d != draft);
                 let pane = this.panes.iter().position(|p| p.draft() == Some(&draft));
                 if let Some(ix) = pane {
-                    this.panes[ix] = Pane::Session(chat);
+                    this.panes[ix] = Pane::Session(chat.clone());
                     // Only the focused pane takes the caret and the workspace's follow.
                     if ix == this.focused_pane {
                         this.focus_pane(ix, window, cx);
@@ -428,10 +433,45 @@ impl Workspace {
                 }
                 this.save_state(cx);
                 cx.notify();
+                if let Some(by) = by {
+                    let session = chat.read(cx).id.clone();
+                    by.reply.try_send(Ok(serde_json::json!({ "session": session }))).ok();
+                }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Gives `draft` back to editing with `error` above its prompt; a draft an agent opened has
+    /// no editor, so it goes and the caller hears the error.
+    fn fail_draft(
+        &mut self,
+        draft: &Entity<DraftView>,
+        error: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match draft.read(cx).by.is_some() {
+            true => self.drop_draft(draft, error, cx),
+            false => draft.update(cx, |d, cx| {
+                d.fail(Some(error), InputContent::new(""), window, cx)
+            }),
+        }
+    }
+
+    /// A draft an agent opened ends: its caller is answered the error and nothing stays behind.
+    pub(crate) fn drop_draft(
+        &mut self,
+        draft: &Entity<DraftView>,
+        error: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(by) = draft.read(cx).by.clone() {
+            by.reply.try_send(Err(error)).ok();
+        }
+        self.drafts.retain(|d| d != draft);
+        cx.notify();
     }
 
     /// D27: why a Local branch switch is refused, when another session (or a draft that is
@@ -475,6 +515,10 @@ impl Workspace {
         let Some(chat) = draft.read(cx).starting.clone() else {
             return;
         };
+        if draft.read(cx).by.is_some() {
+            let error = error.unwrap_or_else(|| "The new session was stopped.".into());
+            return self.drop_draft(draft, error, cx);
+        }
         let leftover = chat.read(cx).leftover(cx);
         draft.update(cx, |d, cx| d.fail(error, leftover, window, cx));
         if self.panes[self.focused_pane].draft() == Some(draft) {

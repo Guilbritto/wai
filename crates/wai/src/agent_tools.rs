@@ -8,12 +8,12 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use gpui_kit::{App, Context, Entity, Global, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, Window};
 use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender};
-use wai_agent::McpServer;
+use wai_agent::{ConfigCategory, McpServer};
 
-use crate::chat::ChatSession;
+use crate::chat::{ChatSession, DraftView};
 use crate::workspace::Workspace;
 
 /// `<addr>/<token>` of the wai that started the session: where the relay sends its calls.
@@ -291,6 +291,15 @@ pub(crate) struct AgentTools {
 
 impl Global for AgentTools {}
 
+/// The mode a session runs in: its mode option when the agent has one, else its ACP mode.
+fn mode_of(s: &ChatSession) -> Option<String> {
+    let option = (s.model.config.iter()).find(|o| o.category == ConfigCategory::Mode);
+    match option {
+        Some(option) => Some(option.current.clone()),
+        None => s.model.current_mode.clone(),
+    }
+}
+
 /// Adds the session's `wai` server while the switch is on. The token stays out of the arguments.
 pub(crate) fn with_tools(mcp: &mut Vec<McpServer>, token: &str, cx: &App) {
     let Some(tools) = cx.try_global::<AgentTools>().filter(|t| t.on) else {
@@ -306,6 +315,18 @@ pub(crate) fn with_tools(mcp: &mut Vec<McpServer>, token: &str, cx: &App) {
         env: vec![(VAR.into(), format!("{}/{token}", tools.addr))],
     });
 }
+
+/// Who a hidden draft starts a session for: `open_session`'s caller, waiting on `reply`.
+#[derive(Clone)]
+pub(crate) struct Opener {
+    pub session: String,
+    pub mode: Option<String>,
+    pub title: Option<String>,
+    pub reply: Sender<Result<Value, String>>,
+}
+
+/// The nesting stops at four levels: a caller with three open openers above it is the fourth.
+const DEPTH: &str = "Sessions nest at most four levels deep, and this session is on the fourth.";
 
 const SELF: &str = "A session cannot do this to itself.";
 const OFF: &str = "Tools for agents are off in wai's settings.";
@@ -425,6 +446,10 @@ impl Workspace {
                 let session = target.clone().unwrap_or_else(|| caller.clone());
                 self.settle_for_agent(&session, session == caller, window, cx)
             }
+            "open_session" => match self.open_for_agent(&caller, args, reply.clone(), window, cx) {
+                Ok(()) => return None,
+                Err(e) => Err(e),
+            },
             "link_pr" => {
                 let session = target.clone().unwrap_or_else(|| caller.clone());
                 match self.link_for_agent(session, args, reply.clone(), cx) {
@@ -453,6 +478,77 @@ impl Workspace {
         }
         self.mark_done(session, window, cx);
         Ok(json!("Done"))
+    }
+
+    /// `open_session`: a draft with no pane starts as the user's own would, with the caller's
+    /// agent, folder and mode; `reply` gets the new session's id once it exists, or the error.
+    fn open_for_agent(
+        &mut self,
+        caller: &Entity<ChatSession>,
+        args: &Value,
+        reply: Sender<Result<Value, String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::trim);
+        let Some(prompt) = text("prompt").filter(|p| !p.is_empty()) else {
+            return Err("The prompt is empty.".into());
+        };
+        let (mut above, mut at) = (0, caller.clone());
+        while let Some(opener) = at.read(cx).opened_by.clone() {
+            let found = self.sessions.iter().find(|s| s.read(cx).id == opener);
+            match found {
+                Some(found) if above < 3 => (above, at) = (above + 1, found.clone()),
+                Some(_) => return Err(DEPTH.into()),
+                None => break,
+            }
+        }
+        let (agent, folder, mode) = {
+            let s = caller.read(cx);
+            (s.agent.clone(), s.cwd.clone(), mode_of(s))
+        };
+        let by = Opener {
+            session: caller.read(cx).id.clone(),
+            mode,
+            title: text("title").filter(|t| !t.is_empty()).map(str::to_string),
+            reply,
+        };
+        let worktree = args.get("worktree").and_then(Value::as_bool) == Some(true);
+        let data = self.draft_data(cx);
+        let prompt = prompt.to_string();
+        let draft = cx.new(|cx| DraftView::new(agent, folder, data, Some(prompt), window, cx));
+        draft.update(cx, |d, _| d.by = Some(by));
+        self.drafts.push(draft.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            // ponytail: polls every 20 ms; the repository read has no end event of its own.
+            while draft.read_with(cx, |d, _| d.reading) {
+                cx.background_executor()
+                    .timer(Duration::from_millis(20))
+                    .await;
+            }
+            this.update_in(cx, |this, window, cx| {
+                if worktree {
+                    draft.update(cx, |d, cx| d.set_worktree(true, cx));
+                    let (on, blocked) = {
+                        let d = draft.read(cx);
+                        (d.worktree, d.worktree_blocked())
+                    };
+                    if !on {
+                        let error =
+                            blocked.unwrap_or("This session's folder is not in a Git repository.");
+                        return this.drop_draft(&draft, error.into(), cx);
+                    }
+                }
+                this.send_draft(draft.clone(), window, cx);
+                // Nothing started: the draft could not be sent (its agent is not installed).
+                if this.drafts.contains(&draft) && draft.read(cx).starting.is_none() {
+                    this.drop_draft(&draft, "wai could not start the new session.".into(), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+        Ok(())
     }
 
     /// `link_pr`: reads the pull request off the UI thread, then links it and answers on `reply`.
@@ -1668,5 +1764,143 @@ mod tests {
             Err("That is not a pull request of o/r.".to_string())
         );
         assert!(caller.read_with(cx, |s, _| s.pr.is_none()));
+    }
+
+    #[cfg(unix)]
+    fn listed<'a>(list: &'a Value, id: &str) -> &'a Value {
+        let all = list["sessions"].as_array().unwrap();
+        all.iter().find(|e| e["session"] == id).expect("listed")
+    }
+
+    #[cfg(unix)]
+    fn opened_id(answer: Result<Value, String>) -> String {
+        answer.unwrap()["session"].as_str().unwrap().to_string()
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_open_session_starts_with_the_callers_agent_and_folder(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (flags, file) = prompt_flags(&dir, "");
+        let (workspace, cx) = serving(&flags, true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        let (agent, folder, caller_id) =
+            caller.read_with(cx, |s, _| (s.agent.clone(), s.cwd.clone(), s.id.clone()));
+
+        let id = opened_id(tool(
+            &workspace,
+            &token,
+            "open_session",
+            json!({"prompt": "look into it"}),
+            cx,
+        ));
+        let list = tool(&workspace, &token, "list_sessions", json!({}), cx).unwrap();
+        let child = listed(&list, &id);
+        assert_eq!(child["agent"], json!(agent));
+        assert_eq!(child["folder"], json!(folder));
+        assert_eq!(child["opened_by"], json!(caller_id));
+        wait_until(cx, "the prompt", |_| !prompts(&file).is_empty());
+        assert_eq!(prompts(&file), ["look into it"]);
+        workspace.read_with(cx, |w, _| assert!(w.drafts.is_empty()));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_open_session_takes_the_title(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+
+        let id = opened_id(tool(
+            &workspace,
+            &token,
+            "open_session",
+            json!({"prompt": "go", "title": "Check the logs"}),
+            cx,
+        ));
+        let list = tool(&workspace, &token, "list_sessions", json!({}), cx).unwrap();
+        assert_eq!(listed(&list, &id)["title"], json!("Check the logs"));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_open_session_keeps_the_screen(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        let screen = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            let panes = workspace.read_with(cx, |w, _| {
+                let shown: Vec<_> = w.panes.iter().map(|p| p.session().cloned()).collect();
+                (shown, w.focused_pane)
+            });
+            (panes, cx.update(|window, cx| window.focused(cx)))
+        };
+        let before = screen(&workspace, cx);
+
+        opened_id(tool(
+            &workspace,
+            &token,
+            "open_session",
+            json!({"prompt": "go"}),
+            cx,
+        ));
+        assert_eq!(screen(&workspace, cx), before);
+        workspace.read_with(cx, |w, _| assert_eq!(w.sessions.len(), 2));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_two_open_sessions_at_once(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        let addr = cx.update(|_, cx| cx.global::<AgentTools>().addr.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        for prompt in ["one", "two"] {
+            let (at, tx) = (format!("{addr}/{token}"), tx.clone());
+            std::thread::spawn(move || {
+                tx.send(call(&at, "open_session", json!({"prompt": prompt})))
+                    .ok();
+            });
+        }
+        let mut answers = Vec::new();
+        wait_until(cx, "both answers", |_| {
+            answers.extend(rx.try_iter());
+            answers.len() == 2
+        });
+        let opened: Vec<_> = answers.into_iter().map(opened_id).collect();
+        assert_ne!(opened[0], opened[1]);
+        let list = tool(&workspace, &token, "list_sessions", json!({}), cx).unwrap();
+        assert!(opened.iter().all(|id| ids(&list).contains(&id.as_str())));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_failed_open_answers_the_error_and_leaves_no_draft(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let caller = start_now(&workspace, cx);
+        let token = token_of(&caller, cx);
+        let gone = std::env::temp_dir().join("wai-r06-no-such-folder");
+        caller.update(cx, |s, _| s.cwd = gone.clone());
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "open_session",
+            json!({"prompt": "go"}),
+            cx,
+        );
+        assert_eq!(
+            answer,
+            Err(format!(
+                "The folder {} no longer exists.",
+                wai_settings::shown(&gone)
+            ))
+        );
+        workspace.read_with(cx, |w, _| {
+            assert!(w.drafts.is_empty());
+            assert_eq!(w.sessions.len(), 1);
+        });
     }
 }

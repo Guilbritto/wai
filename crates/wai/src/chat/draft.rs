@@ -281,6 +281,9 @@ pub struct DraftView {
     pub(crate) cloning: Option<String>,
     /// The chat of a send in flight: the draft shows it until the session starts.
     pub starting: Option<Entity<ChatSession>>,
+    /// The session that opened this draft with `open_session`: the draft has no pane and answers
+    /// it once the session starts.
+    pub(crate) by: Option<crate::agent_tools::Opener>,
     pub(super) input: Entity<TextareaState>,
     /// The `@` menu over the prompt box.
     mentions: Entity<Mentions>,
@@ -411,6 +414,7 @@ impl DraftView {
             notice: None,
             cloning: None,
             starting: None,
+            by: None,
             mentions: cx.new(|_| Mentions::new(input.clone())),
             input,
             creating: false,
