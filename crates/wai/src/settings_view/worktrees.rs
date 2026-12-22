@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use gpui_kit::Anchor;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -126,12 +127,10 @@ fn row_menu_items(menu: PopupMenu, row: &RowFacts, view: &WeakEntity<SettingsVie
                     h_flex()
                         .id("wt-goto-off")
                         .aria_label(text)
-                        .gap_2()
-                        .items_center()
-                        .child(Icon::new(icon).with_size(px(16.)))
                         .child(text)
                         .test_support()
                 })
+                .icon(icon)
                 .disabled(true);
             }
             PopupMenuItem::new(text)
@@ -151,13 +150,11 @@ fn row_menu_items(menu: PopupMenu, row: &RowFacts, view: &WeakEntity<SettingsVie
                 .id("wt-delete-off")
                 .aria_label("Delete Worktree…")
                 .aria_description(tip.clone())
-                .gap_2()
-                .items_center()
                 .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .child(Icon::new(Lucide::Trash).with_size(px(16.)))
                 .child("Delete Worktree…")
                 .test_support()
         })
+        .icon(Lucide::Trash)
         .disabled(true),
     };
     menu.item(item(
@@ -233,8 +230,8 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// A script's field with the note under it.
-    fn wt_script(&self, ix: usize, label: &'static str, approved: bool, cx: &App) -> AnyElement {
+    /// A script's note: whether wai runs the command without asking.
+    fn wt_note(&self, ix: usize, label: &'static str, approved: bool, cx: &App) -> AnyElement {
         let config = self.data.worktrees.config.as_ref().ok();
         let command = config.and_then(|c| match ix {
             1 => c.setup.as_deref(),
@@ -247,7 +244,6 @@ impl SettingsView {
                 .aria_label(text)
                 .gap_1()
                 .items_center()
-                .justify_end()
                 .text_size(fonts::ui(cx, 12.))
                 .text_color(cx.theme().muted_foreground)
                 .children(n.icon.map(|icon| {
@@ -258,12 +254,7 @@ impl SettingsView {
                 .child(text)
                 .test_support()
         });
-        v_flex()
-            .gap_1()
-            .items_end()
-            .child(self.wt_input(ix, label, cx))
-            .children(note)
-            .into_any_element()
+        div().children(note).into_any_element()
     }
 
     /// The Clean Up popup: the saved days as the button's label, the options in its menu.
@@ -359,6 +350,15 @@ impl SettingsView {
                 .test_support();
             setting(left, control)
         };
+        // A script's row: its note where the other rows have their hint.
+        let script = |ix: usize, label: &'static str, approved: bool, cx: &App| {
+            let left = named(label, None, "", cx)
+                .child(self.wt_note(ix, label, approved, cx))
+                .id(format!("wt-setting-{label}"))
+                .aria_label(label)
+                .test_support();
+            setting(left, self.wt_input(ix, label, cx))
+        };
         let config = self.data.worktrees.config.clone().unwrap_or_default();
         let (setup_ok, archive_ok) = self.data.worktrees.approved;
         let remove_on_archive = cx.entity().downgrade();
@@ -387,23 +387,13 @@ impl SettingsView {
                     self.wt_input(0, "Copy files", cx),
                     cx,
                 ),
-                off(
-                    "Setup script",
-                    "Runs in the new worktree, once.",
-                    self.wt_script(1, "Setup script", setup_ok, cx),
-                    cx,
-                ),
+                script(1, "Setup script", setup_ok, cx),
             ],
             cx,
         );
         let archived = card(
             [
-                off(
-                    "Archive script",
-                    "Runs in the worktree when its session is archived.",
-                    self.wt_script(2, "Archive script", archive_ok, cx),
-                    cx,
-                ),
+                script(2, "Archive script", archive_ok, cx),
                 off(
                     "Remove the worktree",
                     "Only when it has no uncommitted changes.",
@@ -521,7 +511,10 @@ impl SettingsView {
                 .tooltip(label.clone())
                 .accessibility_label(label.clone()),
         )
-        .dropdown_menu(move |menu, _, _| row_menu_items(menu, &row_menu, &view));
+        // Its right edge under the button's, as the row's end is the card's.
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            row_menu_items(menu, &row_menu, &view)
+        });
         let actions = div()
             .id(format!("wt-actions-{name}"))
             .aria_label(label)

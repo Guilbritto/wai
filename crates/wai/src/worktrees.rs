@@ -53,7 +53,7 @@ pub(crate) fn status_line(row: &RowFacts, default: &str, now: i64) -> StatusLine
     let line = |icon, tone, text| StatusLine { icon, tone, text };
     if row.uncommitted > 0 {
         return line(
-            Lucide::TriangleAlert,
+            Lucide::CircleAlert,
             Tone::Warning,
             format!(
                 "{} uncommitted {}",
@@ -134,9 +134,9 @@ pub(crate) fn script_note(command: Option<&str>, approved: bool) -> Option<Note>
     let note = |icon, tone, text| Some(Note { icon, tone, text });
     match command.filter(|c| !c.trim().is_empty()) {
         None => note(None, Tone::Neutral, "Not set"),
-        Some(_) if approved => note(Some(Lucide::Check), Tone::Success, "Approved by you"),
+        Some(_) if approved => note(Some(Lucide::CircleCheck), Tone::Success, "Approved by you"),
         Some(_) => note(
-            Some(Lucide::TriangleAlert),
+            Some(Lucide::CircleAlert),
             Tone::Warning,
             "Not approved yet. wai asks before the first run",
         ),
@@ -505,7 +505,7 @@ pub(crate) mod tests {
         assert_eq!(
             line(&r),
             (
-                Lucide::TriangleAlert,
+                Lucide::CircleAlert,
                 Tone::Warning,
                 "1 uncommitted file".into()
             )
@@ -587,13 +587,13 @@ pub(crate) mod tests {
         let approved = note(Some("pnpm i"), true);
         assert_eq!(
             (approved.icon, approved.tone, approved.text),
-            (Some(Lucide::Check), Tone::Success, "Approved by you")
+            (Some(Lucide::CircleCheck), Tone::Success, "Approved by you")
         );
         let pending = note(Some("pnpm i"), false);
         assert_eq!(
             (pending.icon, pending.tone, pending.text),
             (
-                Some(Lucide::TriangleAlert),
+                Some(Lucide::CircleAlert),
                 Tone::Warning,
                 "Not approved yet. wai asks before the first run"
             )
