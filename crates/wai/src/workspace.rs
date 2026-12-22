@@ -12942,12 +12942,24 @@ pub(crate) mod tests {
     #[gpui_kit::test]
     fn wt_delete_blocked_opens_no_dialog(cx: &mut TestAppContext) {
         let (workspace, cx, _tmp) = worktrees_listed(cx);
-        // `b` holds an uncommitted file.
-        ask_delete(&workspace, "b", cx);
-        cx.run_until_parked();
-        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
-        let dir = workspace.read_with(cx, |w, _| w.project.join(".worktrees/b"));
-        assert!(dir.exists());
+        // `b` holds an uncommitted file; `a` is clean and merged, and here a session uses it.
+        workspace.update(cx, |w, _| {
+            if let Some(crate::worktrees::Page::Listed { rows, .. }) = &mut w.worktrees.page {
+                rows.iter_mut()
+                    .filter(|r| r.name == "a")
+                    .for_each(|r| r.used = true);
+            }
+        });
+        for name in ["b", "a"] {
+            ask_delete(&workspace, name, cx);
+            cx.run_until_parked();
+            assert!(
+                !cx.update(|window, cx| window.has_active_dialog(cx)),
+                "{name}"
+            );
+            let dir = workspace.read_with(cx, |w, _| w.project.join(".worktrees").join(name));
+            assert!(dir.exists(), "{name}");
+        }
     }
 
     #[cfg(unix)]

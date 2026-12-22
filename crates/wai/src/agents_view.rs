@@ -652,7 +652,8 @@ fn agents_section(
                     .child(match row.preparing {
                         true => crate::sidebar::glyph_box()
                             .id(("inspector-agent-clock", k))
-                            .aria_description(format!("{:?}", Lucide::Clock))
+                            // ponytail: the tone rides in the description, as the PR badge's id does
+                            .aria_description(format!("{:?} grey", Lucide::Clock))
                             .test_support()
                             .child(
                                 Icon::new(Lucide::Clock)

@@ -1825,7 +1825,7 @@ mod tests {
                 .description()
                 .map(str::to_string)
         });
-        assert_eq!(clock.as_deref(), Some("Clock"));
+        assert_eq!(clock.as_deref(), Some("Clock grey"));
         assert_eq!(
             said_at(("inspector-agent-time", 0usize), cx).as_deref(),
             Some("0:00")
