@@ -10,7 +10,7 @@ use wai_settings::{NewSessions, agent_label, shown};
 
 use crate::agents::AgentStatus;
 use crate::chat::addressed;
-use crate::chat::model::{PrepStep, StepState};
+use crate::chat::model::{PrepStep, ScriptAsk, ScriptChoice, ScriptKind, StepState};
 use crate::chat::{ChatEvent, ChatSession, DraftData, DraftEvent, DraftView, signed_out};
 use crate::git::{self, Repo};
 use crate::sidebar::canonical;
@@ -342,7 +342,7 @@ impl Workspace {
                     Some(Next::Prepare(cwd, wt, group)) => {
                         let root = base_root.clone();
                         let prepared =
-                            prepare_worktree(&this, cx, &chat, root, wt, group, &cancel).await;
+                            prepare_worktree(&this, cx, &chat, root, wt, group, &label, &cancel).await;
                         if prepared.is_none() {
                             return;
                         }
@@ -501,6 +501,7 @@ fn prep(title: impl Into<String>, code: bool, state: StepState) -> PrepStep {
 
 /// The steps between the new worktree and its agent: the files copied, the setup script. `None`
 /// when a stop ended it.
+#[allow(clippy::too_many_arguments)]
 async fn prepare_worktree(
     this: &WeakEntity<Workspace>,
     cx: &mut AsyncWindowContext,
@@ -508,6 +509,7 @@ async fn prepare_worktree(
     root: PathBuf,
     wt: git::Worktree,
     group: usize,
+    agent: &str,
     cancel: &Arc<AtomicBool>,
 ) -> Option<()> {
     let config = wai_settings::worktree::read(&root).unwrap_or_default();
@@ -522,78 +524,159 @@ async fn prepare_worktree(
         });
         let names = cx
             .background_spawn({
-                let (root, to) = (root.clone(), wt.path.clone());
-                async move { git::copy_untracked(&root, &to, &config.copy) }
+                let (root, to, copy) = (root.clone(), wt.path.clone(), config.copy.clone());
+                async move { git::copy_untracked(&root, &to, &copy) }
             })
             .await;
         record.copied = Some(names.len());
         let done = prep(worktrees::copied_title(&names), false, StepState::Done);
         chat.update(cx, |chat, cx| chat.set_prepare_step(group, k, done, cx));
     }
-    if let Some(command) = config.setup {
+    if let Some(command) = config.setup.clone() {
         let approved = this
             .update(cx, |this, _| this.script_approved(&root, &command))
             .ok()?;
         let mut step = prep(command.clone(), true, StepState::Running);
+        let mut asked = None;
         if !approved {
-            step.state = StepState::Skipped;
-            step.meta = "Skipped".into();
-            record.setup = Some(wai_settings::SetupState::Skipped);
-            chat.update(cx, |chat, cx| chat.prepare_step(group, step, cx));
-        } else {
-            let k = chat.update(cx, |chat, cx| {
-                chat.preparing = true;
-                chat.prepare_step(group, step.clone(), cx)
-            });
-            let shell = this.update(cx, |this, _| this.shell.clone()).ok()?;
-            // A real thread outside the executor, like the agent's own I/O: the script may
-            // run for minutes and a test can watch it run.
-            let outcome = smol::unblock({
-                let (command, path, root, cancel) = (
-                    command.clone(),
-                    wt.path.clone(),
-                    root.clone(),
-                    cancel.clone(),
-                );
-                move || {
-                    worktrees::run_script(
-                        &command,
-                        &path,
-                        &root,
-                        shell.as_deref(),
-                        &[],
-                        worktrees::SCRIPT_TIMEOUT,
-                        &cancel,
-                    )
-                }
+            step.state = StepState::Waiting;
+            step.meta = "Waiting for you".into();
+            record.setup = Some(wai_settings::SetupState::Waiting);
+            let (tx, rx) = smol::channel::bounded(1);
+            let ask = ScriptAsk {
+                kind: ScriptKind::Setup,
+                agent: agent.to_string(),
+                command: command.clone(),
+                block: worktree_block(&config),
+                answered: None,
+            };
+            asked = Some(chat.update(cx, |chat, cx| {
+                let k = chat.prepare_step(group, step.clone(), cx);
+                chat.ask_script(ask, tx, cx);
+                k
+            }));
+            this.update(cx, |this, cx| {
+                this.record_worktree(wt.path.clone(), record.clone(), cx)
             })
-            .await;
-            use worktrees::ScriptOutcome;
-            match outcome {
-                ScriptOutcome::Cancelled => return None,
-                ScriptOutcome::Done(took) => {
-                    step.state = StepState::Done;
-                    step.meta = worktrees::step_duration(took);
-                    record.setup = Some(wai_settings::SetupState::Done);
+            .ok()?;
+            // A stop drops the sender: the task sees a closed channel.
+            let Ok(choice) = rx.recv().await else {
+                skipped(this, cx, &wt.path, record);
+                return None;
+            };
+            match choice {
+                ScriptChoice::DontRun => {
+                    step.state = StepState::Skipped;
+                    step.meta = "Skipped".into();
+                    record.setup = Some(wai_settings::SetupState::Skipped);
+                    chat.update(cx, |chat, cx| {
+                        chat.set_prepare_step(group, asked.unwrap_or_default(), step, cx)
+                    });
+                    this.update(cx, |this, cx| {
+                        this.record_worktree(wt.path.clone(), record, cx)
+                    })
+                    .ok()?;
+                    return Some(());
                 }
-                ScriptOutcome::Failed(text) => {
-                    step.state = StepState::Failed;
-                    step.meta = "Failed".into();
-                    step.output = text;
-                    record.setup = Some(wai_settings::SetupState::Failed);
+                ScriptChoice::RunOnce => {}
+                ScriptChoice::Always => {
+                    this.update(cx, |this, cx| {
+                        this.approve_script(&root, &command, cx);
+                        this.answer_waiting_setups(&root, &command, cx);
+                    })
+                    .ok()?;
                 }
             }
-            chat.update(cx, |chat, cx| {
-                chat.preparing = false;
-                chat.set_prepare_step(group, k, step, cx)
-            });
+            step.state = StepState::Running;
+            step.meta = String::new();
         }
+        let k = chat.update(cx, |chat, cx| {
+            chat.preparing = true;
+            match asked {
+                Some(k) => {
+                    chat.set_prepare_step(group, k, step.clone(), cx);
+                    k
+                }
+                None => chat.prepare_step(group, step.clone(), cx),
+            }
+        });
+        let shell = this.update(cx, |this, _| this.shell.clone()).ok()?;
+        // A real thread outside the executor, like the agent's own I/O: the script may
+        // run for minutes and a test can watch it run.
+        let outcome = smol::unblock({
+            let (command, path, root, cancel) = (
+                command.clone(),
+                wt.path.clone(),
+                root.clone(),
+                cancel.clone(),
+            );
+            move || {
+                worktrees::run_script(
+                    &command,
+                    &path,
+                    &root,
+                    shell.as_deref(),
+                    &[],
+                    worktrees::SCRIPT_TIMEOUT,
+                    &cancel,
+                )
+            }
+        })
+        .await;
+        use worktrees::ScriptOutcome;
+        match outcome {
+            ScriptOutcome::Cancelled => {
+                skipped(this, cx, &wt.path, record);
+                return None;
+            }
+            ScriptOutcome::Done(took) => {
+                step.state = StepState::Done;
+                step.meta = worktrees::step_duration(took);
+                record.setup = Some(wai_settings::SetupState::Done);
+            }
+            ScriptOutcome::Failed(text) => {
+                step.state = StepState::Failed;
+                step.meta = "Failed".into();
+                step.output = text;
+                record.setup = Some(wai_settings::SetupState::Failed);
+            }
+        }
+        chat.update(cx, |chat, cx| {
+            chat.preparing = false;
+            chat.set_prepare_step(group, k, step, cx)
+        });
     }
     this.update(cx, |this, cx| {
         this.record_worktree(wt.path.clone(), record, cx)
     })
     .ok()?;
     Some(())
+}
+
+/// The `[worktree]` lines the card shows under `.wai/settings.toml`.
+fn worktree_block(config: &wai_settings::worktree::WorktreeConfig) -> String {
+    let mut lines = vec!["[worktree]".to_string()];
+    if !config.copy.is_empty() {
+        lines.push(format!("copy = {:?}", config.copy));
+    }
+    if let Some(setup) = &config.setup {
+        lines.push(format!("setup = {setup:?}"));
+    }
+    lines.join("\n")
+}
+
+/// A stopped preparation keeps its folder and records the setup as skipped.
+fn skipped(
+    this: &WeakEntity<Workspace>,
+    cx: &mut AsyncWindowContext,
+    path: &Path,
+    mut record: wai_settings::WorktreeRecord,
+) {
+    record.setup = Some(wai_settings::SetupState::Skipped);
+    this.update(cx, |this, cx| {
+        this.record_worktree(path.to_path_buf(), record, cx)
+    })
+    .ok();
 }
 
 /// The git work a send does before the agent starts.
@@ -648,7 +731,7 @@ mod tests {
     use crate::sidebar::canonical;
     use crate::workspace::Workspace;
     use crate::workspace::tests::{
-        fake_live, fake_settings, gated, live, open, start_now, wait_until,
+        click, fake_live, fake_settings, gated, live, open, start_now, wait_until,
     };
     use wai_agent::ToolStatus;
 
@@ -1102,7 +1185,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join("secret.env"), "k=v").unwrap();
-        std::fs::write(root.join(".gitignore"), "secret.env\n.worktrees\n").unwrap();
+        std::fs::write(root.join(".gitignore"), "secret.env\n.worktrees\n.wai\n").unwrap();
         git(&root, &["add", "-A"]);
         git(&root, &["commit", "-m", "config"]);
         root
@@ -1565,6 +1648,255 @@ mod tests {
             worktree_send(cx, fake_settings(""), "", None, "Plain one");
         let session = one_session(&workspace, cx);
         assert_eq!(prepared(&session, cx).len(), 1);
+        leave(&workspace, cx);
+    }
+
+    fn card_shown(cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find("script-run-once").is_some()
+        })
+    }
+
+    fn wait_card(cx: &mut VisualTestContext) {
+        wait_until(cx, "the script card", card_shown);
+    }
+
+    fn sessions(workspace: &Entity<Workspace>, cx: &mut VisualTestContext, n: usize) {
+        wait_until(cx, "the sessions", |cx| {
+            workspace.read_with(cx, |w, _| w.sessions.len() == n)
+        });
+    }
+
+    fn send_more(
+        workspace: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+        root: &Path,
+        text: &str,
+    ) {
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                // The watcher on the temp dir may have reloaded the settings from nothing.
+                w.apply_settings(fake_settings(""), vec![], window, cx);
+                w.open_draft("fake".into(), None, window, cx)
+            })
+        });
+        let draft = workspace.read_with(cx, |w, _| w.drafts.last().unwrap().clone());
+        draft.update(cx, |d, cx| d.set_folder(root.to_path_buf(), cx));
+        wait_until(cx, "the repository", |cx| {
+            draft.read_with(cx, |d, _| d.repo.is_some())
+        });
+        draft.update(cx, |d, cx| d.set_worktree(true, cx));
+        cx.update(|window, cx| {
+            draft.update(cx, |d, cx| {
+                d.fail(None, super::InputContent::new(text), window, cx)
+            });
+            workspace.update(cx, |w, cx| w.send_draft(draft.clone(), window, cx));
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_unapproved_setup_shows_the_card(cx: &mut TestAppContext) {
+        let (workspace, cx, root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            "setup = \"touch ready\"\n",
+            None,
+            "Ask first",
+        );
+        wait_card(cx);
+        let chat = workspace.read_with(cx, |w, cx| {
+            w.drafts.iter().find_map(|d| d.read(cx).starting.clone())
+        });
+        let steps = prepared(&chat.unwrap(), cx);
+        assert_eq!(steps[1].state, StepState::Waiting);
+        assert_eq!(steps[1].meta, "Waiting for you");
+        assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
+        assert!(!root.join(".worktrees/ask-first/ready").exists());
+        let record = workspace.read_with(cx, |w, _| w.worktree_records.values().next().cloned());
+        assert_eq!(
+            record.unwrap().setup,
+            Some(wai_settings::SetupState::Waiting)
+        );
+        click("script-run-once", cx);
+        one_session(&workspace, cx);
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_run_once_records_no_approval(cx: &mut TestAppContext) {
+        let (workspace, cx, root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            "setup = \"touch ready\"\n",
+            None,
+            "Once only",
+        );
+        wait_card(cx);
+        click("script-run-once", cx);
+        one_session(&workspace, cx);
+        assert!(root.join(".worktrees/once-only/ready").exists());
+        let approved = workspace.read_with(cx, |w, _| {
+            w.script_approved(&canonical(&root), "touch ready")
+        });
+        assert!(!approved);
+        send_more(&workspace, cx, &root, "Again");
+        wait_card(cx);
+        click("script-dont-run", cx);
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_always_run_records_and_skips_the_card_next_time(cx: &mut TestAppContext) {
+        let (workspace, cx, root, dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            "setup = \"touch ready\"\n",
+            None,
+            "Always one",
+        );
+        wait_card(cx);
+        click("script-always", cx);
+        one_session(&workspace, cx);
+        let approved = workspace.read_with(cx, |w, _| {
+            w.script_approved(&canonical(&root), "touch ready")
+        });
+        assert!(approved);
+        send_more(&workspace, cx, &root, "Always two");
+        sessions(&workspace, cx, 2);
+        assert!(root.join(".worktrees/always-two/ready").exists());
+        // Another repository with the same command asks.
+        let other = configured(&dir.path().join("other"), "setup = \"touch ready\"\n");
+        send_more(&workspace, cx, &other, "Other repo");
+        wait_card(cx);
+        click("script-dont-run", cx);
+        sessions(&workspace, cx, 3);
+        // A changed command asks.
+        std::fs::write(
+            root.join(".wai/settings.toml"),
+            "[worktree]\nsetup = \"touch changed\"\n",
+        )
+        .unwrap();
+        send_more(&workspace, cx, &root, "Changed it");
+        wait_card(cx);
+        click("script-dont-run", cx);
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_always_runs_a_waiting_card_of_the_same_command(cx: &mut TestAppContext) {
+        let (workspace, cx, root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            "setup = \"touch ready\"\n",
+            None,
+            "First wait",
+        );
+        wait_card(cx);
+        send_more(&workspace, cx, &root, "Second wait");
+        wait_until(cx, "both worktrees", |_| {
+            root.join(".worktrees/second-wait").exists()
+        });
+        wait_card(cx);
+        click("script-always", cx);
+        sessions(&workspace, cx, 2);
+        for name in ["first-wait", "second-wait"] {
+            assert!(root.join(".worktrees").join(name).join("ready").exists());
+        }
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_dont_run_skips_and_asks_again(cx: &mut TestAppContext) {
+        let (workspace, cx, root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            "setup = \"touch ready\"\n",
+            None,
+            "Skip it",
+        );
+        wait_card(cx);
+        click("script-dont-run", cx);
+        let session = one_session(&workspace, cx);
+        assert!(!root.join(".worktrees/skip-it/ready").exists());
+        assert_eq!(prepared(&session, cx)[1].state, StepState::Skipped);
+        let record = workspace.read_with(cx, |w, _| w.worktree_records.values().next().cloned());
+        assert_eq!(
+            record.unwrap().setup,
+            Some(wai_settings::SetupState::Skipped)
+        );
+        send_more(&workspace, cx, &root, "Skip again");
+        wait_card(cx);
+        click("script-dont-run", cx);
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_stop_during_setup_returns_to_the_draft(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let pid = tmp.path().join("pid");
+        let command = format!("echo $$ > {}; exec sleep 30", pid.display());
+        let (workspace, cx, root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            &format!("setup = '{command}'\n"),
+            Some(&command),
+            "Stop it",
+        );
+        wait_until(cx, "the script", |_| pid.exists());
+        let pid = std::fs::read_to_string(&pid).unwrap().trim().to_string();
+        let alive = || {
+            std::process::Command::new("kill")
+                .args(["-0", &pid])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(alive());
+        cx.simulate_keystrokes("escape");
+        wait_until(cx, "the script to end", |_| !alive());
+        wait_until(cx, "the record", |cx| {
+            workspace.read_with(cx, |w, _| !w.worktree_records.is_empty())
+        });
+        assert!(root.join(".worktrees/stop-it").exists());
+        assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
+        let record = workspace.read_with(cx, |w, _| w.worktree_records.values().next().cloned());
+        assert_eq!(
+            record.unwrap().setup,
+            Some(wai_settings::SetupState::Skipped)
+        );
+        leave(&workspace, cx);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_stop_while_the_card_waits_returns_to_the_draft(cx: &mut TestAppContext) {
+        let (workspace, cx, root, _dir) = worktree_send(
+            cx,
+            fake_settings(""),
+            "setup = \"touch ready\"\n",
+            None,
+            "Stop card",
+        );
+        wait_card(cx);
+        cx.simulate_keystrokes("escape");
+        wait_until(cx, "the record", |cx| {
+            workspace.read_with(cx, |w, _| {
+                (w.worktree_records.values().next())
+                    .is_some_and(|r| r.setup == Some(wai_settings::SetupState::Skipped))
+            })
+        });
+        let wt = root.join(".worktrees/stop-card");
+        assert!(wt.exists() && !wt.join("ready").exists());
+        assert!(!card_shown(cx));
+        assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
         leave(&workspace, cx);
     }
 

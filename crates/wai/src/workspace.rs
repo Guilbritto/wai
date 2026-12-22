@@ -4863,6 +4863,30 @@ impl Workspace {
         self.save_state(cx);
     }
 
+    /// "Always Run This Command" also answers the other starting sessions of the same
+    /// repository that wait on the same setup command.
+    pub(crate) fn answer_waiting_setups(
+        &mut self,
+        main: &Path,
+        command: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let waiting: Vec<_> = (self.drafts.iter())
+            .filter(|d| d.read(cx).folder.starts_with(main.join(".worktrees")))
+            .filter_map(|d| d.read(cx).starting.clone())
+            .filter(|chat| {
+                (chat.read(cx).model.waiting.iter()).any(|i| {
+                    matches!(i, crate::chat::model::ChatItem::ScriptAsk(a) if a.command == command)
+                })
+            })
+            .collect();
+        for chat in waiting {
+            chat.update(cx, |chat, cx| {
+                chat.answer_script(crate::chat::model::ScriptChoice::Always, cx)
+            });
+        }
+    }
+
     pub(crate) fn drop_record(&mut self, root: &Path, cx: &mut Context<Self>) {
         if self.worktree_records.remove(root).is_some() {
             self.save_state(cx);

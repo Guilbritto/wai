@@ -693,9 +693,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `start::tests::wt_unapproved_setup_shows_the_card`, `wt_run_once_records_no_approval`, `wt_always_run_records_and_skips_the_card_next_time` (and another repository with the same command asks; a changed command asks), `wt_always_runs_a_waiting_card_of_the_same_command`, `wt_dont_run_skips_and_asks_again` and `wt_stop_during_setup_returns_to_the_draft` (while the card waits, and while `sleep 30` runs: the process is gone, the worktree folder stays) pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 92 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `start::tests::wt_unapproved_setup_shows_the_card`, `wt_run_once_records_no_approval`, `wt_always_run_records_and_skips_the_card_next_time` (and another repository with the same command asks; a changed command asks), `wt_always_runs_a_waiting_card_of_the_same_command`, `wt_dont_run_skips_and_asks_again` and `wt_stop_during_setup_returns_to_the_draft` (while the card waits, and while `sleep 30` runs: the process is gone, the worktree folder stays) pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 92 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

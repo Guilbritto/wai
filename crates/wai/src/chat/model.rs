@@ -108,6 +108,7 @@ pub struct Prepare {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ScriptKind {
     Setup,
+    #[allow(dead_code)] // ponytail: no caller until archive scripts land (Phase 5); drop then
     Archive,
 }
 
