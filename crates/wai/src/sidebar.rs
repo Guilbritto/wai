@@ -293,6 +293,131 @@ pub(crate) fn place(s: &ChatSession) -> Bucket {
     }
 }
 
+/// The line of one level beside a nested row: none where that ancestor has no sibling below, the
+/// whole row's height where it has, and the short line that ends at the row's tick where the
+/// row is its opener's last child.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rail {
+    Gap,
+    Line,
+    End,
+}
+
+/// A row of a section and how it nests: its `depth`, a `rail` per level, whether its own
+/// children hang from its glyph (`stem`), the session that opened it, and whether it is a
+/// second row for a child that needs the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NestedRow {
+    pub ix: usize,
+    pub depth: usize,
+    pub rails: Vec<Rail>,
+    pub stem: bool,
+    pub opener: Option<usize>,
+    pub again: bool,
+}
+
+impl NestedRow {
+    pub(crate) fn root(ix: usize) -> Self {
+        Self {
+            ix,
+            depth: 0,
+            rails: Vec::new(),
+            stem: false,
+            opener: None,
+            again: false,
+        }
+    }
+}
+
+/// How the rows of a list nest, per section.
+pub(crate) type Nesting = [Vec<NestedRow>; 5];
+
+/// Ids of the second row of a child in Needs You start here, so they differ from its own row's.
+pub(crate) const AGAIN: usize = 1 << 20;
+
+/// Nests `list` (each session's index in `sessions` with its own bucket, roots in this order).
+/// A session whose opener is not in `list` is a root; a child is drawn under its opener, in the
+/// opener's section, after its siblings that were opened before it. A child that needs the user
+/// (`needs`) and is not drawn in Needs You gets one more top-level row there.
+pub(crate) fn nest(
+    list: &[(usize, Bucket)],
+    opener: impl Fn(usize) -> Option<usize>,
+    needs: impl Fn(usize) -> bool,
+) -> Nesting {
+    let listed: std::collections::HashSet<usize> = list.iter().map(|(ix, _)| *ix).collect();
+    let opener = |ix: usize| opener(ix).filter(|o| listed.contains(o) && *o != ix);
+    let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (ix, _) in list {
+        if let Some(o) = opener(*ix) {
+            children.entry(o).or_default().push(*ix);
+        }
+    }
+    for kids in children.values_mut() {
+        kids.sort_unstable();
+    }
+    fn walk(row: NestedRow, children: &HashMap<usize, Vec<usize>>, out: &mut Vec<NestedRow>) {
+        let kids = children.get(&row.ix).map(Vec::as_slice).unwrap_or(&[]);
+        // The columns that stay open beside this row's children: its own line goes on only
+        // when it has a sibling below.
+        let mut columns = row.rails.clone();
+        if let Some(own) = columns.last_mut().filter(|own| **own == Rail::End) {
+            *own = Rail::Gap;
+        }
+        let (ix, depth) = (row.ix, row.depth);
+        out.push(NestedRow {
+            stem: !kids.is_empty(),
+            ..row
+        });
+        for (n, kid) in kids.iter().enumerate() {
+            let mut rails = columns.clone();
+            rails.push(if n + 1 == kids.len() {
+                Rail::End
+            } else {
+                Rail::Line
+            });
+            let child = NestedRow {
+                ix: *kid,
+                depth: depth + 1,
+                rails,
+                stem: false,
+                opener: Some(ix),
+                again: false,
+            };
+            walk(child, children, out);
+        }
+    }
+    let mut out: Nesting = Default::default();
+    let mut again = Vec::new();
+    for (ix, bucket) in list.iter().filter(|(ix, _)| opener(*ix).is_none()) {
+        let mut family = Vec::new();
+        walk(NestedRow::root(*ix), &children, &mut family);
+        if *bucket != Bucket::Needs {
+            let needing = family.iter().filter(|r| r.depth > 0 && needs(r.ix));
+            again.extend(needing.map(|r| NestedRow {
+                depth: 0,
+                rails: Vec::new(),
+                stem: false,
+                again: true,
+                ..r.clone()
+            }));
+        }
+        out[*bucket as usize].extend(family);
+    }
+    // The second rows take their places among Needs You's top-level rows, in the order the
+    // sessions were opened.
+    let mut blocks: Vec<Vec<NestedRow>> = Vec::new();
+    for row in std::mem::take(&mut out[Bucket::Needs as usize]) {
+        match row.depth {
+            0 => blocks.push(vec![row]),
+            _ => blocks.last_mut().expect("a root first").push(row),
+        }
+    }
+    blocks.extend(again.into_iter().map(|row| vec![row]));
+    blocks.sort_by_key(|block| block[0].ix);
+    out[Bucket::Needs as usize] = blocks.into_iter().flatten().collect();
+    out
+}
+
 /// The context menu that is open: the row it belongs to (a menu of the snooze banner has none)
 /// and the menu itself, so a menu replaced by another one is not taken for the closed one.
 struct OpenMenu {
@@ -5517,5 +5642,140 @@ pub(crate) mod tests {
             "Waiting to run setup"
         );
         std::fs::write(&gate, "").unwrap();
+    }
+
+    mod nesting {
+        use super::super::{Bucket, Bucket::*, NestedRow, Nesting, Rail::*, nest};
+
+        /// The capture's sessions in open order: 0 Fix flaky ext_host tests, 1 Release notes (4
+        /// children), 2 fixes section, 3 Check the fix links, 4 Familiar section, 5 extensions
+        /// section, 6 Palette fuzzy ranking, 7 Theme import, 8 Updater retries, 9 Routines.
+        const OPENERS: [Option<usize>; 10] = [
+            None,
+            None,
+            Some(1),
+            Some(2),
+            Some(1),
+            Some(1),
+            None,
+            None,
+            None,
+            None,
+        ];
+        const BUCKETS: [Bucket; 10] = [
+            Needs, Working, Working, Active, Needs, Active, Needs, Working, Active, Active,
+        ];
+
+        fn capture() -> Nesting {
+            let list: Vec<_> = (0..10).map(|ix| (ix, BUCKETS[ix])).collect();
+            nest(&list, |ix| OPENERS[ix], |ix| BUCKETS[ix] == Needs)
+        }
+
+        fn shape(rows: &[NestedRow]) -> Vec<(usize, usize)> {
+            rows.iter().map(|r| (r.ix, r.depth)).collect()
+        }
+
+        #[test]
+        fn r06_children_nest_under_their_opener() {
+            let nesting = capture();
+            let working = &nesting[Working as usize];
+            assert_eq!(
+                shape(working),
+                [(1, 0), (2, 1), (3, 2), (4, 1), (5, 1), (7, 0)]
+            );
+            assert_eq!(
+                working.iter().map(|r| r.rails.clone()).collect::<Vec<_>>(),
+                [
+                    vec![],
+                    vec![Line],
+                    vec![Line, End],
+                    vec![Line],
+                    vec![End],
+                    vec![]
+                ]
+            );
+            assert_eq!(
+                working.iter().map(|r| r.stem).collect::<Vec<_>>(),
+                [true, true, false, false, false, false]
+            );
+            assert_eq!(working[2].opener, Some(2));
+            assert_eq!(working[0].opener, None);
+
+            let chain: Vec<_> = (0..4).map(|ix| (ix, Working)).collect();
+            let deep = nest(&chain, |ix| ix.checked_sub(1), |_| false);
+            assert_eq!(
+                shape(&deep[Working as usize]),
+                [(0, 0), (1, 1), (2, 2), (3, 3)]
+            );
+            assert_eq!(deep[Working as usize][3].rails, [Gap, Gap, End]);
+            assert_eq!(deep[Working as usize][1].rails, [End]);
+        }
+
+        #[test]
+        fn r06_siblings_in_open_order() {
+            let list = [(3, Active), (0, Active), (2, Active), (1, Active)];
+            let nesting = nest(&list, |ix| (ix > 0).then_some(0), |_| false);
+            assert_eq!(
+                shape(&nesting[Active as usize]),
+                [(0, 0), (1, 1), (2, 1), (3, 1)]
+            );
+        }
+
+        #[test]
+        fn r06_needing_child_also_shows_in_needs_you() {
+            let nesting = capture();
+            let needs = &nesting[Needs as usize];
+            assert_eq!(shape(needs), [(0, 0), (4, 0), (6, 0)]);
+            assert_eq!(
+                needs.iter().map(|r| r.again).collect::<Vec<_>>(),
+                [false, true, false]
+            );
+            assert_eq!(needs[1].opener, Some(1));
+            assert!(
+                nesting[Working as usize]
+                    .iter()
+                    .any(|r| r.ix == 4 && r.depth == 1),
+                "and it stays under its opener"
+            );
+        }
+
+        #[test]
+        fn r06_needing_family_shows_once() {
+            let list = [(0, Needs), (1, Needs)];
+            let nesting = nest(&list, |ix| (ix == 1).then_some(0), |_| true);
+            let needs = &nesting[Needs as usize];
+            assert_eq!(shape(needs), [(0, 0), (1, 1)]);
+            assert!(needs.iter().all(|r| !r.again));
+        }
+
+        #[test]
+        fn r06_counts_include_nested_rows() {
+            let nesting = capture();
+            let counts: Vec<_> = nesting.iter().map(Vec::len).collect();
+            assert_eq!(counts, [3, 6, 2, 0, 0]);
+        }
+
+        #[test]
+        fn r06_orphan_moves_up_keeping_its_children() {
+            // Session 1 closed: 2 was opened by it and 3 by 2.
+            let list = [(0, Working), (2, Active), (3, Active)];
+            let opener = |ix: usize| match ix {
+                2 => Some(1),
+                3 => Some(2),
+                _ => None,
+            };
+            let nesting = nest(&list, opener, |_| false);
+            assert_eq!(shape(&nesting[Working as usize]), [(0, 0)]);
+            assert_eq!(shape(&nesting[Active as usize]), [(2, 0), (3, 1)]);
+            assert_eq!(nesting[Active as usize][1].rails, [End]);
+        }
+
+        #[test]
+        fn r06_child_of_unlisted_opener_is_a_root() {
+            let list = [(4, Done)];
+            let nesting = nest(&list, |_| Some(99), |_| false);
+            assert_eq!(shape(&nesting[Done as usize]), [(4, 0)]);
+            assert_eq!(nesting[Done as usize][0].opener, None);
+        }
     }
 }

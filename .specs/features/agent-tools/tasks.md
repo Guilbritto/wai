@@ -465,9 +465,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `sidebar::tests::r06_children_nest_under_their_opener` (depths 0 to 3 and the rails of the capture's family), `r06_siblings_in_open_order`, `r06_needing_child_also_shows_in_needs_you`, `r06_needing_family_shows_once`, `r06_counts_include_nested_rows`, `r06_orphan_moves_up_keeping_its_children` and `r06_child_of_unlisted_opener_is_a_root` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 56 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `sidebar::tests::r06_children_nest_under_their_opener` (depths 0 to 3 and the rails of the capture's family), `r06_siblings_in_open_order`, `r06_needing_child_also_shows_in_needs_you`, `r06_needing_family_shows_once`, `r06_counts_include_nested_rows`, `r06_orphan_moves_up_keeping_its_children` and `r06_child_of_unlisted_opener_is_a_root` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 56 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: unit
 **Gate**: quick
@@ -762,7 +762,7 @@ Proof: `grep -q "### Nested session row" docs/design-system.md && grep -q "(leve
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** AT-43 (my call, found by B1): a project's `.wai/settings.toml` cannot set `agent_tools`, as it cannot set `browser` (R15: a cloned repository must not choose what wai runs)
-**Dispatched:** B1 (Phase 1, T1-T5) batch worker, 2026-12-22, from 0eb64cd, returned (ac13eb9..27f1b16); B2 (Phase 2, T6-T10) batch worker, 2026-12-22, from 9b6fbb5, returned (24ff5bf..38e6402; full wai suite 1597 ok); B3 (Phases 3-4, T11-T18) batch worker, 2026-12-22, from 38e6402
+**Dispatched:** B1 (Phase 1, T1-T5) batch worker, 2026-12-22, from 0eb64cd, returned (ac13eb9..27f1b16); B2 (Phase 2, T6-T10) batch worker, 2026-12-22, from 9b6fbb5, returned (24ff5bf..38e6402; full wai suite 1597 ok); B3 (Phases 3-4, T11-T18) batch worker, 2026-12-22, from 38e6402, returned (1d4bfca..235a9b9; full wai suite 1618 ok); B4 (Phases 5-6, T19-T23) batch worker, 2026-12-22, from 235a9b9
 **Walked:** none
 
 ---
