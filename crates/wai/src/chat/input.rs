@@ -535,6 +535,19 @@ impl ChatSession {
         true
     }
 
+    /// An agent's prompt: sent when idle, else queued until the turn ends (never steered).
+    /// Answers whether it was queued.
+    pub fn prompt_from_agent(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let message = Message::new(text.trim().to_string());
+        if !self.model.in_turn {
+            self.send_message(message, cx);
+            return false;
+        }
+        self.queued.push(message);
+        cx.notify();
+        true
+    }
+
     /// `send_text` for an extension: an unloaded session loads first and sends after the replay.
     pub fn prompt_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.unloaded {

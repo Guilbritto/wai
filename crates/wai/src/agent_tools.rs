@@ -307,6 +307,7 @@ pub(crate) fn with_tools(mcp: &mut Vec<McpServer>, token: &str, cx: &App) {
     });
 }
 
+const SELF: &str = "A session cannot do this to itself.";
 const OFF: &str = "Tools for agents are off in wai's settings.";
 
 impl Workspace {
@@ -358,13 +359,12 @@ impl Workspace {
         if !self.settings.agent_tools {
             return Some(Err(OFF.into()));
         }
-        if !self
-            .sessions
-            .iter()
-            .any(|s| s.read(cx).browser_token == token)
-        {
+        let Some(caller) = (self.sessions.iter())
+            .find(|s| s.read(cx).browser_token == token)
+            .cloned()
+        else {
             return Some(Err("This session is not open in wai.".into()));
-        }
+        };
         let target = match args.get("session").and_then(Value::as_str) {
             Some(id) => match (self.visible_sessions())
                 .find(|s| s.read(cx).id == id)
@@ -376,6 +376,14 @@ impl Workspace {
             None => None,
         };
         let number = |key: &str| args.get(key).and_then(Value::as_u64).map(|n| n as usize);
+        let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
+        let other = || {
+            let target = target.clone().ok_or("The session is missing.")?;
+            match target == caller {
+                true => Err(SELF.to_string()),
+                false => Ok(target),
+            }
+        };
         Some(match tool {
             "list_sessions" => Ok(self.list_for_agent(cx)),
             "read_session" => match target {
@@ -388,6 +396,20 @@ impl Workspace {
                 }
                 Some(target) => self.read_for_agent(&target, number("from"), number("limit"), cx),
             },
+            "prompt_session" => other().and_then(|target| match text.trim().is_empty() {
+                true => Err("The text is empty.".to_string()),
+                false if target.read(cx).unloaded => {
+                    target.update(cx, |s, cx| s.prompt_text(text, window, cx));
+                    Ok(json!("Sent"))
+                }
+                false => {
+                    let queued = target.update(cx, |s, cx| s.prompt_from_agent(text, cx));
+                    Ok(json!(if queued { "Queued" } else { "Sent" }))
+                }
+            }),
+            "cancel_session" | "close_session" => {
+                other().and_then(|_| Err(format!("Unknown tool {tool}.")))
+            }
             _ => Err(format!("Unknown tool {tool}.")),
         })
     }
@@ -1013,6 +1035,7 @@ mod tests {
     /// `abc` on screen and `def` saved but not loaded, with tools on.
     #[cfg(unix)]
     fn restored<'a>(
+        flags: &str,
         cx: &'a mut TestAppContext,
     ) -> (
         Entity<Workspace>,
@@ -1031,7 +1054,7 @@ mod tests {
             ..AppState::default()
         };
         state.save(&path).unwrap();
-        let mut settings = fake_settings("");
+        let mut settings = fake_settings(flags);
         settings.agent_tools = true;
         let (workspace, cx) = open_at(cx, settings, Some(path));
         serve_tools(&workspace, cx);
@@ -1094,7 +1117,7 @@ mod tests {
     #[cfg(unix)]
     #[gpui_kit::test]
     fn r06_read_session_loads_an_unloaded_session(cx: &mut TestAppContext) {
-        let (workspace, cx, token, _dir) = restored(cx);
+        let (workspace, cx, token, _dir) = restored("", cx);
         let off = workspace.read_with(cx, |w, _| w.sessions[1].clone());
         assert!(off.read_with(cx, |s, _| s.unloaded));
         let page = tool(
@@ -1115,5 +1138,150 @@ mod tests {
             json!({"kind": "agent", "text": "previous answer"})
         );
         assert!(!off.read_with(cx, |s, _| s.unloaded));
+    }
+
+    #[cfg(unix)]
+    fn prompts(file: &std::path::Path) -> Vec<String> {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        text.lines().map(str::to_string).collect()
+    }
+
+    #[cfg(unix)]
+    fn prompt_flags(dir: &tempfile::TempDir, more: &str) -> (String, std::path::PathBuf) {
+        let file = dir.path().join("prompts");
+        let flags = format!("{more} --prompt-file {}", wai_agent::quote(&file));
+        (flags, file)
+    }
+
+    #[cfg(unix)]
+    fn working(session: &Entity<ChatSession>, cx: &mut VisualTestContext) {
+        assert!(session.update(cx, |s, cx| s.send_settled("first", cx)));
+        wait_until(cx, "the turn", |cx| {
+            session.read_with(cx, |s, _| s.model.in_turn)
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_prompt_idle_session_sends(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (flags, file) = prompt_flags(&dir, "");
+        let (workspace, cx) = serving(&flags, true, cx);
+        let caller = start_now(&workspace, cx);
+        let target = start_now(&workspace, cx);
+        let id = target.read_with(cx, |s, _| s.id.clone());
+        let token = token_of(&caller, cx);
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "prompt_session",
+            json!({"session": id, "text": "do the thing"}),
+            cx,
+        );
+        assert_eq!(answer, Ok(json!("Sent")));
+        wait_until(cx, "the prompt", |_| !prompts(&file).is_empty());
+        assert_eq!(prompts(&file), ["do the thing"]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_prompt_busy_session_queues(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (flags, file) = prompt_flags(&dir, "--chunk-delay-ms 300");
+        let (workspace, cx) = serving(&flags, true, cx);
+        let caller = start_now(&workspace, cx);
+        let target = start_now(&workspace, cx);
+        let id = target.read_with(cx, |s, _| s.id.clone());
+        let token = token_of(&caller, cx);
+        working(&target, cx);
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "prompt_session",
+            json!({"session": id, "text": "after that"}),
+            cx,
+        );
+        assert_eq!(answer, Ok(json!("Queued")));
+        assert_eq!(prompts(&file), ["first"]);
+        wait_until(cx, "the queued prompt", |_| prompts(&file).len() == 2);
+        assert_eq!(prompts(&file), ["first", "after that"]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_prompt_unloaded_session_loads_then_sends(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (flags, file) = prompt_flags(&dir, "");
+        let (workspace, cx, token, _dir) = restored(&flags, cx);
+        let off = workspace.read_with(cx, |w, _| w.sessions[1].clone());
+        assert!(off.read_with(cx, |s, _| s.unloaded));
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "prompt_session",
+            json!({"session": "def", "text": "later"}),
+            cx,
+        );
+        assert_eq!(answer, Ok(json!("Sent")));
+        wait_until(cx, "the prompt", |_| !prompts(&file).is_empty());
+        assert_eq!(prompts(&file), ["later"]);
+        assert!(!off.read_with(cx, |s, _| s.unloaded));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_session_cannot_target_itself(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let session = start_now(&workspace, cx);
+        let id = session.read_with(cx, |s, _| s.id.clone());
+        let token = token_of(&session, cx);
+        for name in ["prompt_session", "cancel_session", "close_session"] {
+            let answer = tool(
+                &workspace,
+                &token,
+                name,
+                json!({"session": id, "text": "hi"}),
+                cx,
+            );
+            assert_eq!(
+                answer,
+                Err("A session cannot do this to itself.".to_string()),
+                "{name}"
+            );
+        }
+        workspace.read_with(cx, |w, _| assert_eq!(w.sessions.len(), 1));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_queued_prompt_stays_when_the_agent_exits(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (flags, file) = prompt_flags(&dir, "--chunk-delay-ms 1500 --crash-after 1");
+        let (workspace, cx) = serving(&flags, true, cx);
+        let caller = start_now(&workspace, cx);
+        let target = start_now(&workspace, cx);
+        let id = target.read_with(cx, |s, _| s.id.clone());
+        let token = token_of(&caller, cx);
+        working(&target, cx);
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "prompt_session",
+            json!({"session": id, "text": "after that"}),
+            cx,
+        );
+        assert_eq!(answer, Ok(json!("Queued")));
+        wait_until(cx, "the exit", |cx| {
+            target.read_with(cx, |s, cx| s.unsent_text(cx).is_some())
+        });
+        assert_eq!(
+            target.read_with(cx, |s, cx| s.unsent_text(cx)),
+            Some("after that".to_string())
+        );
+        assert_eq!(prompts(&file), ["first"]);
     }
 }

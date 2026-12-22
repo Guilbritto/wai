@@ -266,9 +266,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_prompt_idle_session_sends` (`--prompt-file` holds the text), `r06_prompt_busy_session_queues` ("Queued", then the text sent when the turn ends), `r06_prompt_unloaded_session_loads_then_sends`, `r06_session_cannot_target_itself` (prompt, cancel and close) and `r06_queued_prompt_stays_when_the_agent_exits` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 24 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_prompt_idle_session_sends` (`--prompt-file` holds the text), `r06_prompt_busy_session_queues` ("Queued", then the text sent when the turn ends), `r06_prompt_unloaded_session_loads_then_sends`, `r06_session_cannot_target_itself` (prompt, cancel and close) and `r06_queued_prompt_stays_when_the_agent_exits` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 24 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
