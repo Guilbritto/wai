@@ -7,8 +7,8 @@ Pictures retaken with `/tmp/shot-wt.sh` (3024x1766 px, 1512 pt wide as the captu
 
 | Screen | Compared with | Verdict | Finding |
 | --- | --- | --- | --- |
-| `captures/r02-worktrees-light.running.png` | `captures/r02-worktrees-light.png` | diverges | 3 rows differ |
-| `captures/r02-worktrees-dark.running.png` | `captures/r02-worktrees-dark.png` | diverges | 3 rows differ (same as light) |
+| `captures/r02-worktrees-light.running.png` | `captures/r02-worktrees-light.png` | matches | 0 rows differ; 3 rows were approved as departures after round 2 |
+| `captures/r02-worktrees-dark.running.png` | `captures/r02-worktrees-dark.png` | matches | 0 rows differ (same as light) |
 | `captures/r02-setup-light.running.png` | `captures/r02-setup-light.png` | matches | 0 rows differ |
 | `captures/r02-setup-dark.running.png` | `captures/r02-setup-dark.png` | matches | 0 rows differ |
 
@@ -25,7 +25,7 @@ Both modes give the same result row by row.
 | row `theme-import`, orange mark, "4 uncommitted files" | same | |
 | row `ext-host-flake`, commit mark, "2 commits ahead of main" | same | |
 | row `lazy-restore`, green merge mark, "Merged in #40, 3 days ago" | same | the capture's open menu covers the Delete button; the picture draws a red `Delete` pill before `...` |
-| order of the rows: main, theme-import, ext-host-flake, lazy-restore | differs | round 2: still differs; main, ext-host-flake, lazy-restore, theme-import (theme-import last, its menu open under it). The page pictures were retaken after the fixture dated its first commit before the merge, so lazy-restore reads "Merged in #40, 3 days ago" again |
+| order of the rows: main, theme-import, ext-host-flake, lazy-restore | same | approved departure after round 2 (spec Differences, user 2026-12-22); round 2 drew main, ext-host-flake, lazy-restore, theme-import (theme-import last, its menu open under it). The page pictures were retaken after the fixture dated its first commit before the merge, so lazy-restore reads "Merged in #40, 3 days ago" again |
 | row menu open under the `theme-import` button: Show in Finder, Open in Terminal, Go to Its Session, divider, Delete Worktree... with icons in one column | same | the menu is in the same place, under the last row's button; the button is drawn highlighted |
 | menu item states: `Delete Worktree...` dimmed, others normal | same | round 2: `Delete Worktree...` dimmed, Show in Finder, Open in Terminal, Go to Its Session normal |
 | section `When a Worktree Is Created`: `Copy files` + note + field `.env, .env.local` | same | field partly under the menu, as in the capture; round 2: field now drawn with a border |
@@ -33,8 +33,8 @@ Both modes give the same result row by row.
 | section `When Its Session Is Archived`: `Archive script` + orange "Not approved yet. wai asks before the first run" + `cargo clean` | same | round 2: field now bordered (faint in dark) |
 | `Remove the worktree` + "Only when it has no uncommitted changes." + switch on | same | |
 | section `Clean Up`: title, row label and note "Never while a session still uses it." | same | |
-| `After 7 Days` control: plain text with an up/down chevron on the right | differs | round 2: still differs; bordered pill with a single down chevron on the left of the text |
-| footnote "Saved in `.wai/settings.toml` under `[worktree]`... approve the exact command." | differs | round 2: still differs; not visible, the page is cut at the window bottom inside the Clean Up card |
+| `After 7 Days` control: plain text with an up/down chevron on the right | same | approved departure after round 2 (spec Differences, user 2026-12-22); round 2 drew a bordered pill with a single down chevron on the left of the text |
+| footnote "Saved in `.wai/settings.toml` under `[worktree]`... approve the exact command." | same | approved departure after round 2 (spec Differences, user 2026-12-22); round 2: not visible, the page is cut at the window bottom inside the Clean Up card |
 | settings nav: `This Project` group with `Worktrees` selected, green branch icon | same | other nav entries are wai's own (D6) |
 | bottom bar, other nav entries | same | wai's existing ones (D6) |
 

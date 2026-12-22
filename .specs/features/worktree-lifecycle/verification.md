@@ -98,6 +98,16 @@ Method: static review of the diff `6a4db15..HEAD -- crates docs` against spec WT
 | C86 | `grep proof on docs/design-system.md (4 headings, 4 matches found)` | yes |
 | C87 | `start::tests::wt_stop_while_the_card_waits_returns_to_the_draft` | yes |
 | C88 | `start::tests::wt_inspector_shows_the_worktree_while_it_is_prepared` | yes |
+| C89 | `settings_view::worktrees::tests::wt_merged_used_row_has_a_disabled_delete` | yes |
+| C90 | `settings_view::worktrees::tests::wt_merged_dirty_row_has_no_delete` | yes |
+| C91 | `workspace::tests::wt_delete_blocked_opens_no_dialog` | no - only the uncommitted case (WT-19) is driven; a worktree used by an open session (WT-21) is never sent to Delete |
+| C92 | `worktrees::tests::wt_pr_counts_only_without_a_newer_commit` | yes |
+| C93 | `worktrees::tests::wt_reused_branch_name_is_not_merged` | yes |
+| C94 | `worktrees::tests::wt_cleanup_keeps_a_reused_branch_name` | yes |
+| C95 | `git::tests::wt_uncommitted_and_ahead_counts` | yes |
+| C96 | `workspace::tests::wt_page_edit_in_a_subfolder_lands_in_the_main_checkout` | yes |
+| C97 | `workspace::tests::wt_archive_with_a_bad_project_file_shows_a_toast` | yes |
+| C98 | `start::tests::wt_inspector_shows_the_worktree_while_it_is_prepared` | no - asserts the clock icon name and "0:00" but not the grey colour the claim names |
 
 ## Findings
 
@@ -110,3 +120,5 @@ Method: static review of the diff `6a4db15..HEAD -- crates docs` against spec WT
 | F5 (medium, WT-06/WT-19/WT-21 counts). `git::uncommitted` counts porcelain lines; an untracked folder is one line. | `git.rs:456` `status --porcelain`. Probe: an untracked folder with 3 files gives 1 line, so the row reads "1 uncommitted file" and the tooltip "Commit or discard its 1 file first". `wt_uncommitted_and_ahead_counts` uses top-level files only. | Use `status --porcelain -uall`; add a folder case. | dc4b03a |
 | F6 (low-medium, WT-24/WT-29). The page reads and writes `<workspace project>/.wai/settings.toml`; creation and archive read the main checkout's file. | `workspace.rs` `save_worktree_setting`, `clean_merged`, `reload_worktree_config` use `self.project`; start and archive use the main checkout. Scenario: project is a repo subfolder or a linked worktree: the page edits a file nothing reads. | Resolve the main checkout root for the page and cleanup, or state the limit in the spec; add a non-root test. | 5803e8f |
 | F7 (low). Loose assertions: C9, C10, C11, C12, C33, C40, C42, C50, C51 (see Checks). Also `archive_session` returns silently when the project file does not parse (no toast). | See the `Holds` column. | Tighten each to its criterion's outcome. | a661505 (screens: c4536e5 agent row clock, 58fba48 screenshot fixture) |
+| F8 (low, C91/WT-21). The blocked-delete test drives only the uncommitted case; a worktree used by an open session is never sent to Delete. | Independent review of C89-C98 at c1e1ff4. | Mark `a` used and ask to delete it too; the test now fails when `delete_block` ignores `used` (mutation run). | fa95ef5 |
+| F9 (low, C98). The inspector test asserts the clock and "0:00" but not its grey tone. | Independent review of C89-C98 at c1e1ff4. | The clock's description names its tone (`Clock grey`), as the PR badge's id does; the test asserts it. | fa95ef5 |

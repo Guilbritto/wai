@@ -350,6 +350,9 @@ wai creates a worktree for a session and then forgets it. Worktrees pile up unde
 | `r02-setup`: the toolbar's activity viewer "wai › wai/dock-dark \| Run this project's setup script? 0:08" | The toolbar's title and buttons, with no activity viewer | y - AD-013 |
 | `r02-setup`: the sidebar's other rows (the Working subtitle "wai, worktree theme-import"), the user's message, the status line "Waiting for you 0:08" with "⌘. stops the turn", the composer and the bottom bar | wai's existing ones, which R-02 does not change | y - AD-019 |
 | `r02-worktrees`: the Settings nav's entries other than "This Project" › "Worktrees" | wai's existing nav entries | y - AD-019 |
+| `r02-worktrees`: the rows in the order main, theme-import, ext-host-flake, lazy-restore | The main checkout first, then `git worktree list` order (WT-04) | y - user, 2026-12-22: "Ordem do git (Recomendado)" |
+| `r02-worktrees`: the `After 7 Days` control as plain text with an up/down chevron on the right | wai's existing list button: bordered, a down chevron left of the text | y - user, 2026-12-22: "O do wai (Recomendado)" |
+| `r02-worktrees`: the footnote "Saved in `.wai/settings.toml`..." inside the window | The footnote below the fold when the window is shorter than the capture | y - user, 2026-12-22: "Aceitar (Recomendado)" |
 
 ## Sources
 
