@@ -753,9 +753,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `workspace::tests::wt_unapproved_archive_script_asks` (the words; Run Once runs and records nothing; Always records; Don't Run runs nothing) passes
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 103 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `workspace::tests::wt_unapproved_archive_script_asks` (the words; Run Once runs and records nothing; Always records; Don't Run runs nothing) passes
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 103 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

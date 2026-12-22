@@ -37,6 +37,7 @@ use crate::app::{
 use crate::appearance::colors::Palette;
 use crate::appearance::{self, fonts};
 use crate::browser::{AgentMouse, AgentState, BrowserPane};
+use crate::chat::model::ScriptKind;
 use crate::chat::{
     ChatEvent, ChatSession, DraftView, ExtMentions, PromptSlot, PromptSlots, PromptTyping,
     TurnState, signed_out,
@@ -4437,9 +4438,89 @@ impl Workspace {
         if used || (config.on_archive.is_none() && !config.remove_on_archive) {
             return;
         }
-        let script =
-            (config.on_archive).filter(|command| self.script_approved(&head.folder, command));
-        self.archive_worktree(head, script, config.remove_on_archive, window, cx);
+        let remove = config.remove_on_archive;
+        match config.on_archive {
+            Some(command) if !self.script_approved(&head.folder, &command) => {
+                self.ask_archive(head, command, remove, window, cx)
+            }
+            script => self.archive_worktree(head, script, remove, window, cx),
+        }
+    }
+
+    /// Asks before running a command the repository has not approved; the answers act as on
+    /// the setup card, and "Don't Run" still removes the worktree when `remove`.
+    fn ask_archive(
+        &mut self,
+        head: git::Head,
+        command: String,
+        remove: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            // `None` runs nothing, `Some(true)` approves the command first.
+            let pick = |id: &'static str, label: &'static str, run: Option<bool>| {
+                let (this, head, command) = (this.clone(), head.clone(), command.clone());
+                let button = Button::new(id).label(label).on_click(
+                    move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        window.close_dialog(cx);
+                        let (head, command) = (head.clone(), command.clone());
+                        this.update(cx, |this, cx| {
+                            if run == Some(true) {
+                                this.approve_script(&head.folder, &command, cx);
+                            }
+                            let script = run.map(|_| command);
+                            this.archive_worktree(head, script, remove, window, cx)
+                        })
+                        .ok();
+                    },
+                );
+                match run {
+                    Some(false) => campo::primary(button, cx),
+                    _ => campo::button(button, cx),
+                }
+            };
+            let title = ScriptKind::Archive.title();
+            let title = div()
+                .id("archive-title")
+                .aria_label(title.clone())
+                .test_support()
+                .child(title);
+            let block = div()
+                .id("archive-command")
+                .aria_label(command.clone())
+                .test_support()
+                .mt_2()
+                .px_3()
+                .py_2()
+                .rounded(px(8.))
+                .bg(aurora::vidro(cx))
+                .font_family(fonts::chat_code_family(cx))
+                .text_size(fonts::chat(cx, 12.))
+                .text_color(aurora::tinta(cx))
+                .whitespace_normal()
+                .child(command.clone());
+            let body = div()
+                .id("archive-body")
+                .aria_label(
+                    "The repository asks wai to run this when a session's worktree is archived.",
+                )
+                .test_support()
+                .child("The repository asks wai to run this when a session's worktree is archived.")
+                .child(block);
+            campo::alert(dialog, Lucide::Terminal, title, body, cx)
+                .overlay_closable(false)
+                .keyboard(false)
+                .footer(campo::alert_actions(
+                    [
+                        pick("archive-dont-run", "Don't Run", None),
+                        pick("archive-always", "Always Run This Command", Some(true)),
+                        pick("archive-run-once", "Run Once", Some(false)),
+                    ],
+                    cx,
+                ))
+        });
     }
 
     /// Runs `script` in the worktree, then removes it when `remove` and it is clean and inside
@@ -13162,5 +13243,62 @@ pub(crate) mod tests {
         close_in(&workspace, &second, cx);
         idle(cx);
         assert!(outside.exists());
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_unapproved_archive_script_asks(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let touch = |name: &str| format!("touch \"$WAI_ROOT_PATH/{name}\"");
+        let write = |main: &Path, name: &str, remove: bool| {
+            let config = format!(
+                "[worktree]\non_archive = '{}'\nremove_on_archive = {remove}\n",
+                touch(name)
+            );
+            std::fs::write(main.join(".wai/settings.toml"), config).unwrap();
+        };
+        let (workspace, session, main, wt, cx) = archiving_in(
+            cx,
+            &format!("[worktree]\non_archive = '{}'\n", touch("once")),
+            tmp.path(),
+        );
+        // Asks, in these words, with the command in a block.
+        close_in(&workspace, &session, cx);
+        assert_eq!(
+            label("archive-title", cx).as_deref(),
+            Some("Run this project's archive script?")
+        );
+        assert_eq!(
+            label("archive-body", cx).as_deref(),
+            Some("The repository asks wai to run this when a session's worktree is archived.")
+        );
+        assert_eq!(label("archive-command", cx).unwrap(), touch("once"));
+        for button in ["archive-dont-run", "archive-always", "archive-run-once"] {
+            assert!(label(button, cx).is_some(), "{button}");
+        }
+        // Run Once runs and records nothing.
+        click("archive-run-once", cx);
+        wait_until(cx, "the script", |_| main.join("once").exists());
+        assert!(!workspace.read_with(cx, |w, _| w.script_approved(&main, &touch("once"))));
+        // Always approves the command and runs it.
+        write(&main, "always", false);
+        let again = start_now(&workspace, cx);
+        wait_until(cx, "the repository", |cx| {
+            again.read_with(cx, |s, _| s.head.is_some())
+        });
+        close_in(&workspace, &again, cx);
+        click("archive-always", cx);
+        wait_until(cx, "the script", |_| main.join("always").exists());
+        assert!(workspace.read_with(cx, |w, _| w.script_approved(&main, &touch("always"))));
+        // Don't Run runs nothing, yet the worktree still goes.
+        write(&main, "never", true);
+        let last = start_now(&workspace, cx);
+        wait_until(cx, "the repository", |cx| {
+            last.read_with(cx, |s, _| s.head.is_some())
+        });
+        close_in(&workspace, &last, cx);
+        click("archive-dont-run", cx);
+        wait_until(cx, "the worktree to go", |_| !wt.exists());
+        assert!(!main.join("never").exists());
     }
 }
