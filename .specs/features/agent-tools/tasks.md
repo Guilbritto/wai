@@ -166,9 +166,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_call_round_trips_over_loopback` (the receiver gets the token, tool and args; `Ok` and `Err` answers come back as sent), `r06_call_without_wai_says_so` and `r06_server_drops_an_oversized_line` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 8 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_call_round_trips_over_loopback` (the receiver gets the token, tool and args; `Ok` and `Err` answers come back as sent), `r06_call_without_wai_says_so` and `r06_server_drops_an_oversized_line` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 8 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
