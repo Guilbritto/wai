@@ -407,9 +407,20 @@ impl Workspace {
                     Ok(json!(if queued { "Queued" } else { "Sent" }))
                 }
             }),
-            "cancel_session" | "close_session" => {
-                other().and_then(|_| Err(format!("Unknown tool {tool}.")))
-            }
+            "cancel_session" => other().map(|target| {
+                target.read(cx).stop();
+                json!("Cancelled")
+            }),
+            "close_session" => other().and_then(|target| {
+                if target.read(cx).busy() {
+                    return Err("That session is working. Cancel its turn first.".into());
+                }
+                if self.panes.iter().any(|p| p.session() == Some(&target)) {
+                    return Err("The user is looking at that session, so it stays open.".into());
+                }
+                self.archive_session(&target, window, cx);
+                Ok(json!("Closed"))
+            }),
             _ => Err(format!("Unknown tool {tool}.")),
         })
     }
@@ -1043,13 +1054,28 @@ mod tests {
         String,
         tempfile::TempDir,
     ) {
+        restored_as(["abc", "def"], flags, cx)
+    }
+
+    /// `restored` with the saved sessions' ids chosen.
+    #[cfg(unix)]
+    fn restored_as<'a>(
+        ids: [&str; 2],
+        flags: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        &'a mut VisualTestContext,
+        String,
+        tempfile::TempDir,
+    ) {
         cx.executor().allow_parking(); // the fake agent is a real process
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
         let state = AppState {
             open_sessions: vec![
-                saved("fake", "abc", 0),
-                saved("fake", "def", crate::workspace::MAX_PANES),
+                saved("fake", ids[0], 0),
+                saved("fake", ids[1], crate::workspace::MAX_PANES),
             ],
             ..AppState::default()
         };
@@ -1283,5 +1309,113 @@ mod tests {
             Some("after that".to_string())
         );
         assert_eq!(prompts(&file), ["first"]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_cancel_stops_the_turn(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("--chunk-delay-ms 1500", true, cx);
+        let caller = start_now(&workspace, cx);
+        let target = start_now(&workspace, cx);
+        let id = target.read_with(cx, |s, _| s.id.clone());
+        let token = token_of(&caller, cx);
+        working(&target, cx);
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "cancel_session",
+            json!({"session": id}),
+            cx,
+        );
+        assert_eq!(answer, Ok(json!("Cancelled")));
+        wait_until(cx, "the turn to stop", |cx| {
+            target.read_with(cx, |s, _| s.model.state == TurnState::Idle)
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_close_archives_like_the_row(cx: &mut TestAppContext) {
+        let cwd = wai_agent::quote(std::env::temp_dir());
+        let flags = format!("--sessions 2 --sessions-cwd {cwd}");
+        let (workspace, cx, token, dir) = restored_as(["session-0", "session-1"], &flags, cx);
+        let listed = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |w, _| {
+                w.history_rows().iter().any(|r| r.id == "session-1")
+            })
+        };
+        workspace.update(cx, |w, _| w.history.retain(|(_, r)| r.id != "session-1"));
+        assert!(!listed(&workspace, cx));
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "close_session",
+            json!({"session": "session-1"}),
+            cx,
+        );
+        assert_eq!(answer, Ok(json!("Closed")));
+        let list = tool(&workspace, &token, "list_sessions", json!({}), cx).unwrap();
+        assert_eq!(ids(&list), ["session-0"]);
+        workspace.update(cx, |w, cx| w.refresh_history(cx));
+        wait_until(cx, "the history", |cx| listed(&workspace, cx));
+        let kept = AppState::load(&dir.path().join("state.json")).open_sessions;
+        assert_eq!(
+            kept.iter()
+                .map(|s| s.session_id.as_str())
+                .collect::<Vec<_>>(),
+            ["session-0"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_close_refuses_the_session_on_screen(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("", true, cx);
+        let caller = start_now(&workspace, cx);
+        let target = start_now(&workspace, cx);
+        let id = target.read_with(cx, |s, _| s.id.clone());
+        let token = token_of(&caller, cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(w.panes.iter().any(|p| p.session() == Some(&target)))
+        });
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "close_session",
+            json!({"session": id}),
+            cx,
+        );
+        assert_eq!(
+            answer,
+            Err("The user is looking at that session, so it stays open.".to_string())
+        );
+        workspace.read_with(cx, |w, _| assert_eq!(w.sessions.len(), 2));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r06_close_refuses_a_working_session(cx: &mut TestAppContext) {
+        let (workspace, cx) = serving("--chunk-delay-ms 1500", true, cx);
+        let caller = start_now(&workspace, cx);
+        let target = start_now(&workspace, cx);
+        let id = target.read_with(cx, |s, _| s.id.clone());
+        let token = token_of(&caller, cx);
+        working(&target, cx);
+
+        let answer = tool(
+            &workspace,
+            &token,
+            "close_session",
+            json!({"session": id}),
+            cx,
+        );
+        assert_eq!(
+            answer,
+            Err("That session is working. Cancel its turn first.".to_string())
+        );
+        workspace.read_with(cx, |w, _| assert_eq!(w.sessions.len(), 2));
     }
 }

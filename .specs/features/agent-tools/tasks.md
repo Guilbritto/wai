@@ -286,9 +286,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_cancel_stops_the_turn`, `r06_close_archives_like_the_row` (gone from the sidebar, in History, its saved entry gone), `r06_close_refuses_the_session_on_screen` and `r06_close_refuses_a_working_session` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 28 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_cancel_stops_the_turn`, `r06_close_archives_like_the_row` (gone from the sidebar, in History, its saved entry gone), `r06_close_refuses_the_session_on_screen` and `r06_close_refuses_a_working_session` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 28 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
