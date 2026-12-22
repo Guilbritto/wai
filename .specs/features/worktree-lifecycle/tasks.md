@@ -934,6 +934,9 @@ Proof: run settings | edit::tests::wt_writes_worktree_keys_keeping_comments ... 
 **C31** - Enter or leaving a field writes `[worktree]` of `<project>/.wai/settings.toml` (WT-24, AC 2)
 Proof: run wai | workspace::tests::wt_enter_writes_the_project_file ... ok
 
+**C96** - With the project a repository subfolder, the page edits the main checkout's `.wai/settings.toml`, the file a new worktree reads (WT-24, WT-29)
+Proof: run wai | workspace::tests::wt_page_edit_in_a_subfolder_lands_in_the_main_checkout ... ok
+
 **C32** - The script notes read "Approved by you", "Not approved yet. wai asks before the first run" or "Not set" (WT-25, AC 3)
 Proof: run wai | worktrees::tests::wt_script_note_words ... ok
 

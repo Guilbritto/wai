@@ -4546,7 +4546,8 @@ impl Workspace {
                 };
                 let removed = cx
                     .background_spawn(async move {
-                        let days = wai_settings::worktree::read(&project)
+                        let main = crate::git::head(&project).map_or(project.clone(), |h| h.folder);
+                        let days = wai_settings::worktree::read(&main)
                             .ok()
                             .and_then(|c| c.remove_merged_after_days);
                         let now = std::time::SystemTime::now()
@@ -5048,7 +5049,8 @@ impl Workspace {
                 .await;
             this.update(cx, |this, cx| {
                 this.worktrees.page = Some(page);
-                this.sync_settings_view(cx);
+                // The main checkout is known now: its project file is the one to show.
+                this.reload_worktree_config(cx);
             })
             .ok();
         })
@@ -5158,8 +5160,8 @@ impl Workspace {
     /// Puts the project file's `[worktree]` table, and which of its scripts are approved, on
     /// the page.
     fn reload_worktree_config(&mut self, cx: &mut Context<Self>) {
-        let config = wai_settings::worktree::read(&self.project);
         let main = self.main_checkout();
+        let config = wai_settings::worktree::read(&main);
         let approved =
             |c: &Option<String>| c.as_deref().is_some_and(|c| self.script_approved(&main, c));
         let flags = config
@@ -5171,7 +5173,8 @@ impl Workspace {
         self.sync_settings_view(cx);
     }
 
-    /// Writes one change to `<project>/.wai/settings.toml`. What the user typed there is
+    /// Writes one change to `.wai/settings.toml` of the main checkout, the file start and archive
+    /// read. What the user typed there is
     /// approved for this repository; the page shows what the file holds afterwards.
     fn save_worktree_setting(
         &mut self,
@@ -5179,11 +5182,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match write_change(&self.project.join(".wai"), &change) {
+        let main = self.main_checkout();
+        match write_change(&main.join(".wai"), &change) {
             Ok(()) => {
                 if let Change::WorktreeSetup(Some(c)) | Change::WorktreeOnArchive(Some(c)) = &change
                 {
-                    let main = self.main_checkout();
                     self.approve_script(&main, c, cx);
                 }
             }
@@ -13011,6 +13014,44 @@ pub(crate) mod tests {
         );
         let config = workspace.read_with(cx, |w, _| w.worktrees.config.clone().unwrap());
         assert_eq!(config.copy, [".env", "config/*.json"]);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn wt_page_edit_in_a_subfolder_lands_in_the_main_checkout(cx: &mut TestAppContext) {
+        use crate::settings_view::Section;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = crate::worktrees::tests::repo_with_worktrees(tmp.path());
+        let sub = repo.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let sub = canonical(&sub);
+        cx.executor().allow_parking();
+        let (workspace, cx) = open(cx, Settings::default());
+        workspace.update_in(cx, |w, window, cx| {
+            w.project = sub.clone();
+            w.open_settings(Section::Worktrees, None, window, cx)
+        });
+        click("settings-nav-worktrees", cx);
+        wait_until(cx, "the worktree rows", |cx| wt_row("a", cx));
+        emit_worktree(
+            &workspace,
+            crate::settings_view::worktrees::WorktreeAction::Save(Change::WorktreeCopy(vec![
+                ".env".into(),
+            ])),
+            cx,
+        );
+        let text = std::fs::read_to_string(repo.join(".wai/settings.toml")).unwrap();
+        assert!(text.contains("copy = [\".env\"]"), "{text}");
+        assert!(
+            !sub.join(".wai").exists(),
+            "nothing written under the subfolder"
+        );
+        // What a new worktree reads: the settings of the repository root.
+        let root = crate::git::repo(&sub).unwrap().root;
+        let config = wai_settings::worktree::read(&root).unwrap();
+        assert_eq!(config.copy, [".env"]);
+        let shown = workspace.read_with(cx, |w, _| w.worktrees.config.clone().unwrap());
+        assert_eq!(shown.copy, [".env"]);
     }
 
     #[cfg(unix)]
