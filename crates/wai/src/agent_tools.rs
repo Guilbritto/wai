@@ -7,11 +7,14 @@
 
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use smol::channel::{Receiver, Sender};
+
+/// `<addr>/<token>` of the wai that started the session: where the relay sends its calls.
+const VAR: &str = "WAI_AGENT_TOOLS";
 
 /// How long a connection has to send its request line.
 const WAIT: Duration = Duration::from_secs(2);
@@ -229,6 +232,52 @@ pub(crate) fn call(addr_token: &str, tool: &str, args: Value) -> Result<Value, S
     }
 }
 
+/// `wai --agent-tools`: the session's MCP server on this process's stdio, until the agent closes it.
+pub(crate) fn relay() {
+    relay_with(io::stdin().lock(), io::stdout(), std::env::var(VAR).ok());
+}
+
+/// Answers each line of `stdin` on `stdout`. A tool call runs on its own thread, so a long one
+/// never holds up a `ping`; the relay ends at EOF once the calls in flight have answered.
+fn relay_with(stdin: impl io::BufRead, stdout: impl io::Write + Send, var: Option<String>) {
+    let stdout = Mutex::new(stdout);
+    let send = |message: Value| {
+        let mut out = stdout.lock().unwrap_or_else(|e| e.into_inner());
+        writeln!(out, "{message}").and_then(|()| out.flush()).ok();
+    };
+    std::thread::scope(|scope| {
+        for line in stdin.lines().map_while(Result::ok) {
+            match answer(&line) {
+                Step::Silent => {}
+                Step::Reply(message) => send(message),
+                Step::Call { id, name, args } => {
+                    let (send, var) = (&send, var.as_deref());
+                    scope.spawn(move || {
+                        let called = match var {
+                            Some(at) => call(at, &name, args),
+                            None => Err("wai is not running.".into()),
+                        };
+                        let (text, is_error) = match called {
+                            Ok(Value::String(text)) => (text, false),
+                            Ok(Value::Null) => ("ok".into(), false),
+                            Ok(value) => (value.to_string(), false),
+                            Err(e) => (e, true),
+                        };
+                        send(json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "content": [{"type": "text", "text": text}],
+                                "isError": is_error,
+                            },
+                        }));
+                    });
+                }
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +425,76 @@ mod tests {
         stream.read_to_string(&mut answer).ok();
         assert_eq!(answer, "");
         assert!(calls.try_recv().is_err());
+    }
+
+    fn relay_replies(input: &str, var: Option<String>) -> Vec<Value> {
+        let mut out = Vec::new();
+        relay_with(input.as_bytes(), &mut out, var);
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn by_id(replies: &[Value], id: i64) -> &Value {
+        replies.iter().find(|r| r["id"] == id).unwrap()
+    }
+
+    #[test]
+    fn r06_relay_answers_a_tool_call() {
+        let (addr, calls) = serve().unwrap();
+        std::thread::spawn(move || {
+            while let Ok(c) = calls.recv_blocking() {
+                let answer = match c.tool.as_str() {
+                    "list_sessions" => Ok(json!({"sessions": []})),
+                    _ => Err("No session s9 is open in wai.".into()),
+                };
+                assert_eq!(c.token, "tok");
+                c.reply.send_blocking(answer).unwrap();
+            }
+        });
+        let input = [
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_sessions","arguments":{}}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"read_session","arguments":{"session":"s9"}}}"#,
+        ]
+        .join("\n");
+        let replies = relay_replies(&input, Some(format!("{addr}/tok")));
+        assert_eq!(replies.len(), 4);
+        assert_eq!(by_id(&replies, 1)["result"]["serverInfo"]["name"], "wai");
+        assert_eq!(
+            by_id(&replies, 2)["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            8
+        );
+        let listed = &by_id(&replies, 3)["result"];
+        assert_eq!(listed["isError"], false);
+        assert_eq!(listed["content"][0]["type"], "text");
+        assert_eq!(listed["content"][0]["text"], r#"{"sessions":[]}"#);
+        let refused = &by_id(&replies, 4)["result"];
+        assert_eq!(refused["isError"], true);
+        assert_eq!(
+            refused["content"][0]["text"],
+            "No session s9 is open in wai."
+        );
+    }
+
+    #[test]
+    fn r06_relay_ends_on_eof() {
+        assert!(relay_replies("", None).is_empty());
+        let call =
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_sessions"}}"#;
+        let replies = relay_replies(call, None);
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0]["result"]["isError"], true);
+        assert_eq!(
+            replies[0]["result"]["content"][0]["text"],
+            "wai is not running."
+        );
     }
 }

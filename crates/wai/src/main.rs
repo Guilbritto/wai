@@ -66,6 +66,11 @@ fn main() -> anyhow::Result<()> {
     let arg = std::env::args_os()
         .nth(1)
         .and_then(|a| a.into_string().ok());
+    if arg.as_deref() == Some("--agent-tools") {
+        // A session's MCP server (agent_tools.rs): it talks to the running wai and never starts one.
+        agent_tools::relay();
+        return Ok(());
+    }
     if let Some(url) = arg.filter(|a| links::is_web(a)) {
         return links::send_link(&url).context("cannot open the link");
     }

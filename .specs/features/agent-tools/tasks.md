@@ -186,9 +186,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `agent_tools::tests::r06_relay_answers_a_tool_call` (initialize, tools/list and a tools/call answered through a real `serve`, `isError` true for an `Err`) and `r06_relay_ends_on_eof` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 10 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `agent_tools::tests::r06_relay_answers_a_tool_call` (initialize, tools/list and a tools/call answered through a real `serve`, `isError` true for an `Err`) and `r06_relay_ends_on_eof` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 10 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
