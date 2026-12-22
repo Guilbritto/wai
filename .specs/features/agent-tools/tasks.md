@@ -406,8 +406,8 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `cargo build -p wai-agent --bin wai-fake-agent` passes
-- [ ] `**Build**` line passes
+- [x] `cargo build -p wai-agent --bin wai-fake-agent` passes
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build

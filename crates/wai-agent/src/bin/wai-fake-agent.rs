@@ -76,6 +76,8 @@
 //!   10 ms).
 //! - `--close-file <path>`: advertise `session/close`; each closed id is appended to `<path>`, one
 //!   per line.
+//! - `--reject-mode-file <path>`: once `<path>` exists, `session/set_mode` and a `mode` config
+//!   option change fail.
 //! - `--prompt-file <path>`: append the text of each prompt to `<path>`.
 //!
 //! After `session/new` answers, an `available_commands_update` lists `init`, `review`, `compact`
@@ -143,6 +145,7 @@ struct Opts {
     models: bool,
     config_mode: bool,
     reject_config: bool,
+    reject_mode_file: Option<PathBuf>,
     steering: bool,
     new_session_gate: Option<PathBuf>,
     close_file: Option<PathBuf>,
@@ -180,6 +183,7 @@ fn parse_args() -> Opts {
         models: false,
         config_mode: false,
         reject_config: false,
+        reject_mode_file: None,
         steering: false,
         new_session_gate: None,
         close_file: None,
@@ -235,6 +239,7 @@ fn parse_args() -> Opts {
             "--models" => opts.models = true,
             "--config-mode" => opts.config_mode = true,
             "--reject-config" => opts.reject_config = true,
+            "--reject-mode-file" => opts.reject_mode_file = Some(value().into()),
             "--steering" => opts.steering = true,
             "--new-session-gate" => opts.new_session_gate = Some(value().into()),
             "--close-file" => opts.close_file = Some(value().into()),
@@ -284,6 +289,11 @@ impl Fake {
             Some(meta) => all.insert(session.to_string(), meta.clone()),
             None => all.remove(&*session.0),
         };
+    }
+
+    /// `--reject-mode-file`: the file exists, so a mode change fails.
+    fn rejects_mode(&self) -> bool {
+        (self.opts.reject_mode_file.as_ref()).is_some_and(|path| path.exists())
     }
 
     /// `--models`: the config options of `session`, holding what it chose.
@@ -1060,7 +1070,9 @@ async fn serve(fake: Arc<Fake>) -> Result<(), Error> {
             {
                 let fake = fake.clone();
                 async move |request: acp::SetSessionConfigOptionRequest, responder, _cx| {
-                    if fake.opts.reject_config {
+                    if fake.opts.reject_config
+                        || (&*request.config_id.0 == "mode" && fake.rejects_mode())
+                    {
                         return responder.respond_with_error(Error::internal_error());
                     }
                     if let acp::SessionConfigOptionValue::ValueId { value } = request.value {
@@ -1077,8 +1089,14 @@ async fn serve(fake: Arc<Fake>) -> Result<(), Error> {
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async |_request: acp::SetSessionModeRequest, responder, _cx| {
-                responder.respond(acp::SetSessionModeResponse::new())
+            {
+                let fake = fake.clone();
+                async move |_request: acp::SetSessionModeRequest, responder, _cx| {
+                    if fake.rejects_mode() {
+                        return responder.respond_with_error(Error::internal_error());
+                    }
+                    responder.respond(acp::SetSessionModeResponse::new())
+                }
             },
             agent_client_protocol::on_receive_request!(),
         )
