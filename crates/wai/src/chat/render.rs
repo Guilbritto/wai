@@ -15,7 +15,10 @@ use wai_agent::{PermissionChoice, SubagentState, ToolStatus};
 use wai_settings::Processing;
 
 use super::agents::state_look;
-use super::model::{ChatItem, NoticeKind, ToolItem, TurnState, UsageInfo, show_label};
+use super::model::{
+    ChatItem, NoticeKind, Prepare, ScriptAsk, ScriptChoice, ScriptKind, StepState, ToolItem,
+    TurnState, UsageInfo, show_label,
+};
 use super::view::{ChatEvent, ChatSession, Mode};
 use super::{permission, question};
 use crate::appearance::fonts;
@@ -215,6 +218,209 @@ pub(super) fn boxed_line(cx: &App) -> Div {
         .bg(aurora::vidro(cx))
         .border_color(aurora::borda(cx))
         .text_color(aurora::nevoa(cx))
+}
+
+fn script_title(kind: ScriptKind) -> String {
+    let word = match kind {
+        ScriptKind::Setup => "setup",
+        ScriptKind::Archive => "archive",
+    };
+    format!("Run this project's {word} script?")
+}
+
+/// The question before a repository's script runs: what it asks and the three answers.
+fn script_card(k: usize, ask: &ScriptAsk, cx: &mut Context<ChatSession>) -> AnyElement {
+    let body = format!(
+        "The repository asks wai to run this in every new worktree. {} starts once it finishes.",
+        ask.agent
+    );
+    let answer =
+        |id: &'static str, label: &'static str, choice, primary, cx: &mut Context<ChatSession>| {
+            let button = Button::new(id).accessibility_label(label);
+            let button = match primary {
+                true => campo::primary(button, cx),
+                false => campo::button(button, cx),
+            };
+            button
+                .rounded_full()
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.answer_script(choice, cx)))
+        };
+    let block = v_flex()
+        .rounded(px(8.))
+        .bg(aurora::vidro(cx))
+        .font_family(fonts::chat_code_family(cx))
+        .text_size(fonts::chat(cx, 12.))
+        .text_color(aurora::tinta(cx))
+        .child(
+            tagged("script-block-head".into(), ".wai/settings.toml".into())
+                .px(px(12.))
+                .py(px(6.))
+                .border_b_1()
+                .border_color(aurora::borda(cx)),
+        )
+        .child(
+            tagged("script-block".into(), ask.block.clone())
+                .px(px(12.))
+                .py(px(8.))
+                .whitespace_normal(),
+        );
+    let actions = h_flex()
+        .gap_2()
+        .child(answer(
+            "script-dont-run",
+            "Don't Run",
+            ScriptChoice::DontRun,
+            false,
+            cx,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .px_1()
+                .text_size(fonts::chat(cx, 12.))
+                .text_color(aurora::nevoa(cx))
+                .child("Asks again if the command changes"),
+        )
+        .child(answer(
+            "script-always",
+            "Always Run This Command",
+            ScriptChoice::Always,
+            false,
+            cx,
+        ))
+        .child(answer(
+            "script-run-once",
+            "Run Once",
+            ScriptChoice::RunOnce,
+            true,
+            cx,
+        ));
+    permission::frame(
+        script_title(ask.kind),
+        Some(body.into()),
+        Icon::new(gpui_kit::assets::IconName::Terminal),
+        cx,
+    )
+    .id(("waiting-script", k))
+    .child(block)
+    .child(actions)
+    .into_any_element()
+}
+
+/// A piece of text a test can read back by its id.
+fn tagged(id: String, text: String) -> impl Styled + IntoElement {
+    div()
+        .id(id)
+        .aria_label(text.clone())
+        .test_support()
+        .child(text)
+}
+
+/// The group of a worktree's preparation: its head and the steps in a recessed box.
+fn prepare_group(ix: usize, p: &Prepare, cx: &App) -> AnyElement {
+    let done: Vec<bool> = (p.steps.iter())
+        .map(|s| matches!(s.state, StepState::Done | StepState::Skipped))
+        .collect();
+    let (title, count) = crate::worktrees::prepare_head(&p.name, &done);
+    let head = h_flex()
+        .gap(px(8.))
+        .py(px(3.))
+        .text_size(fonts::chat(cx, 13.))
+        .text_color(aurora::tinta_2(cx))
+        .child(
+            Icon::new(IconName::ChevronDown)
+                .size(px(12.))
+                .flex_none()
+                .text_color(aurora::nevoa_2(cx)),
+        )
+        .child(
+            Icon::new(gpui_kit::assets::IconName::GitBranch)
+                .size(px(14.))
+                .flex_none(),
+        )
+        .child(
+            tagged(format!("prepare-{ix}-title"), title)
+                .flex_1()
+                .min_w_0()
+                .truncate(),
+        )
+        .child(
+            tagged(format!("prepare-{ix}-count"), count)
+                .flex_none()
+                .text_size(fonts::chat(cx, 12.))
+                .text_color(aurora::nevoa(cx)),
+        );
+    let mono = fonts::chat_code_family(cx);
+    let steps = p.steps.iter().enumerate().map(|(k, step)| {
+        let mark = match step.state {
+            StepState::Running => status_icon(ToolStatus::InProgress, cx),
+            StepState::Done => status_icon(ToolStatus::Completed, cx),
+            StepState::Failed => status_icon(ToolStatus::Failed, cx),
+            StepState::Waiting => Icon::new(gpui_kit::assets::IconName::Hand)
+                .size(px(14.))
+                .flex_none()
+                .text_color(aurora::brasa(cx)),
+            StepState::Skipped => Icon::new(gpui_kit::assets::IconName::Minus)
+                .size(px(14.))
+                .flex_none()
+                .text_color(aurora::nevoa(cx)),
+        };
+        let (text, ranges) = match step.code {
+            true => (
+                step.title.clone(),
+                (0..1).map(|_| 0..step.title.len()).collect(),
+            ),
+            false => code_ranges(&step.title),
+        };
+        let overrides: Vec<_> = ranges.into_iter().map(|r| (r, mono.clone())).collect();
+        let title = div()
+            .id(format!("prepare-{ix}-step-{k}"))
+            .aria_label(text.clone())
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .child(StyledText::new(text).with_font_family_overrides(overrides));
+        let line = h_flex()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(8.))
+            .text_size(fonts::chat(cx, 13.))
+            .text_color(aurora::tinta(cx))
+            .when(k > 0, |el| el.border_t_1().border_color(aurora::borda(cx)))
+            .child(mark)
+            .child(title)
+            .child(
+                tagged(format!("prepare-{ix}-meta-{k}"), step.meta.clone())
+                    .flex_none()
+                    .text_size(fonts::chat(cx, 12.))
+                    .text_color(aurora::nevoa(cx)),
+            );
+        v_flex().child(line).when(!step.output.is_empty(), |el| {
+            el.child(
+                output_box(cx)
+                    .id(format!("prepare-{ix}-out-{k}"))
+                    .aria_label(step.output.clone())
+                    .test_support()
+                    .m(px(8.))
+                    .child(step.output.clone()),
+            )
+        })
+    });
+    v_flex()
+        .w_full()
+        .gap(px(4.))
+        .child(head)
+        .child(
+            v_flex()
+                .rounded(px(10.))
+                .bg(aurora::vidro(cx))
+                .children(steps),
+        )
+        .into_any_element()
 }
 
 /// The box under a step line (`.out`) that holds its output: recessed, in the code face.
@@ -556,8 +762,12 @@ impl ChatSession {
                     })
                     .into_any_element()
             }
-            // T27 draws these.
-            ChatItem::Prepare(_) | ChatItem::ScriptAsk(_) => div().into_any_element(),
+            ChatItem::Prepare(p) => prepare_group(ix, p, cx),
+            ChatItem::ScriptAsk(a) => {
+                let title = script_title(a.kind);
+                let answer = a.answered.as_deref().unwrap_or_default();
+                permission::closed(("script", ix).into(), &title, answer, cx).into_any_element()
+            }
             ChatItem::Edits { turn, files } => {
                 self.render_edits(ix, *turn, files, cx).into_any_element()
             }
@@ -867,6 +1077,7 @@ impl ChatSession {
                 ChatItem::Question { request, .. } => {
                     question::card(request, &mut self.questions, window, cx)
                 }
+                ChatItem::ScriptAsk(ask) => script_card(k, ask, cx),
                 _ => div().into_any_element(),
             });
         let cards: Vec<_> = cards.collect();
@@ -1397,5 +1608,150 @@ mod tests {
             !shows(("wake-items", ix), cx),
             "a second click collapses it"
         );
+    }
+
+    fn dock_session(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        gpui_kit::Entity<crate::chat::ChatSession>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
+        use crate::workspace::tests::{fake_settings, open_at, start_now};
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open_at(cx, fake_settings(""), None);
+        (start_now(&workspace, cx), cx)
+    }
+
+    fn step(
+        title: &str,
+        code: bool,
+        state: crate::chat::model::StepState,
+        meta: &str,
+        output: &str,
+    ) -> crate::chat::model::PrepStep {
+        crate::chat::model::PrepStep {
+            title: title.into(),
+            code,
+            state,
+            meta: meta.into(),
+            output: output.into(),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn wt_prepare_group_draws_head_steps_and_meta(cx: &mut gpui_kit::TestAppContext) {
+        use crate::chat::model::StepState::{Done, Waiting};
+        use crate::sidebar::tests::label;
+        let (session, cx) = dock_session(cx);
+        session.update(cx, |s, cx| {
+            let ix = s.prepare("dock-dark".into(), cx);
+            let add = "git worktree add .worktrees/dock-dark -b wai/dock-dark";
+            s.prepare_step(ix, step(add, true, Done, "0.4s", ""), cx);
+            s.prepare_step(
+                ix,
+                step("Copied `.env` and `.env.local`", false, Done, "", ""),
+                cx,
+            );
+            s.prepare_step(
+                ix,
+                step(
+                    "pnpm install && cargo fetch",
+                    true,
+                    Waiting,
+                    "Waiting for you",
+                    "",
+                ),
+                cx,
+            );
+        });
+        let ix = session.read_with(cx, |s, _| s.model.items.len() - 1);
+        let at = |what: &str| format!("prepare-{ix}-{what}");
+        assert_eq!(
+            label(at("title"), cx).as_deref(),
+            Some("Preparing worktree dock-dark")
+        );
+        assert_eq!(label(at("count"), cx).as_deref(), Some("2 of 3 done"));
+        assert_eq!(
+            label(at("step-0"), cx).as_deref(),
+            Some("git worktree add .worktrees/dock-dark -b wai/dock-dark")
+        );
+        assert_eq!(label(at("meta-0"), cx).as_deref(), Some("0.4s"));
+        assert_eq!(
+            label(at("step-1"), cx).as_deref(),
+            Some("Copied .env and .env.local")
+        );
+        assert_eq!(
+            label(at("step-2"), cx).as_deref(),
+            Some("pnpm install && cargo fetch")
+        );
+        assert_eq!(label(at("meta-2"), cx).as_deref(), Some("Waiting for you"));
+    }
+
+    #[gpui_kit::test]
+    fn wt_setup_card_draws_its_words_and_buttons(cx: &mut gpui_kit::TestAppContext) {
+        use crate::chat::model::{ScriptAsk, ScriptChoice, ScriptKind};
+        use crate::sidebar::tests::label;
+        use crate::workspace::tests::click;
+        let (session, cx) = dock_session(cx);
+        let ask = || ScriptAsk {
+            kind: ScriptKind::Setup,
+            agent: "Claude".into(),
+            command: "pnpm install".into(),
+            block: "[worktree]\ncopy = [\".env\"]\nsetup = \"pnpm install\"".into(),
+            answered: None,
+        };
+        let title = "Run this project's setup script?";
+        for (button, choice) in [
+            ("script-dont-run", ScriptChoice::DontRun),
+            ("script-always", ScriptChoice::Always),
+            ("script-run-once", ScriptChoice::RunOnce),
+        ] {
+            let (tx, rx) = smol::channel::bounded(1);
+            session.update(cx, |s, cx| s.ask_script(ask(), tx, cx));
+            assert_eq!(
+                label(format!("sheet-title-{title}"), cx).as_deref(),
+                Some(title)
+            );
+            assert_eq!(
+                label(format!("sheet-body-{title}"), cx).as_deref(),
+                Some(
+                    "The repository asks wai to run this in every new worktree. Claude starts once it finishes."
+                )
+            );
+            assert_eq!(
+                label("script-block-head", cx).as_deref(),
+                Some(".wai/settings.toml")
+            );
+            assert!(
+                label("script-block", cx)
+                    .unwrap()
+                    .contains("setup = \"pnpm install\"")
+            );
+            click(button, cx);
+            assert_eq!(rx.try_recv().ok(), Some(choice), "{button}");
+            assert!(label("script-block", cx).is_none(), "the card closed");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn wt_failed_step_shows_its_output(cx: &mut gpui_kit::TestAppContext) {
+        use crate::chat::model::StepState::{Failed, Running};
+        use crate::sidebar::tests::label;
+        let (session, cx) = dock_session(cx);
+        session.update(cx, |s, cx| {
+            let ix = s.prepare("dock-dark".into(), cx);
+            s.prepare_step(ix, step("npm ci", true, Running, "", ""), cx);
+            s.prepare_step(
+                ix,
+                step("make", true, Failed, "Exit 2", "make: *** boom"),
+                cx,
+            );
+        });
+        let ix = session.read_with(cx, |s, _| s.model.items.len() - 1);
+        assert_eq!(
+            label(format!("prepare-{ix}-out-1"), cx).as_deref(),
+            Some("make: *** boom")
+        );
+        assert!(label(format!("prepare-{ix}-out-0"), cx).is_none());
     }
 }

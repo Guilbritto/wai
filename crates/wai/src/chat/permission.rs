@@ -243,19 +243,26 @@ pub(super) fn frame(
         .bg(aurora::brasa(cx))
         .text_color(aurora::on_boreal(cx))
         .child(icon.size(px(18.)));
+    let title: SharedString = title.into();
     let heading = h_flex().gap_3().items_start().child(tile).child(
         v_flex()
             .min_w_0()
             .gap(px(2.))
             .child(
                 div()
+                    .id(format!("sheet-title-{title}"))
+                    .aria_label(title.clone())
+                    .test_support()
                     .text_size(fonts::chat(cx, 13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(aurora::tinta(cx))
-                    .child(title.into()),
+                    .child(title.clone()),
             )
             .children(subtitle.map(|text| {
                 div()
+                    .id(format!("sheet-body-{title}"))
+                    .aria_label(text.clone())
+                    .test_support()
                     .text_size(fonts::chat(cx, 13.))
                     .text_color(aurora::tinta_2(cx))
                     .child(text)

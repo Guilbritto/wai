@@ -632,9 +632,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `chat::render::tests::wt_prepare_group_draws_head_steps_and_meta`, `wt_setup_card_draws_its_words_and_buttons` and `wt_failed_step_shows_its_output` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ chat::render::`
-- [ ] Test count: 77 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `chat::render::tests::wt_prepare_group_draws_head_steps_and_meta`, `wt_setup_card_draws_its_words_and_buttons` and `wt_failed_step_shows_its_output` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ chat::render::`
+- [x] Test count: 77 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full
