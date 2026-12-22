@@ -582,6 +582,7 @@ impl ChatSession {
 
     fn stop_turn(&mut self, cx: &mut Context<Self>) {
         if self.is_starting() {
+            self.script_reply = None;
             return cx.emit(ChatEvent::StopStart);
         }
         match self.model.state {

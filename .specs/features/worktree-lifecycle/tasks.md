@@ -612,9 +612,9 @@ T35 → T36
 
 **Done when**:
 
-- [ ] `chat::view::tests::wt_answer_script_sends_the_choice` and `wt_stop_drops_the_question` pass
-- [ ] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ chat::view::`
-- [ ] Test count: 74 `wt_` tests pass in `wai` (no silent deletions)
+- [x] `chat::view::tests::wt_answer_script_sends_the_choice` and `wt_stop_drops_the_question` pass
+- [x] Gate check passes: `CEF_PATH=$HOME/.local/share/cef cargo test -p wai --bin wai -- wt_ chat::view::`
+- [x] Test count: 74 `wt_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

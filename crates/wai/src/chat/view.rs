@@ -20,7 +20,10 @@ use wai_settings::{Processing, ReviewComment};
 use super::edits::open_line;
 use super::input::{Message, joined};
 use super::mentions::Mentions;
-use super::model::{ChatItem, ChatModel, NoticeKind, TurnState, UNSUPPORTED_QUESTION};
+use super::model::{
+    ChatItem, ChatModel, NoticeKind, PrepStep, ScriptAsk, ScriptChoice, TurnState,
+    UNSUPPORTED_QUESTION,
+};
 use super::permission::DiffView;
 use super::question::QuestionForm;
 use crate::agents::AgentRegistry;
@@ -213,6 +216,10 @@ pub struct ChatSession {
     pub(super) queued: Vec<Message>,
     /// The message of a session that is starting; it goes out once the session exists.
     first: Option<Message>,
+    /// Where the answer to the waiting script card goes; a stop drops it.
+    pub(super) script_reply: Option<smol::channel::Sender<ScriptChoice>>,
+    /// The worktree's setup has not ended: the agent starts after it.
+    pub preparing: bool,
     /// Model and mode changes in flight: the first message waits for them.
     settling: usize,
     /// A history resume or restore is replaying: not a turn, whatever the state says.
@@ -368,6 +375,8 @@ impl ChatSession {
             queued: Vec::new(),
             first: None,
             settling: 0,
+            script_reply: None,
+            preparing: false,
             loading: false,
             unloaded: false,
             after_load: None,
@@ -517,6 +526,62 @@ impl ChatSession {
 
     pub fn end_step(&mut self, ix: usize, title: String, failed: bool, cx: &mut Context<Self>) {
         self.update_model(cx, |m| m.end_step(ix, title, failed));
+        self.sync_rows(Some(ix), cx);
+        cx.notify();
+    }
+
+    /// Opens the prepare group of worktree `name`; its row.
+    pub fn prepare(&mut self, name: String, cx: &mut Context<Self>) -> usize {
+        let ix = self.update_model(cx, |m| m.push_prepare(name));
+        self.sync_rows(Some(ix), cx);
+        cx.notify();
+        ix
+    }
+
+    /// Adds a step to group `ix`; its position.
+    pub fn prepare_step(&mut self, ix: usize, step: PrepStep, cx: &mut Context<Self>) -> usize {
+        let k = self.update_model(cx, |m| m.push_prep_step(ix, step));
+        cx.notify();
+        k
+    }
+
+    pub fn set_prepare_step(
+        &mut self,
+        ix: usize,
+        k: usize,
+        step: PrepStep,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_model(cx, |m| m.set_prep_step(ix, k, step));
+        cx.notify();
+    }
+
+    /// Shows the script card; the choice goes to `reply`.
+    pub fn ask_script(
+        &mut self,
+        ask: ScriptAsk,
+        reply: smol::channel::Sender<ScriptChoice>,
+        cx: &mut Context<Self>,
+    ) {
+        self.script_reply = Some(reply);
+        self.update_model(cx, |m| m.ask_script(ask));
+        cx.notify();
+    }
+
+    /// The card's button: sends the choice and closes the card.
+    pub fn answer_script(&mut self, choice: ScriptChoice, cx: &mut Context<Self>) {
+        let label = match choice {
+            ScriptChoice::RunOnce => "Run Once",
+            ScriptChoice::Always => "Always Run This Command",
+            ScriptChoice::DontRun => "Don't Run",
+        };
+        if let Some(reply) = self.script_reply.take() {
+            reply.try_send(choice).ok();
+        }
+        let ix = self.update_model(cx, |m| {
+            m.answer_script(label);
+            m.items.len() - 1
+        });
         self.sync_rows(Some(ix), cx);
         cx.notify();
     }
@@ -5977,5 +6042,61 @@ mod tests {
             state(&session, cx) == TurnState::NeedsYou
         });
         assert_eq!(*emitted.borrow(), 4);
+    }
+
+    fn setup_ask() -> crate::chat::model::ScriptAsk {
+        crate::chat::model::ScriptAsk {
+            kind: crate::chat::model::ScriptKind::Setup,
+            agent: "Claude".into(),
+            command: "npm ci".into(),
+            block: "[worktree]\nsetup = \"npm ci\"".into(),
+            answered: None,
+        }
+    }
+
+    /// The card's answer reaches the waiting task, and the card closes into a line.
+    #[gpui_kit::test]
+    fn wt_answer_script_sends_the_choice(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        let (tx, rx) = smol::channel::bounded(1);
+        session.update(cx, |s, cx| s.ask_script(setup_ask(), tx, cx));
+        assert_eq!(state(&session, cx), TurnState::NeedsYou);
+        session.update(cx, |s, cx| {
+            s.answer_script(crate::chat::model::ScriptChoice::Always, cx)
+        });
+        assert_eq!(
+            rx.try_recv().ok(),
+            Some(crate::chat::model::ScriptChoice::Always)
+        );
+        assert_eq!(state(&session, cx), TurnState::Idle);
+        assert!(session.read_with(cx, |s, _| {
+            s.model.waiting.is_empty()
+                && matches!(s.model.items.last(), Some(ChatItem::ScriptAsk(a))
+                    if a.answered.as_deref() == Some("Always Run This Command"))
+        }));
+    }
+
+    /// Esc while the session starts drops the question: the waiting task sees a closed channel.
+    #[gpui_kit::test]
+    fn wt_stop_drops_the_question(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        session.update(cx, |s, _| s.id.clear());
+        let (tx, rx) = smol::channel::bounded(1);
+        session.update(cx, |s, cx| s.ask_script(setup_ask(), tx, cx));
+        let stopped = Rc::new(RefCell::new(false));
+        cx.update(|_, cx| {
+            let stopped = stopped.clone();
+            cx.subscribe(&session, move |_, event: &ChatEvent, _| {
+                *stopped.borrow_mut() |= matches!(event, ChatEvent::StopStart);
+            })
+            .detach()
+        });
+        cx.simulate_keystrokes("escape");
+        assert!(*stopped.borrow());
+        assert!(rx.is_closed());
     }
 }
