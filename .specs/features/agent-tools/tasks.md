@@ -485,9 +485,9 @@ T22 → T23
 
 **Done when**:
 
-- [ ] `sidebar::tests::r06_nested_rows_step_in_with_lines` (a grandchild's row content 44 px further in than its root's; rails, tick and stem drawn), `r06_child_row_keeps_its_parts`, `r06_child_row_hover_names_its_opener`, `r06_needs_you_shows_the_child_again`, `r06_section_count_counts_nested_rows` and `r06_snoozed_opener_keeps_its_working_child` pass
-- [ ] Gate check passes: `Run wai`
-- [ ] Test count: 62 `r06_` tests pass in `wai` (no silent deletions)
+- [x] `sidebar::tests::r06_nested_rows_step_in_with_lines` (a grandchild's row content 44 px further in than its root's; rails, tick and stem drawn), `r06_child_row_keeps_its_parts`, `r06_child_row_hover_names_its_opener`, `r06_needs_you_shows_the_child_again`, `r06_section_count_counts_nested_rows` and `r06_snoozed_opener_keeps_its_working_child` pass
+- [x] Gate check passes: `Run wai`
+- [x] Test count: 62 `r06_` tests pass in `wai` (no silent deletions)
 
 **Tests**: integration
 **Gate**: full

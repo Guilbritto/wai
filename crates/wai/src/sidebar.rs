@@ -418,6 +418,55 @@ pub(crate) fn nest(
     out
 }
 
+/// How far each level of nesting steps in.
+const NEST_STEP: f32 = 22.;
+
+/// The lines that join a nested row to its opener (the mockup's `.lin-rail`, `.lin-tick` and
+/// `.lin-stem`): a rail per level at `(level - 1) * 22 + 16`, the short one ending at the tick
+/// 22 px from the row's top and 12 px wide, and the stem from the glyph at 32 px.
+fn nest_lines(ix: usize, row: &NestedRow, cx: &App) -> Vec<AnyElement> {
+    let color = aurora::nevoa(cx).alpha(0.45);
+    // Offsets are from the row's outer edge; the row's 1 px border is inside it.
+    let at = |v: f32| px(v - 1.);
+    let line = |id: (&'static str, usize), level: usize| {
+        div()
+            .id(id)
+            .absolute()
+            .left(at(level as f32 * NEST_STEP + 16.))
+            .w(px(1.))
+            .bg(color)
+            .test_support()
+    };
+    let mut lines = Vec::new();
+    for (n, rail) in row.rails.iter().enumerate() {
+        let rail_line = line(("row-rail", ix * 8 + n + 1), n).top(at(0.));
+        match rail {
+            Rail::Gap => {}
+            Rail::Line => lines.push(rail_line.bottom(at(0.)).into_any_element()),
+            Rail::End => lines.push(rail_line.h(px(22.)).into_any_element()),
+        }
+    }
+    if row.depth > 0 {
+        let tick = div()
+            .id(("row-tick", ix))
+            .absolute()
+            .left(at((row.depth - 1) as f32 * NEST_STEP + 16.))
+            .top(at(22.))
+            .w(px(12.))
+            .h(px(1.))
+            .bg(color)
+            .test_support();
+        lines.push(tick.into_any_element());
+    }
+    if row.stem {
+        let stem = line(("row-stem", ix), row.depth)
+            .top(at(32.))
+            .bottom(at(0.));
+        lines.push(stem.into_any_element());
+    }
+    lines
+}
+
 /// The context menu that is open: the row it belongs to (a menu of the snooze banner has none)
 /// and the menu itself, so a menu replaced by another one is not taken for the closed one.
 struct OpenMenu {
@@ -1127,6 +1176,19 @@ impl Workspace {
         let mut matched = !asking.is_empty()
             || !drafts.is_empty()
             || by_state.iter().any(|rows| !rows.is_empty());
+        // A child lists under its opener, in the opener's section.
+        let by_id: HashMap<&str, usize> = (self.sessions.iter().enumerate())
+            .map(|(ix, s)| (s.read(cx).id.as_str(), ix))
+            .collect();
+        let opener = |ix: usize| {
+            let id = self.sessions[ix].read(cx).opened_by.as_deref()?;
+            by_id.get(id).copied()
+        };
+        let list: Vec<_> = (by_state.iter().flatten())
+            .map(|(ix, s)| (*ix, place(s.read(cx))))
+            .collect();
+        let needs = |ix: usize| place(self.sessions[ix].read(cx)) == Bucket::Needs;
+        let nested = nest(&list, opener, needs);
         let mut ungrouped: Vec<AnyElement> = Vec::new();
         let states = [
             ("needs", "sec-needs", "Needs You"),
@@ -1135,12 +1197,14 @@ impl Workspace {
             ("snoozed", "sec-snoozed", "Snoozed"),
             ("done", "sec-done", "Done"),
         ];
-        for (sessions, (key, id, label)) in by_state.iter().zip(states) {
+        for (sessions, (key, id, label)) in nested.iter().zip(states) {
             let asking = if key == "needs" { &asking[..] } else { &[] };
             if !sessions.is_empty() || !asking.is_empty() {
                 let rows = || {
-                    let open = (sessions.iter())
-                        .map(|(ix, s)| self.open_row(*ix, s, false, cx).into_any_element());
+                    let open = (sessions.iter()).map(|row| {
+                        let session = &self.sessions[row.ix];
+                        self.open_row(session, false, row, cx).into_any_element()
+                    });
                     let waiting = (asking.iter())
                         .map(|(ix, d)| self.draft_row(*ix, d, cx).into_any_element());
                     open.chain(waiting).collect()
@@ -1182,7 +1246,9 @@ impl Workspace {
             let header = self.work_area_row(ax, area, all.len(), on, needs, collapsed, cx);
             areas.push(header.into_any_element());
             if !collapsed {
-                let rows = hits.iter().map(|(ix, s)| self.open_row(*ix, s, true, cx));
+                let rows = hits
+                    .iter()
+                    .map(|(ix, s)| self.open_row(s, true, &NestedRow::root(*ix), cx));
                 areas.extend(rows.map(IntoElement::into_any_element));
             }
         }
@@ -1200,7 +1266,12 @@ impl Workspace {
             let header = self.group_header(gx, group, all.len(), needs, collapsed, cx);
             areas.push(header.into_any_element());
             if !collapsed {
-                let rows = hits.iter().map(|(ix, s)| self.open_row(*ix, s, true, cx));
+                let list: Vec<_> = hits.iter().map(|(ix, _)| (*ix, Bucket::Active)).collect();
+                let [_, _, rows, ..] = nest(&list, opener, |_| false);
+                let rows = (rows.iter()).map(|row| {
+                    let session = &self.sessions[row.ix];
+                    self.open_row(session, true, row, cx)
+                });
                 areas.extend(rows.map(IntoElement::into_any_element));
             }
         }
@@ -2073,14 +2144,19 @@ impl Workspace {
 
     /// An open session's row (the mockup's `.r2`): the status dot, its title and how long it has
     /// been in its state (a turn: since it started), then what it does; Open to the side and ×
-    /// show on hover. A group's rows sit further in.
+    /// show on hover. A group's rows sit further in, and a child's `row` further still, with the
+    /// lines that join it to its opener.
     fn open_row(
         &self,
-        ix: usize,
         session: &Entity<ChatSession>,
         grouped: bool,
+        row: &NestedRow,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
+        let ix = row.ix + if row.again { AGAIN } else { 0 };
+        let started_by = (row.opener)
+            .map(|o| format!("Started by {}", session_title(self.sessions[o].read(cx))));
+        let lines = nest_lines(ix, row, cx);
         let theme = cx.theme();
         let s = session.read(cx);
         let status = detail(&s.model, s.changed_files().len());
@@ -2169,6 +2245,8 @@ impl Workspace {
         });
         let meta = meta(age, agent, ("open-agent", ix), row_pr, cx);
         two_line_row(active, grouped, cx)
+            .pl(px(8. + NEST_STEP * row.depth as f32))
+            .children(lines)
             .id(("open-row", ix))
             // Another open row dropped here takes this one's place.
             .drag_over(
@@ -2192,6 +2270,10 @@ impl Workspace {
                     .child(glyph)
                     .child(v_flex().flex_1().min_w_0().child(line_one).child(detail))
                     .child(meta)
+                    .when_some(started_by, |el, text| {
+                        el.aria_description(text.clone())
+                            .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+                    })
                     .aria_label(title)
                     .aria_selected(active)
                     .on_action(cx.listener(|this, _: &Escape, window, cx| {
@@ -2230,6 +2312,7 @@ impl Workspace {
                     ),
             )
             .when(outlined, |row| row.child(menu_outline(ix, cx)))
+            .test_support()
             .context_menu(move |menu, window, cx| {
                 let Some(w) = workspace.upgrade() else {
                     return menu;
@@ -5777,5 +5860,176 @@ pub(crate) mod tests {
             assert_eq!(shape(&nesting[Done as usize]), [(4, 0)]);
             assert_eq!(nesting[Done as usize][0].opener, None);
         }
+    }
+
+    /// Session `child` was opened by session `opener`.
+    fn opened_by(
+        workspace: &Entity<Workspace>,
+        child: usize,
+        opener: usize,
+        cx: &mut VisualTestContext,
+    ) {
+        workspace.update(cx, |w, cx| {
+            let id = w.sessions[opener].read(cx).id.clone();
+            w.sessions[child].update(cx, |s, _| s.opened_by = Some(id));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    fn bounds_of(
+        id: impl Into<ElementId>,
+        cx: &mut VisualTestContext,
+    ) -> Option<gpui_kit::Bounds<Pixels>> {
+        let id = id.into();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).map(|found| found.bounds())
+        })
+    }
+
+    /// Three working sessions: 0 opened 1, and 1 opened 2.
+    fn chain(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+        let (workspace, cx) = with_idle(3, cx);
+        for ix in 0..3 {
+            park(&workspace, ix, Lifecycle::Active, TurnState::Working, cx);
+        }
+        opened_by(&workspace, 1, 0, cx);
+        opened_by(&workspace, 2, 1, cx);
+        (workspace, cx)
+    }
+
+    #[gpui_kit::test]
+    fn r06_nested_rows_step_in_with_lines(cx: &mut TestAppContext) {
+        let (_workspace, cx) = chain(cx);
+        let x = |ix: usize, cx: &mut VisualTestContext| {
+            bounds_of(("open-glyph", ix), cx).unwrap().origin.x
+        };
+        let root = x(0, cx);
+        assert_eq!(x(1, cx) - root, px(22.), "a child, one level in");
+        assert_eq!(x(2, cx) - root, px(44.), "a grandchild, two levels in");
+
+        let row = |ix: usize, cx: &mut VisualTestContext| bounds_of(("open-row", ix), cx).unwrap();
+        let (r0, r1, r2) = (row(0, cx), row(1, cx), row(2, cx));
+        let stem = bounds_of(("row-stem", 0usize), cx).unwrap();
+        assert_eq!(
+            stem.origin.x - r0.origin.x,
+            px(16.),
+            "the stem under the glyph"
+        );
+        assert_eq!(stem.origin.y - r0.origin.y, px(32.));
+        assert_eq!(stem.size.width, px(1.));
+        assert_eq!(stem.bottom(), r0.bottom(), "down to the next row");
+        assert!(
+            bounds_of(("row-stem", 2usize), cx).is_none(),
+            "no children, no stem"
+        );
+
+        let tick = bounds_of(("row-tick", 1usize), cx).unwrap();
+        assert_eq!(tick.origin.x - r1.origin.x, px(16.));
+        assert_eq!(tick.origin.y - r1.origin.y, px(22.));
+        assert_eq!((tick.size.width, tick.size.height), (px(12.), px(1.)));
+
+        // Row 1 is the last child of 0, row 2 the last of 1.
+        let rail = bounds_of(("row-rail", 8usize + 1), cx).unwrap();
+        assert_eq!(rail.origin.x - r1.origin.x, px(16.), "the level 1 rail");
+        assert_eq!(rail.size.height, px(22.), "the last child's rail is short");
+        assert!(
+            bounds_of(("row-rail", 2usize * 8 + 1), cx).is_none(),
+            "no line past a last child"
+        );
+        let rail = bounds_of(("row-rail", 2usize * 8 + 2), cx).unwrap();
+        assert_eq!(rail.origin.x - r2.origin.x, px(38.), "the level 2 rail");
+        assert_eq!(rail.size.height, px(22.));
+        let tick = bounds_of(("row-tick", 2usize), cx).unwrap();
+        assert_eq!(tick.origin.x - r2.origin.x, px(38.));
+        assert!(
+            bounds_of(("row-tick", 0usize), cx).is_none(),
+            "a root has no tick"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn r06_child_row_keeps_its_parts(cx: &mut TestAppContext) {
+        let (workspace, cx) = chain(cx);
+        workspace.update(cx, |w, cx| {
+            w.sessions[1].update(cx, |s, _| s.since = Some(std::time::Instant::now()));
+            cx.notify();
+        });
+        let agent = workspace.read_with(cx, |w, cx| {
+            wai_settings::agent_label(&w.sessions[1].read(cx).agent)
+        });
+        assert_eq!(label(("open", 1usize), cx).as_deref(), Some("Session 1"));
+        assert!(label(("open-glyph", 1usize), cx).is_some(), "its glyph");
+        assert!(label(("open-detail", 1usize), cx).is_some(), "its subtitle");
+        assert!(label(("open-age", 1usize), cx).is_some(), "its time");
+        assert_eq!(label(("open-agent", 1usize), cx), Some(agent), "its agent");
+    }
+
+    #[gpui_kit::test]
+    fn r06_child_row_hover_names_its_opener(cx: &mut TestAppContext) {
+        let (_workspace, cx) = chain(cx);
+        let tip = |ix: usize, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                let row = window.find(("open", ix));
+                row.description().map(|d| d.to_string())
+            })
+        };
+        assert_eq!(tip(1, cx).as_deref(), Some("Started by Session 0"));
+        assert_eq!(tip(2, cx).as_deref(), Some("Started by Session 1"));
+        assert_eq!(tip(0, cx), None, "a session nobody opened has none");
+    }
+
+    #[gpui_kit::test]
+    fn r06_needs_you_shows_the_child_again(cx: &mut TestAppContext) {
+        let (workspace, cx) = chain(cx);
+        park(&workspace, 1, Lifecycle::Active, TurnState::NeedsYou, cx);
+        let again = super::AGAIN + 1;
+        assert_eq!(label(("open", again), cx).as_deref(), Some("Session 1"));
+        assert_eq!(section_of(again, cx), "sec-needs");
+        assert_eq!(
+            section_of(1, cx),
+            "sec-working",
+            "and still under its opener"
+        );
+        assert!(
+            bounds_of(("row-tick", again), cx).is_none(),
+            "the second row has no lines"
+        );
+        assert_eq!(
+            bounds_of(("open-glyph", again), cx).unwrap().origin.x,
+            bounds_of(("open-glyph", 0usize), cx).unwrap().origin.x,
+            "at the top level"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn r06_section_count_counts_nested_rows(cx: &mut TestAppContext) {
+        let (workspace, cx) = chain(cx);
+        assert_eq!(label("sec-working", cx).as_deref(), Some("Working 3"));
+        park(&workspace, 1, Lifecycle::Active, TurnState::NeedsYou, cx);
+        park(&workspace, 2, Lifecycle::Active, TurnState::Idle, cx);
+        assert_eq!(label("sec-working", cx).as_deref(), Some("Working 3"));
+        assert_eq!(label("sec-needs", cx).as_deref(), Some("Needs You 1"));
+        assert!(
+            label("sec-active", cx).is_none(),
+            "the idle grandchild nests, too"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn r06_snoozed_opener_keeps_its_working_child(cx: &mut TestAppContext) {
+        let (workspace, cx) = with_idle(2, cx);
+        opened_by(&workspace, 1, 0, cx);
+        park(&workspace, 0, snoozed(100), TurnState::Idle, cx);
+        park(&workspace, 1, Lifecycle::Active, TurnState::Working, cx);
+        assert_eq!(label("sec-snoozed", cx).as_deref(), Some("Snoozed 2"));
+        assert!(label("sec-working", cx).is_none());
+        assert_eq!(section_of(1, cx), "sec-snoozed");
+        assert_eq!(
+            label(("open-glyph", 1usize), cx).as_deref(),
+            Some("Working")
+        );
     }
 }
