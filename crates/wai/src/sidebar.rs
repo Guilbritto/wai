@@ -2690,7 +2690,7 @@ fn ring_glyph(cx: &App) -> Div {
     glyph_box().border_1().border_color(aurora::borda_forte(cx))
 }
 
-fn glyph_box() -> Div {
+pub(crate) fn glyph_box() -> Div {
     div()
         .flex_none()
         .size(px(18.))

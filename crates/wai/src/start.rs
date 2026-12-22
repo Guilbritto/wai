@@ -1796,6 +1796,9 @@ mod tests {
         wait_card(cx);
         let said =
             |id: &'static str, cx: &mut VisualTestContext| crate::sidebar::tests::label(id, cx);
+        let said_at = |id: (&'static str, usize), cx: &mut VisualTestContext| {
+            crate::sidebar::tests::label(id, cx)
+        };
         let agent = |cx: &mut VisualTestContext| {
             crate::sidebar::tests::label(("inspector-agent", 0usize), cx)
         };
@@ -1816,6 +1819,17 @@ mod tests {
             Some("Copied, 1 file")
         );
         assert_eq!(agent(cx).as_deref(), Some("fake, Starts after setup"));
+        let clock = cx.update(|window, _| {
+            window
+                .find(("inspector-agent-clock", 0usize))
+                .description()
+                .map(str::to_string)
+        });
+        assert_eq!(clock.as_deref(), Some("Clock"));
+        assert_eq!(
+            said_at(("inspector-agent-time", 0usize), cx).as_deref(),
+            Some("0:00")
+        );
         click("script-run-once", cx);
         wait_until(cx, "the script running", |cx| {
             said("inspector-worktree-setup", cx).as_deref() == Some("Setup, Running")

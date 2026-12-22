@@ -544,6 +544,8 @@ struct AgentRow {
     time: Option<String>,
     words: String,
     waiting: bool,
+    /// Its worktree is still being prepared: a grey clock and `0:00` instead of the turn's glyph.
+    preparing: bool,
 }
 
 /// The session's agent first, then its live subagents, each with its status and words: the main
@@ -561,12 +563,15 @@ fn agent_rows(s: &ChatSession) -> Vec<AgentRow> {
             Detail::Edit { .. } | Detail::Approval { .. } | Detail::Question { .. }
         )
     };
-    let time = s.since.map(|since| match s.status() {
-        TurnState::Working | TurnState::NeedsYou => {
-            clock_age(s.turn_started().unwrap_or(since).elapsed())
-        }
-        _ => short_age(since.elapsed()),
-    });
+    let time = match s.preparing {
+        true => Some("0:00".to_string()),
+        false => s.since.map(|since| match s.status() {
+            TurnState::Working | TurnState::NeedsYou => {
+                clock_age(s.turn_started().unwrap_or(since).elapsed())
+            }
+            _ => short_age(since.elapsed()),
+        }),
+    };
     let said = match live.is_empty() {
         true if s.preparing => "Starts after setup".to_string(),
         true => words(&asked),
@@ -582,6 +587,7 @@ fn agent_rows(s: &ChatSession) -> Vec<AgentRow> {
         time,
         words: said,
         waiting: live.is_empty() && holds(&asked),
+        preparing: s.preparing,
     }];
     for a in live {
         let own = match &asked {
@@ -618,6 +624,7 @@ fn agent_rows(s: &ChatSession) -> Vec<AgentRow> {
             done: false,
             time: None,
             words,
+            preparing: false,
         });
     }
     rows
@@ -642,9 +649,20 @@ fn agents_section(
                 h_flex()
                     .gap_2()
                     .items_center()
-                    .child(crate::sidebar::status_glyph(
-                        &row.state, row.done, spinning, cx,
-                    ))
+                    .child(match row.preparing {
+                        true => crate::sidebar::glyph_box()
+                            .id(("inspector-agent-clock", k))
+                            .aria_description(format!("{:?}", Lucide::Clock))
+                            .test_support()
+                            .child(
+                                Icon::new(Lucide::Clock)
+                                    .size(px(16.))
+                                    .text_color(aurora::nevoa(cx)),
+                            )
+                            .into_any_element(),
+                        false => crate::sidebar::status_glyph(&row.state, row.done, spinning, cx)
+                            .into_any_element(),
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -656,6 +674,9 @@ fn agents_section(
                     )
                     .children(row.time.map(|t| {
                         div()
+                            .id(("inspector-agent-time", k))
+                            .aria_label(t.clone())
+                            .test_support()
                             .flex_none()
                             .text_size(fonts::ui(cx, 12.))
                             .text_color(aurora::nevoa(cx))

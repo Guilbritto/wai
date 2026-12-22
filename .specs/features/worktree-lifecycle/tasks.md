@@ -940,6 +940,9 @@ Proof: run wai | workspace::tests::wt_page_edit_in_a_subfolder_lands_in_the_main
 **C97** - Archiving with a project file that does not parse shows a toast with the error (WT-30)
 Proof: run wai | workspace::tests::wt_archive_with_a_bad_project_file_shows_a_toast ... ok
 
+**C98** - While the worktree is prepared the inspector's agent row draws a grey clock and `0:00` (WT-44, screens)
+Proof: run wai | start::tests::wt_inspector_shows_the_worktree_while_it_is_prepared ... ok
+
 **C32** - The script notes read "Approved by you", "Not approved yet. wai asks before the first run" or "Not set" (WT-25, AC 3)
 Proof: run wai | worktrees::tests::wt_script_note_words ... ok
 
