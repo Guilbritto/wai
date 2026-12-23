@@ -9,8 +9,8 @@
 | `captures/r15-running-dark.running.png` | `captures/r15-running-dark.png` | matches | round 2: all rows same |
 | `captures/r15-folded-light.running.png` | `captures/r15-folded-light.png` | matches | round 2: all rows same |
 | `captures/r15-folded-dark.running.png` | `captures/r15-folded-dark.png` | matches | round 2: all rows same |
-| `captures/r15-needs-light.running.png` | `captures/r15-needs-light.png` | diverges | 1 row differs; declared: Needs You counts 3 (nested sessions count) |
-| `captures/r15-needs-dark.running.png` | `captures/r15-needs-dark.png` | diverges | 1 row differs; declared: Needs You counts 3 (nested sessions count) |
+| `captures/r15-needs-light.running.png` | `captures/r15-needs-light.png` | matches | round 2: all rows same; Needs You count 3 approved in Differences (AD-020) |
+| `captures/r15-needs-dark.running.png` | `captures/r15-needs-dark.png` | matches | round 2: all rows same; Needs You count 3 approved in Differences (AD-020) |
 
 ### `captures/r15-running-light.running.png`
 
@@ -71,7 +71,7 @@
 | Element | Result | Picture draws |
 | --- | --- | --- |
 | Sidebar header, Open/History tabs, section headers and counts, rail | same |  |
-| Needs You count `2` | differs | declared: nested sessions count (R-06 rule `r06_counts_include_nested_rows`); picture draws `3` |
+| Needs You count `2` | same | Draws `3`; approved in spec.md `## Differences from the source` (last row, AD-020: "Manter 3, regra do R-06"), rail badge follows |
 | `Release notes for 0.34` bold, hand glyph, open (chevron down), amber `Explore wants to run cargo t...` | same | Note: subtitle text `Explore wants approva...` (declared); title truncates earlier |
 | Nested session `Notes: fixes section` two-line row, `wai, worktree notes-fixes`, 2:10, first under the parent, joined by line | same | Note: blue spinner vs grey ring |
 | Subagent `Explore - Run cargo test?` hand glyph, whole row in signal/brasa colour, 0:42 | same | Note: brasa title weight slightly lighter than the capture's semibold |
@@ -85,7 +85,7 @@
 | Element | Result | Picture draws |
 | --- | --- | --- |
 | Sidebar header, Open/History tabs, section headers and counts, rail | same |  |
-| Needs You count `2` | differs | declared: nested sessions count (R-06 rule `r06_counts_include_nested_rows`); picture draws `3` |
+| Needs You count `2` | same | Draws `3`; approved in spec.md `## Differences from the source` (last row, AD-020: "Manter 3, regra do R-06"), rail badge follows |
 | `Release notes for 0.34` bold, hand glyph, open (chevron down), amber `Explore wants to run cargo t...` | same | Note: subtitle text `Explore wants approva...` (declared); title truncates earlier |
 | Nested session `Notes: fixes section` two-line row, `wai, worktree notes-fixes`, 2:10, first under the parent, joined by line | same | Note: blue spinner vs grey ring |
 | Subagent `Explore - Run cargo test?` hand glyph, whole row in signal/brasa colour, 0:42 | same | Note: brasa title weight slightly lighter than the capture's semibold |
