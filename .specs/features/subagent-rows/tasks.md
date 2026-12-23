@@ -301,9 +301,9 @@ T10 → T11
 
 **Done when**:
 
-- [ ] `captures/r15-{running,folded,needs}-{light,dark}.running.png` saved at 1512x982 from the screenshot build with the mockup's extensions (L-032), left untracked
-- [ ] `Build` line passes
-- [ ] `**Build**` line passes
+- [x] `captures/r15-{running,folded,needs}-{light,dark}.running.png` saved at 1512x982 from the screenshot build with the mockup's extensions (L-032), left untracked
+- [x] `Build` line passes
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build
@@ -444,7 +444,7 @@ The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none yet
 **Dispatched:** batch 1 (Phases 1+2, T1-T7) at 90a5fac, returned e4aef74; batch 2 (Phases 3+4, T8-T11) at e4aef74, 2026-12-23
-**Walked:** not yet
+**Walked:** 2026-12-23 at the T11 commit. wai is a native GPUI window, so no browser reaches it; the states the captures draw come from the screenshot build, and the gestures (click, Enter, Space, the row menu, fold and unfold) are driven by the window tests in `Run wai` (`r15_`). Build `cargo build -p wai --features screenshot && cargo build -p wai-agent --bin wai-fake-agent` (with `CEF_PATH=$HOME/.local/share/cef` and `DYLD_FALLBACK_LIBRARY_PATH` set to the CEF dir and its `Libraries`). Each picture runs `target/debug/wai <project>` with a throwaway HOME that holds `.config/wai/settings.toml` (`default_agent = "fake"`, `[agents.fake] command = "<wai-fake-agent> --sessions 9 --sessions-cwd <project>"`, `[updates] check = false`, `[theme] mode = "light"|"dark"`), a `state.json` of `{}` (without it the fake agent waits for approval and no history loads), the `wai-rotinas` (built with go) and `wai-familiar` extensions with consent in `extensions.json` (the mockup's two panels, L-032), and `WAI_SHOT=<out.png> WAI_SHOT_SIZE=1512x982 WAI_SHOT_SUBAGENTS=running|folded|needs` (doc comment in `app.rs`). running: "Release notes for 0.34" in Working, open, with "Explore - Grep NEST_STEP" 2:11 and "general-purpose - Chec..." 1:06 joined by the line; "Theme import from Zed" collapsed with the dot and +2; Fix flaky ext_host tests in Needs You; Active, Snoozed, Done as in the capture. folded: "Release notes" shows Explore and a "3 idle" fold row (closed, chevron right); "Theme import" is open with its "2 idle" fold unfolded and "Plan - Wrote the steps" 6:01 and "general-purpose - Chec..." 9:01; "Bump GPUI" collapsed with +1 and a dot; "Fix flaky" with a signal-coloured dot and +3, its subtitle "Explore wants ap...". needs: Needs You holds "Release notes" ("Explore wants approva...", open) with "Notes: fixes section" nested, the hand-glyph row "Explore - Run cargo test?" in the brasa colour 0:43 and "general-purpose - Chec..." 1:06, then "Palette fuzzy ranking" with the error glyph; the permission card is in the transcript. Left as they are: the transcript, composer, inspector and bottom bar are wai's own, so they differ from the mockup (the mockup's Task cards, the inspector's detail lines and its idle subagents, the Why It Needs You block, Week 38%); the native font metrics truncate some titles earlier than the HTML ("Release notes for 0...", "Grep NEST_ST..."); the Familiar extension adds its Egg widget under the sidebar; Needs You counts 3 in `needs` because the nested session counts, as in the approved r06 captures; a permission without diffs reads "Explore wants approval: Run cargo test?" in the row, not "wants to run cargo test".
 
 ---
 

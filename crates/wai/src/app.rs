@@ -445,6 +445,8 @@ fn type_text(text: &str, window: &mut Window, cx: &mut App) {
 /// the fake agent (`--sessions 10`) and the mode.
 /// `WAI_SHOT_AGENT_TOOLS=children`: see `agent_tools_shot`, run like `WAI_SHOT_LIFECYCLE` with the
 /// fake agent at `--sessions 12` and `WAI_SHOT_SIZE=1512x982`.
+/// `WAI_SHOT_SUBAGENTS=running|folded|needs`: see `subagents_shot`, run like `WAI_SHOT_AGENT_TOOLS`
+/// with the fake agent at `--sessions 9` and `WAI_SHOT_SIZE=1512x982`.
 /// `WAI_SHOT_REVIEW=1`: see `review_shot`, run like `WAI_SHOT_LIFECYCLE` with the fake agent at
 /// `--sessions 6`.
 /// `WAI_SHOT_SOURCE_CONTROL=staged|menu|pr|failed`: see `source_control_shot`, run like
@@ -617,6 +619,8 @@ fn screenshot(
             source_control_shot((window, workspace.clone()), &state, cx).await;
         } else if std::env::var("WAI_SHOT_AGENT_TOOLS").is_ok_and(|kind| kind == "children") {
             agent_tools_shot((window, workspace.clone()), cx).await;
+        } else if let Ok(kind) = std::env::var("WAI_SHOT_SUBAGENTS") {
+            subagents_shot((window, workspace.clone()), &kind, cx).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_LIFECYCLE") {
             lifecycle_shot((window, workspace.clone()), &kind, cx).await;
         } else if let Ok(kind) = std::env::var("WAI_SHOT_DIALOG") {
@@ -1041,6 +1045,527 @@ async fn agent_tools_shot(
     window
         .update(cx, |_, window, cx| {
             let shown = sessions[1].clone();
+            workspace.update(cx, |w, cx| w.show(shown, false, window, cx))
+        })
+        .ok();
+    executor.timer(Duration::from_millis(1000)).await;
+}
+
+/// `WAI_SHOT_SUBAGENTS=running|folded|needs`: resumed fake sessions with Claude subagents under
+/// "Release notes for 0.34" (and the others), as the `r15-*` captures draw them. `running` shows
+/// two active subagent rows, `folded` an idle fold and a chip with a dot, `needs` a subagent
+/// waiting on a permission.
+#[cfg(feature = "screenshot")]
+async fn subagents_shot(
+    (window, workspace): (AnyWindowHandle, Entity<Workspace>),
+    kind: &str,
+    cx: &mut AsyncApp,
+) {
+    use crate::chat::{ChatItem, EditedFile, TurnState};
+    use crate::lifecycle::{self, Lifecycle, Preset};
+    use wai_agent::{SessionEvent, SubagentPatch, SubagentState};
+    if let Some((w, h)) = (std::env::var("WAI_SHOT_SIZE").ok()).and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        window
+            .update(cx, |_, window, _| window.resize(size(px(w), px(h))))
+            .ok();
+    }
+    let needs = kind == "needs";
+    let folded = kind == "folded";
+    // (title, seconds since the last change, opener)
+    let mut capture: Vec<(&str, u64, Option<usize>)> = Vec::new();
+    if needs {
+        capture.push(("Release notes for 0.34", 42, None));
+        capture.push(("Notes: fixes section", 130, Some(0)));
+        capture.push(("Palette fuzzy ranking", 3600, None));
+    } else {
+        capture.push(("Fix flaky ext_host tests", 42, None));
+        capture.push(("Release notes for 0.34", 270, None));
+    }
+    capture.extend([
+        ("Theme import from Zed", 728, None),
+        ("Bump GPUI to 0.4", 531, None),
+        ("Updater retries on 502", 41 * 60, None),
+        ("Routines: weekly digest", 3 * 3600, None),
+        ("Docs for API 1.25", 2 * 3600, None),
+        ("Remote QR pairing", 3 * 86400, None),
+    ]);
+    let count = capture.len();
+    let executor = cx.background_executor().clone();
+    workspace.update(cx, |w, cx| w.start_agent(cx));
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.history_rows().len() >= count) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    let rows: Vec<_> = workspace.read_with(cx, |w, _| {
+        w.history_rows().into_iter().take(count).cloned().collect()
+    });
+    for row in &rows {
+        window
+            .update(cx, |_, window, cx| {
+                workspace.update(cx, |w, cx| w.resume(row, false, window, cx))
+            })
+            .ok();
+    }
+    for _ in 0..200 {
+        if workspace.read_with(cx, |w, _| w.sessions.len() >= rows.len()) {
+            break;
+        }
+        executor.timer(Duration::from_millis(50)).await;
+    }
+    executor.timer(Duration::from_millis(4000)).await;
+    let edit = |path: &str| wai_agent::FileDiff {
+        path: path.into(),
+        old_text: Some(String::new()),
+        new_text: "changed\n".into(),
+    };
+    let tool = |id: &str, title: &str, kind: &str, status, diffs, subagent: Option<&str>| {
+        ChatItem::Tool(crate::chat::ToolItem {
+            id: id.into(),
+            title: title.into(),
+            kind: kind.into(),
+            status,
+            text: String::new(),
+            diffs,
+            locations: Vec::new(),
+            first_sight: Vec::new(),
+            expanded: false,
+            subagent: subagent.map(Into::into),
+        })
+    };
+    let ago = |secs: u64| std::time::Instant::now().checked_sub(Duration::from_secs(secs));
+    let tomorrow = lifecycle::preset_until(Preset::Tomorrow, chrono::Local::now())
+        .map_or(lifecycle::unix_now() + 86400, |t| t.timestamp());
+    let sessions: Vec<_> = workspace.read_with(cx, |w, _| w.sessions.clone());
+    let ids: Vec<String> = sessions
+        .iter()
+        .map(|s| s.read_with(cx, |s, _| s.id.clone()))
+        .collect();
+    // One subagent: (id, title, state, seconds since it started, seconds since its last event,
+    // what it said, the tool it runs).
+    type Sub<'a> = (
+        &'a str,
+        &'a str,
+        SubagentState,
+        u64,
+        u64,
+        Option<&'a str>,
+        Option<&'a str>,
+    );
+    let add = |s: &mut crate::chat::ChatSession,
+               (id, title, state, started, silent, said, running): Sub,
+               cx: &mut gpui::Context<crate::chat::ChatSession>| {
+        s.handle_event(
+            &SessionEvent::Subagent(SubagentPatch {
+                id: id.into(),
+                title: Some(title.into()),
+                description: Some(title.into()),
+                state: Some(state),
+                used: None,
+                can_stop: Some(true),
+            }),
+            cx,
+        );
+        if let Some(text) = running {
+            s.model.items.push(tool(
+                &format!("c-{id}"),
+                text,
+                "search",
+                wai_agent::ToolStatus::InProgress,
+                Vec::new(),
+                Some(id),
+            ));
+        }
+        if let Some(sub) = s.model.subagents.iter_mut().find(|a| a.id == id) {
+            if let Some(at) = ago(started) {
+                sub.started = at;
+            }
+            if let Some(at) = ago(silent) {
+                sub.last_event = at;
+            }
+            if let Some(text) = said {
+                sub.said.push(crate::chat::model::Said::Text(text.into()));
+            }
+        }
+    };
+    let running = SubagentState::Running;
+    for (session, (title, secs, opener)) in sessions.iter().zip(capture) {
+        session.update(cx, |s, cx| {
+            s.rename(Some(title.into()), cx);
+            s.agent = "claude".into();
+            s.since = ago(secs);
+            s.opened_by = opener.map(|o: usize| ids[o].clone());
+            s.model.state = TurnState::Idle;
+            match title {
+                "Fix flaky ext_host tests" if folded => {
+                    s.model.state = TurnState::Working;
+                    add(
+                        s,
+                        (
+                            "fx-e",
+                            "Explore",
+                            SubagentState::NeedsYou,
+                            42,
+                            1,
+                            None,
+                            Some("Run cargo test?"),
+                        ),
+                        cx,
+                    );
+                    add(
+                        s,
+                        (
+                            "fx-g",
+                            "general-purpose",
+                            running,
+                            90,
+                            5,
+                            Some("Read the logs"),
+                            None,
+                        ),
+                        cx,
+                    );
+                    add(
+                        s,
+                        (
+                            "fx-p",
+                            "Plan",
+                            running,
+                            70,
+                            8,
+                            Some("Wrote the steps"),
+                            None,
+                        ),
+                        cx,
+                    );
+                    s.model.on_permission(wai_agent::PermissionRequest {
+                        id: 2,
+                        session: s.id.clone(),
+                        tool_call_id: "c-fx-e".into(),
+                        title: "Run cargo test?".into(),
+                        diff: None,
+                        options: Vec::new(),
+                        subagent: Some("fx-e".into()),
+                    });
+                }
+                "Fix flaky ext_host tests" => {
+                    s.model.state = TurnState::NeedsYou;
+                    let files = vec![edit("ext_host/mod.rs"), edit("ext_host/tests.rs")];
+                    let first = files[0].clone();
+                    s.model.items.push(tool(
+                        "t0",
+                        "Edit",
+                        "edit",
+                        wai_agent::ToolStatus::InProgress,
+                        files,
+                        None,
+                    ));
+                    s.model.on_permission(wai_agent::PermissionRequest {
+                        id: 1,
+                        session: s.id.clone(),
+                        tool_call_id: "t0".into(),
+                        title: "Edit".into(),
+                        diff: Some(first),
+                        options: Vec::new(),
+                        subagent: None,
+                    });
+                }
+                "Release notes for 0.34" => {
+                    s.model.state = if needs {
+                        TurnState::NeedsYou
+                    } else {
+                        TurnState::Working
+                    };
+                    s.model.items.push(ChatItem::User {
+                        text: "Draft the release notes for 0.34.".into(),
+                    });
+                    s.subagents_open = true;
+                    if needs {
+                        add(
+                            s,
+                            (
+                                "rn-e",
+                                "Explore",
+                                SubagentState::NeedsYou,
+                                42,
+                                1,
+                                None,
+                                Some("Run cargo test?"),
+                            ),
+                            cx,
+                        );
+                        add(
+                            s,
+                            (
+                                "rn-g",
+                                "general-purpose",
+                                running,
+                                65,
+                                5,
+                                Some("Checked 9 links"),
+                                None,
+                            ),
+                            cx,
+                        );
+                        s.model.on_permission(wai_agent::PermissionRequest {
+                            id: 3,
+                            session: s.id.clone(),
+                            tool_call_id: "c-rn-e".into(),
+                            title: "Run cargo test?".into(),
+                            diff: None,
+                            options: Vec::new(),
+                            subagent: Some("rn-e".into()),
+                        });
+                    } else {
+                        add(
+                            s,
+                            (
+                                "rn-e",
+                                "Explore",
+                                running,
+                                130,
+                                3,
+                                None,
+                                Some("Grep NEST_STEP"),
+                            ),
+                            cx,
+                        );
+                        if folded {
+                            add(
+                                s,
+                                (
+                                    "rn-1",
+                                    "Plan",
+                                    running,
+                                    500,
+                                    120,
+                                    Some("Wrote the steps"),
+                                    None,
+                                ),
+                                cx,
+                            );
+                            add(
+                                s,
+                                (
+                                    "rn-2",
+                                    "general-purpose",
+                                    running,
+                                    700,
+                                    130,
+                                    Some("Checked fixtures"),
+                                    None,
+                                ),
+                                cx,
+                            );
+                            add(
+                                s,
+                                (
+                                    "rn-3",
+                                    "Explore",
+                                    running,
+                                    900,
+                                    140,
+                                    Some("Read the notes"),
+                                    None,
+                                ),
+                                cx,
+                            );
+                        } else {
+                            add(
+                                s,
+                                (
+                                    "rn-g",
+                                    "general-purpose",
+                                    running,
+                                    65,
+                                    5,
+                                    Some("Checked 9 links"),
+                                    None,
+                                ),
+                                cx,
+                            );
+                        }
+                    }
+                    s.model.items.push(tool(
+                        "w1",
+                        "Running a tool",
+                        "other",
+                        wai_agent::ToolStatus::InProgress,
+                        Vec::new(),
+                        None,
+                    ));
+                }
+                "Notes: fixes section" => {
+                    s.model.state = TurnState::Working;
+                    s.model.items.push(tool(
+                        "w1",
+                        "wai, worktree notes-fixes",
+                        "other",
+                        wai_agent::ToolStatus::InProgress,
+                        Vec::new(),
+                        None,
+                    ));
+                }
+                "Palette fuzzy ranking" => s.model.state = TurnState::Error("Agent exited".into()),
+                "Theme import from Zed" => {
+                    s.model.state = TurnState::Working;
+                    s.model.items.push(tool(
+                        "w1",
+                        "wai, worktree theme-import",
+                        "other",
+                        wai_agent::ToolStatus::InProgress,
+                        Vec::new(),
+                        None,
+                    ));
+                    if folded {
+                        s.subagents_open = true;
+                        s.idle_open = true;
+                        add(
+                            s,
+                            (
+                                "ti-1",
+                                "Plan",
+                                running,
+                                360,
+                                200,
+                                Some("Wrote the steps"),
+                                None,
+                            ),
+                            cx,
+                        );
+                        add(
+                            s,
+                            (
+                                "ti-2",
+                                "general-purpose",
+                                running,
+                                540,
+                                300,
+                                Some("Checked fixtures"),
+                                None,
+                            ),
+                            cx,
+                        );
+                    } else {
+                        add(
+                            s,
+                            (
+                                "ti-1",
+                                "Plan",
+                                running,
+                                360,
+                                4,
+                                Some("Wrote the steps"),
+                                None,
+                            ),
+                            cx,
+                        );
+                        add(
+                            s,
+                            (
+                                "ti-2",
+                                "general-purpose",
+                                running,
+                                540,
+                                9,
+                                Some("Checked fixtures"),
+                                None,
+                            ),
+                            cx,
+                        );
+                    }
+                }
+                "Bump GPUI to 0.4" => {
+                    s.model.state = TurnState::Working;
+                    s.model.items.push(tool(
+                        "w1",
+                        "wai, worktree gpui-bump",
+                        "other",
+                        wai_agent::ToolStatus::InProgress,
+                        Vec::new(),
+                        None,
+                    ));
+                    if folded {
+                        add(
+                            s,
+                            (
+                                "bg-1",
+                                "Explore",
+                                running,
+                                300,
+                                6,
+                                Some("Read the changelog"),
+                                None,
+                            ),
+                            cx,
+                        );
+                    }
+                }
+                "Updater retries on 502" => {
+                    s.model.done = true;
+                    let files = ["update.rs", "net.rs", "retry.rs"];
+                    s.model.items = vec![ChatItem::User { text: "Go.".into() }];
+                    s.model.items.push(tool(
+                        "t5",
+                        "Edit",
+                        "edit",
+                        wai_agent::ToolStatus::Completed,
+                        files.iter().map(|f| edit(f)).collect(),
+                        None,
+                    ));
+                    s.model.items.push(ChatItem::Edits {
+                        turn: 0,
+                        files: (files.iter().enumerate())
+                            .map(|(step, path)| EditedFile {
+                                path: (*path).into(),
+                                steps: vec![step],
+                                reverted: 0,
+                                failed: None,
+                            })
+                            .collect(),
+                    });
+                }
+                "Routines: weekly digest" => {
+                    s.model.done = true;
+                    s.set_pr(
+                        Some(wai_settings::PullRequest {
+                            number: 41,
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                }
+                "Docs for API 1.25" => {
+                    s.set_pr(
+                        Some(wai_settings::PullRequest {
+                            number: 44,
+                            until_checks: true,
+                            ..Default::default()
+                        }),
+                        cx,
+                    );
+                    s.set_lifecycle(
+                        Lifecycle::Snoozed {
+                            until: tomorrow,
+                            at: lifecycle::unix_now(),
+                        },
+                        cx,
+                    );
+                }
+                "Remote QR pairing" => s.set_lifecycle(Lifecycle::Done, cx),
+                _ => {}
+            }
+            s.sync_all(cx);
+            cx.notify();
+        });
+    }
+    window
+        .update(cx, |_, window, cx| {
+            let shown = sessions[usize::from(!needs)].clone();
             workspace.update(cx, |w, cx| w.show(shown, false, window, cx))
         })
         .ok();

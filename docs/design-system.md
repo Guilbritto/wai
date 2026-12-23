@@ -271,4 +271,4 @@ The idle fold row: when two or more subagents have had no event for 60 s (`IDLE_
 The child chip: the right side of a session row that has subagent rows (`("open-chip", ix)`): a 6 px dot for the most urgent hidden child (`brasa` for NeedsYou, `ceu` for Running, none when all are idle), "+<N>" while the rows are hidden, and the chevron (right hidden, down shown), 11 px `nevoa`, before the time. The rows start hidden and the choice lasts until wai quits.
 
 Used by: the sidebar's Open tab only.
-- Capture trigger: `WAI_SHOT_SUBAGENTS=running|folded|needs` with `WAI_SHOT_THEME=light|dark`.
+- Capture trigger: `WAI_SHOT_SUBAGENTS=running|folded|needs` with the settings' `[theme] mode` (light or dark) in a throwaway `HOME`.
