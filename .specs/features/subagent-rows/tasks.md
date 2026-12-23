@@ -344,28 +344,28 @@ Proof: run wai | sidebar::tests::r15_child_row_tooltips ... ok
 Proof: run wai | chat::model::tests::r15_rows_leave_when_the_subagent_ends ... ok
 
 **C11** - A row leaves when the agent exits (SR-08, AC 8)
-Proof: run wai | sidebar::tests::r15_agent_exit_removes_the_rows ... ok
+Proof: run wai | sidebar::tests::r15_rows::r15_agent_exit_removes_the_rows ... ok
 
 **C12** - Rows follow announcement order, active first (SR-09, AC 9)
-Proof: run wai | sidebar::tests::r15_rows_follow_announcement_order_active_first ... ok
+Proof: run wai | sidebar::tests::r15_rows::r15_rows_follow_announcement_order_active_first ... ok
 
 **C13** - A Done or Snoozed session, or one whose agent exited, shows no rows (SR-10, AC 10)
-Proof: run wai | sidebar::tests::r15_no_rows_for_done_snoozed_or_exited ... ok
+Proof: run wai | sidebar::tests::r15_rows::r15_no_rows_for_done_snoozed_or_exited ... ok
 
 **C14** - The section count excludes subagent rows (SR-11, AC 11)
-Proof: run wai | sidebar::tests::r15_section_count_ignores_subagent_rows ... ok
+Proof: run wai | sidebar::tests::r15_rows::r15_section_count_ignores_subagent_rows ... ok
 
 **C15** - A Running subagent with no event for 60 s is idle (SR-12, AC 1)
 Proof: run wai | chat::model::tests::r15_idle_after_60s_without_events ... ok
 
 **C16** - Two or more idle subagents fold into one row after the active ones (SR-13, AC 2)
-Proof: run wai | sidebar::tests::r15_two_idle_fold_into_one_row ... ok
+Proof: run wai | sidebar::tests::r15_rows::r15_two_idle_fold_into_one_row ... ok
 
 **C17** - The fold is drawn as in `captures/r15-folded-light.png` (SR-13, AC 2)
 Proof: browser captures/r15-folded-light.running.png
 
 **C18** - A lone idle subagent is its own row (SR-14, AC 3)
-Proof: run wai | sidebar::tests::r15_lone_idle_stays_a_row ... ok
+Proof: run wai | sidebar::tests::r15_rows::r15_lone_idle_stays_a_row ... ok
 
 **C19** - The fold click toggles, is labelled "Show/Hide <N> idle subagents" and is remembered until wai quits (SR-15, AC 4)
 Proof: run wai | sidebar::tests::r15_fold_click_toggles_and_is_remembered ... ok
@@ -386,7 +386,7 @@ Proof: run wai | sidebar::tests::r15_parent_chip_shows_chevron_and_count ... ok
 Proof: run wai | sidebar::tests::r15_rows_start_hidden_and_chevron_toggles ... ok
 
 **C25** - A dot before "+N" shows the most urgent child, none when all idle (SR-20, AC 3)
-Proof: run wai | sidebar::tests::r15_chip_dot_shows_the_most_urgent_child ... ok
+Proof: run wai | sidebar::tests::r15_rows::r15_chip_dot_shows_the_most_urgent_child ... ok
 
 **C26** - A NeedsYou subagent adds no row to Needs You (SR-21, AC 4)
 Proof: run wai | sidebar::tests::r15_needs_you_subagent_adds_no_needs_you_row ... ok
@@ -413,10 +413,10 @@ Proof: run wai | sidebar::tests::r15_context_menu_has_open_and_session ... ok
 Proof: run wai | sidebar::tests::r15_subtitle_has_no_subagent_extra ... ok
 
 **C34** - Nested R-06 sessions draw first, subagent rows after (SR-28, AC 1)
-Proof: run wai | sidebar::tests::r15_nested_sessions_draw_before_subagent_rows ... ok
+Proof: run wai | sidebar::tests::r15_rows::r15_nested_sessions_draw_before_subagent_rows ... ok
 
 **C35** - Nested sessions stay visible and "+N" counts subagents only (SR-29, AC 2)
-Proof: run wai | sidebar::tests::r15_nested_stay_visible_and_count_counts_subagents_only ... ok
+Proof: run wai | sidebar::tests::r15_rows::r15_nested_stay_visible_and_count_counts_subagents_only ... ok
 
 **C36** - The "Started by" tooltip stays on nested sessions (SR-30, AC 3)
 Proof: run wai | sidebar::tests::r15_started_by_tooltip_stays ... ok
