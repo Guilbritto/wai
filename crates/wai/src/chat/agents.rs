@@ -526,4 +526,41 @@ mod tests {
         (sub.ended, sub.used) = (Some(started + Duration::from_secs(32)), None);
         assert_eq!(sub_stat(&sub), "done in 32s");
     }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_open_drawer_on_a_subagent_by_id(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::tests::{fake_settings, open, start_now};
+        use wai_agent::{SessionEvent, SubagentPatch};
+
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_now(&workspace, cx);
+        session.update(cx, |s, cx| {
+            for id in ["a", "b"] {
+                s.handle_event(
+                    &SessionEvent::Subagent(SubagentPatch {
+                        id: id.into(),
+                        title: Some(id.into()),
+                        state: Some(SubagentState::Running),
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            }
+        });
+        let drawer =
+            |cx: &mut gpui::VisualTestContext| session.read_with(cx, |s, _| s.drawer.clone());
+        assert_eq!(drawer(cx), None);
+        session.update(cx, |s, cx| s.open_drawer(Some("b".into()), cx));
+        assert_eq!(drawer(cx).as_deref(), Some("b"));
+        session.update(cx, |s, cx| s.open_drawer(Some("a".into()), cx));
+        assert_eq!(
+            drawer(cx).as_deref(),
+            Some("a"),
+            "moves to the other subagent"
+        );
+        session.update(cx, |s, cx| s.open_drawer(None, cx));
+        assert_eq!(drawer(cx), None);
+    }
 }

@@ -242,9 +242,9 @@ T10 → T11
 
 **Done when**:
 
-- [ ] `open_drawer` reachable with a subagent id from the workspace; a session already on screen needs only the drawer
-- [ ] Tests pass: `chat::agents::tests::r15_open_drawer_on_a_subagent_by_id` (1 new)
-- [ ] Gate passes (the full `Run wai` line), `**Build**` line passes
+- [x] `open_drawer` reachable with a subagent id from the workspace; a session already on screen needs only the drawer
+- [x] Tests pass: `chat::agents::tests::r15_open_drawer_on_a_subagent_by_id` (1 new)
+- [x] Gate passes (the full `Run wai` line), `**Build**` line passes
 
 **Tests**: unit and integration, `chat::agents::tests`
 **Gate**: full
@@ -443,7 +443,7 @@ Proof: `grep -q "### Subagent row" docs/design-system.md && grep -q "idle fold r
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none yet
-**Dispatched:** batch 1 (Phases 1+2, T1-T7) at 90a5fac, 2026-12-23
+**Dispatched:** batch 1 (Phases 1+2, T1-T7) at 90a5fac, returned e4aef74; batch 2 (Phases 3+4, T8-T11) at e4aef74, 2026-12-23
 **Walked:** not yet
 
 ---
