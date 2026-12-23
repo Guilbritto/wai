@@ -1,6 +1,6 @@
 # subagent-rows proofs
 
-**HEAD**: 99be10d
+**HEAD**: 08a27f8
 **Tree**: clean
 **Shell**: /bin/sh
 **Result**: 37 pass, 6 fail
@@ -8,11 +8,11 @@
 | Check | Proof | Result |
 | --- | --- | --- |
 | C1 | `run wai / sidebar::tests::r15_running_subagents_get_child_rows ... ok` | pass |
-| C2 | `browser captures/r15-running-light.running.png` | **not judged** (screens.md) |
+| C2 | `browser captures/r15-running-light.running.png` | **diverges** (screens.md) |
 | C3 | `run wai / sidebar::tests::r15_child_rows_step_in_with_a_line ... ok` | pass |
 | C4 | `run wai / sidebar::tests::r15_child_row_is_one_24pt_line ... ok` | pass |
 | C5 | `run wai / sidebar::tests::r15_running_glyph_spins_and_needs_you_shows_the_hand ... ok` | pass |
-| C6 | `browser captures/r15-needs-light.running.png` | **not judged** (screens.md) |
+| C6 | `browser captures/r15-needs-light.running.png` | **diverges** (screens.md) |
 | C7 | `run wai / chat::model::tests::r15_detail_prefers_tool_then_words_then_kind ... ok` | pass |
 | C8 | `run wai / sidebar::tests::r15_age_counts_from_start_and_refreshes_every_30s ... ok` | pass |
 | C9 | `run wai / sidebar::tests::r15_child_row_tooltips ... ok` | pass |
@@ -23,18 +23,18 @@
 | C14 | `run wai / sidebar::tests::r15_rows::r15_section_count_ignores_subagent_rows ... ok` | pass |
 | C15 | `run wai / chat::model::tests::r15_idle_after_60s_without_events ... ok` | pass |
 | C16 | `run wai / sidebar::tests::r15_rows::r15_two_idle_fold_into_one_row ... ok` | pass |
-| C17 | `browser captures/r15-folded-light.running.png` | **not judged** (screens.md) |
+| C17 | `browser captures/r15-folded-light.running.png` | **diverges** (screens.md) |
 | C18 | `run wai / sidebar::tests::r15_rows::r15_lone_idle_stays_a_row ... ok` | pass |
 | C19 | `run wai / sidebar::tests::r15_fold_click_toggles_and_is_remembered ... ok` | pass |
 | C20 | `run wai / sidebar::tests::r15_fold_row_look ... ok` | pass |
-| C21 | `browser captures/r15-folded-dark.running.png` | **not judged** (screens.md) |
+| C21 | `browser captures/r15-folded-dark.running.png` | **diverges** (screens.md) |
 | C22 | `run wai / chat::model::tests::r15_idle_subagent_with_an_event_returns_to_active ... ok` | pass |
 | C23 | `run wai / sidebar::tests::r15_parent_chip_shows_chevron_and_count ... ok` | pass |
 | C24 | `run wai / sidebar::tests::r15_rows_start_hidden_and_chevron_toggles ... ok` | pass |
 | C25 | `run wai / sidebar::tests::r15_rows::r15_chip_dot_shows_the_most_urgent_child ... ok` | pass |
 | C26 | `run wai / sidebar::tests::r15_needs_you_subagent_adds_no_needs_you_row ... ok` | pass |
-| C27 | `browser captures/r15-running-dark.running.png` | **not judged** (screens.md) |
-| C28 | `browser captures/r15-needs-dark.running.png` | **not judged** (screens.md) |
+| C27 | `browser captures/r15-running-dark.running.png` | **diverges** (screens.md) |
+| C28 | `browser captures/r15-needs-dark.running.png` | **diverges** (screens.md) |
 | C29 | `run wai / sidebar::tests::r15_hidden_rows_are_not_built ... ok` | pass |
 | C30 | `run wai / sidebar::tests::r15_click_enter_space_open_the_subagent ... ok` | pass |
 | C31 | `run wai / sidebar::tests::r15_session_on_screen_only_opens_the_drawer ... ok` | pass |
@@ -56,20 +56,20 @@
 `Run wai` - exit 0
 
 ```
-test sidebar::tests::r15_session_on_screen_only_opens_the_drawer ... ok
+test sidebar::tests::r15_the_timer_alone_folds_a_silent_subagent ... ok
 test workspace::tests::r15_a_chunk_does_not_rebuild_the_sidebar ... ok
 test workspace::tests::r15_structure_changes_rebuild_once ... ok
 
-test result: ok. 38 passed; 0 failed; 0 ignored; 0 measured; 1636 filtered out; finished in 5.70s
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 1636 filtered out; finished in 6.07s
 
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.22s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.35s
    Compiling wai v0.6.2 (/Users/guilherme.brito/Project/Guilherme/wai/.claude/worktrees/subagent-rows/crates/wai)
 warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
   |
   = note: `#[warn(linker_messages)]` on by default
 
 warning: `wai` (bin "wai" test) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.36s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.52s
      Running unittests src/main.rs (target/debug/deps/wai-df4d78ed9da2bb58)
 ```
 

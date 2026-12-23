@@ -258,6 +258,7 @@ A session's sidebar row only counts its live subagents ("Finished · 3 subagents
 | `r15-*`: the left rail's Routines and Familiar entries, and the bottom bar's `MCP 4`, `Remote on`, `Week 38%` | Those come from extensions; the picture shows the build's own rail and bar | y - AD-022, 2026-12-20 user: "3. isso é irelevante, esses dados vem com uma extensão." |
 
 | Orca folds R-06 lineage children and subagent children under one disclosure and one `+N`, closed by default (`activity/WorktreeCardAgents.tsx:279`) | Only subagent rows fold; R-06 nested sessions stay always visible and `+N` counts subagents (SR-18, SR-29) | y - user, 2026-12-23, asked the conflict: "Só subagentes dobram (Recomendado)"; Orca's answer conflicts with AD-020 (the R-06 capture binds the nested rows) and R-06's AT-33, so the recommended option stands; adopting Orca here would change shipped R-06 behaviour |
+| `r15-needs-*`: Needs You counts 2 (Release notes, Palette fuzzy ranking) | Needs You counts 3: the nested session "Notes: fixes section" counts too, and the rail badge follows | y - AD-020, user, 2026-12-23, asked the conflict: "Manter 3, regra do R-06 (Recomendado)"; R-06 counts nested rows (`r06_counts_include_nested_rows`) |
 
 ## Sources
 
