@@ -138,10 +138,10 @@ T10 → T11
 
 **Done when**:
 
-- [ ] `SubagentsChanged` calls `cx.notify`; `ItemsChanged` still does not
-- [ ] Tests feed events through the handler the app calls (L-019) and count notifications
-- [ ] Tests pass: `workspace::tests::r15_a_chunk_does_not_rebuild_the_sidebar`, `workspace::tests::r15_structure_changes_rebuild_once` (2 new)
-- [ ] Gate passes (the full `Run wai` line), `**Build**` line passes
+- [x] `SubagentsChanged` calls `cx.notify`; `ItemsChanged` still does not
+- [x] Tests feed events through the handler the app calls (L-019) and count notifications
+- [x] Tests pass: `workspace::tests::r15_a_chunk_does_not_rebuild_the_sidebar`, `workspace::tests::r15_structure_changes_rebuild_once` (2 new)
+- [x] Gate passes (the full `Run wai` line), `**Build**` line passes
 
 **Tests**: unit and integration, `workspace::tests`
 **Gate**: full

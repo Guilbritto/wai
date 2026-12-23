@@ -1792,6 +1792,8 @@ impl Workspace {
                     return cx.notify();
                 }
                 ChatEvent::ItemsChanged(ix) => return this.feed_session(session, *ix, cx),
+                // The sidebar's subagent rows follow; a text or tool chunk never gets here.
+                ChatEvent::SubagentsChanged => return cx.notify(),
                 ChatEvent::PrChanged => {
                     let s = session.read(cx);
                     let (id, now) = (session.entity_id(), s.pr.as_ref().map(crate::pr::ext_json));
@@ -13603,5 +13605,90 @@ pub(crate) mod tests {
                 .all(|n| repo.join(".worktrees").join(n).exists())
         );
         assert!(label("toast-words", cx).is_none());
+    }
+
+    /// R-15: the workspace's notifications while `events` feed `session`, after a first pass
+    /// that lets the session settle.
+    fn notifies(
+        workspace: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> std::rc::Rc<std::cell::Cell<usize>> {
+        idle(cx);
+        let count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = count.clone();
+        cx.update(|_, cx| {
+            cx.observe(workspace, move |_, _| seen.set(seen.get() + 1))
+                .detach()
+        });
+        count
+    }
+
+    fn subagent(id: &str, title: &str, state: wai_agent::SubagentState) -> SessionEvent {
+        SessionEvent::Subagent(wai_agent::SubagentPatch {
+            id: id.into(),
+            title: Some(title.into()),
+            state: Some(state),
+            ..Default::default()
+        })
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_a_chunk_does_not_rebuild_the_sidebar(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_now(&workspace, cx);
+        session.update(cx, |s, cx| {
+            s.handle_event(&subagent("a", "A", wai_agent::SubagentState::Running), cx)
+        });
+        let count = notifies(&workspace, cx);
+        session.update(cx, |s, cx| {
+            for i in 0..50 {
+                let said = SessionEvent::SubagentSaid {
+                    id: "a".into(),
+                    thought: i % 2 == 0,
+                    text: format!("word {i}"),
+                };
+                s.handle_event(&said, cx);
+            }
+            let call = wai_agent::ToolCallView {
+                id: "t".into(),
+                title: "Grep x".into(),
+                kind: "search".into(),
+                status: wai_agent::ToolStatus::InProgress,
+                content: vec![],
+                locations: vec![],
+                subagent: Some("a".into()),
+            };
+            s.handle_event(&SessionEvent::ToolCall(call), cx);
+        });
+        idle(cx);
+        assert_eq!(count.get(), 0);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_structure_changes_rebuild_once(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::{Done, Running};
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_now(&workspace, cx);
+        let count = notifies(&workspace, cx);
+        let send = |ev: SessionEvent, cx: &mut VisualTestContext| {
+            session.update(cx, |s, cx| s.handle_event(&ev, cx));
+            idle(cx);
+        };
+        send(subagent("a", "A", Running), cx);
+        assert_eq!(count.get(), 1, "added");
+        send(subagent("a", "Renamed", Running), cx);
+        assert_eq!(count.get(), 2, "renamed");
+        send(subagent("b", "B", Running), cx);
+        assert_eq!(count.get(), 3, "a second one added");
+        cx.executor().advance_clock(Duration::from_secs(60));
+        idle(cx);
+        // Both went idle: each timer sends its own event.
+        assert_eq!(count.get(), 5, "idle");
+        send(subagent("a", "Renamed", Done), cx);
+        assert_eq!(count.get(), 6, "state changed");
     }
 }
