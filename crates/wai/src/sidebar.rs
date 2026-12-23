@@ -7015,6 +7015,28 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[gpui_kit::test]
+    fn r15_needs_you_subagent_adds_no_needs_you_row(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::NeedsYou;
+        let (_w, session, cx) = with_subagents(&[("a", NeedsYou)], cx);
+        session.update(cx, |s, cx| {
+            s.model.on_permission(request("Edit", true, Some("a")));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(section_of(0, cx), "sec-needs");
+        assert_eq!(label("sec-needs", cx).as_deref(), Some("Needs You 1"));
+        assert!(label(("open-detail", super::AGAIN), cx).is_none());
+        assert!(bounds_of(open_row(super::AGAIN), cx).is_none());
+        let row = row_words(0, cx);
+        assert!(row.starts_with("A wants to edit "), "{row:?}");
+        assert_eq!(
+            label(("sub-glyph", 0usize), cx).as_deref(),
+            Some("Needs you")
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
     fn r15_fold_click_toggles_and_is_remembered(cx: &mut TestAppContext) {
         use wai_agent::SubagentState::Running;
         let (workspace, session, cx) =

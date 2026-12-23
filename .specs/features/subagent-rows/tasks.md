@@ -222,9 +222,9 @@ T10 → T11
 
 **Done when**:
 
-- [ ] A NeedsYou subagent adds no Needs You row, the parent's subtitle still leads with the request
-- [ ] Tests pass: `sidebar::tests::r15_needs_you_subagent_adds_no_needs_you_row` (1 new)
-- [ ] Gate passes (the full `Run wai` line), `**Build**` line passes
+- [x] A NeedsYou subagent adds no Needs You row, the parent's subtitle still leads with the request
+- [x] Tests pass: `sidebar::tests::r15_needs_you_subagent_adds_no_needs_you_row` (1 new)
+- [x] Gate passes (the full `Run wai` line), `**Build**` line passes
 
 **Tests**: unit and integration, `sidebar::tests`
 **Gate**: full
