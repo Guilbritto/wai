@@ -14,6 +14,7 @@ use gpui_kit::*;
 use wai_agent::{
     AgentError, AgentHandle, ConfigCategory, ConfigValue, FileDiff, Location, ModeInfo,
     PermissionChoice, PermissionRequest, QuestionRequest, SessionEvent, SessionStarted, StopReason,
+    SubagentState,
 };
 use wai_settings::{Processing, ReviewComment};
 
@@ -21,7 +22,7 @@ use super::edits::open_line;
 use super::input::{Message, joined};
 use super::mentions::Mentions;
 use super::model::{
-    ChatItem, ChatModel, NoticeKind, PrepStep, ScriptAsk, ScriptChoice, TurnState,
+    ChatItem, ChatModel, IDLE_AFTER, NoticeKind, PrepStep, ScriptAsk, ScriptChoice, TurnState,
     UNSUPPORTED_QUESTION,
 };
 use super::permission::DiffView;
@@ -96,6 +97,9 @@ pub enum ChatEvent {
     /// Transcript item `ix` is new or changed. The transcript is `model.items`, then the cards
     /// in `model.waiting`.
     ItemsChanged(usize),
+    /// R-15: a subagent was added, removed, renamed, changed state or went idle: the sidebar's
+    /// rows for this session change. A text or tool chunk is not one.
+    SubagentsChanged,
     /// Permission request `id` waits for an answer.
     PermissionAsked(u64),
     /// Permission request `id` closed: `option` is the chosen option's id, `None` when the
@@ -301,6 +305,15 @@ pub struct ChatSession {
     pub opened_by: Option<String>,
     /// An agent asked for Done: it comes when the turn ends. Not saved.
     pub(crate) settle_at_end: bool,
+    /// R-15: the sidebar shows this session's subagent rows, and its idle ones under the fold.
+    /// Neither is saved.
+    #[allow(dead_code)] // the sidebar rows (T4, T6) read them
+    pub(crate) subagents_open: bool,
+    #[allow(dead_code)] // the sidebar rows (T4, T6) read them
+    pub(crate) idle_open: bool,
+    /// One timer per Running subagent, by id, with the `last_event` it waits out: it sends
+    /// `SubagentsChanged` once the subagent has been silent for `IDLE_AFTER`.
+    sub_timers: HashMap<String, (Instant, Task<()>)>,
     /// The session's repository, once its folder is known to be in one.
     pub(crate) source_control: Option<Entity<crate::source_control::SourceControl>>,
     pub(super) _subscriptions: Vec<Subscription>,
@@ -424,6 +437,9 @@ impl ChatSession {
             pr: None,
             opened_by: None,
             settle_at_end: false,
+            subagents_open: false,
+            idle_open: false,
+            sub_timers: HashMap::new(),
             source_control: None,
             _subscriptions: subscriptions,
         };
@@ -1252,7 +1268,12 @@ impl ChatSession {
         let (state, title) = (self.model.state.clone(), self.model.title.clone());
         let rows = (self.model.items.len(), self.model.waiting.len());
         let rev = self.model.lifecycle_rev;
+        let subagents = self.subagent_rows();
         let result = f(&mut self.model);
+        if self.subagent_rows() != subagents {
+            cx.emit(ChatEvent::SubagentsChanged);
+        }
+        self.sync_idle_timers(cx);
         // New rows, and the waiting cards after them, which move as rows join.
         let (items, waiting) = (self.model.items.len(), self.model.waiting.len());
         if (items, waiting) != rows {
@@ -1279,6 +1300,35 @@ impl ChatSession {
             cx.emit(ChatEvent::TitleChanged);
         }
         result
+    }
+
+    /// What a sidebar row shows of each subagent that changes its structure.
+    fn subagent_rows(&self) -> Vec<(String, String, SubagentState)> {
+        let all = self.model.subagents.iter();
+        all.map(|s| (s.id.clone(), s.title.clone(), s.state))
+            .collect()
+    }
+
+    /// Keeps one timer per Running subagent, armed for its last event; an event arms it again.
+    fn sync_idle_timers(&mut self, cx: &mut Context<Self>) {
+        let running: Vec<(String, Instant)> = (self.model.subagents.iter())
+            .filter(|s| s.state == SubagentState::Running)
+            .map(|s| (s.id.clone(), s.last_event))
+            .collect();
+        self.sub_timers
+            .retain(|id, _| running.iter().any(|(r, _)| r == id));
+        for (id, at) in running {
+            if matches!(self.sub_timers.get(&id), Some((armed, _)) if *armed == at) {
+                continue;
+            }
+            let wait = IDLE_AFTER.saturating_sub(at.elapsed());
+            let timer = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |_, cx| cx.emit(ChatEvent::SubagentsChanged))
+                    .ok();
+            });
+            self.sub_timers.insert(id, (at, timer));
+        }
     }
 
     pub fn set_lifecycle(&mut self, l: Lifecycle, cx: &mut Context<Self>) {
@@ -2570,6 +2620,130 @@ mod tests {
             thought: false,
             text: text.into(),
         }
+    }
+
+    /// R-15: counts the `SubagentsChanged` events a session sends.
+    fn subagent_changes(
+        session: &Entity<ChatSession>,
+        cx: &mut VisualTestContext,
+    ) -> Rc<std::cell::Cell<usize>> {
+        let count = Rc::new(std::cell::Cell::new(0));
+        let seen = count.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(session, move |_, event: &ChatEvent, _| {
+                if matches!(event, ChatEvent::SubagentsChanged) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+            .detach()
+        });
+        count
+    }
+
+    fn patch(id: &str, state: SubagentState) -> SessionEvent {
+        SessionEvent::Subagent(SubagentPatch {
+            id: id.into(),
+            title: Some(id.into()),
+            state: Some(state),
+            ..Default::default()
+        })
+    }
+
+    fn advance(secs: u64, cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(Duration::from_secs(secs));
+        cx.run_until_parked();
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_open_flags_start_hidden(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        let flags = |cx: &mut VisualTestContext| {
+            session.read_with(cx, |s, _| (s.subagents_open, s.idle_open))
+        };
+        assert_eq!(flags(cx), (false, false));
+        session.update(cx, |s, cx| {
+            s.handle_event(&patch("a", SubagentState::Running), cx)
+        });
+        assert_eq!(flags(cx), (false, false), "a new subagent opens nothing");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_one_timer_per_running_subagent(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        let changes = subagent_changes(&session, cx);
+        let timers = |cx: &mut VisualTestContext| session.read_with(cx, |s, _| s.sub_timers.len());
+        session.update(cx, |s, cx| {
+            for (id, state) in [
+                ("a", SubagentState::Running),
+                ("b", SubagentState::Running),
+                ("c", SubagentState::NeedsYou),
+                ("d", SubagentState::Done),
+            ] {
+                s.handle_event(&patch(id, state), cx);
+            }
+        });
+        assert_eq!(timers(cx), 2, "Running only");
+        session.update(cx, |s, cx| {
+            let words = SessionEvent::SubagentSaid {
+                id: "a".into(),
+                thought: false,
+                text: "words".into(),
+            };
+            s.handle_event(&words, cx)
+        });
+        assert_eq!(timers(cx), 2, "an event re-arms, it adds none");
+        session.update(cx, |s, cx| {
+            s.handle_event(&patch("a", SubagentState::Done), cx)
+        });
+        assert_eq!(timers(cx), 1, "ended: dropped");
+
+        // No polling: b goes idle once, and nothing wakes after that.
+        let before = changes.get();
+        advance(60, cx);
+        assert_eq!(changes.get(), before + 1);
+        advance(3_600, cx);
+        assert_eq!(changes.get(), before + 1);
+
+        session.update(cx, |s, cx| s.handle_agent_exited("gone", cx));
+        assert_eq!(timers(cx), 0, "the agent exited");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_idle_transition_sends_one_event(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_session(&workspace, cx);
+        let changes = subagent_changes(&session, cx);
+        let base = |cx: &mut VisualTestContext| {
+            session.update(cx, |s, cx| {
+                s.handle_event(&patch("c", SubagentState::Running), cx)
+            });
+            changes.get()
+        };
+        let announced = base(cx);
+        assert_eq!(announced, 1, "added: one event");
+        advance(59, cx);
+        assert_eq!(changes.get(), announced, "not idle yet");
+        advance(1, cx);
+        assert_eq!(changes.get(), announced + 1, "idle: one event");
+        advance(600, cx);
+        assert_eq!(changes.get(), announced + 1, "and only one");
+
+        // Words and a tool chunk are no structure change; they wake it from idle, and 60 s of
+        // silence after them is one more event.
+        session.update(cx, |s, cx| s.handle_event(&said("hi"), cx));
+        assert_eq!(changes.get(), announced + 1, "a chunk sends none");
+        advance(59, cx);
+        assert_eq!(changes.get(), announced + 1);
+        advance(1, cx);
+        assert_eq!(changes.get(), announced + 2, "idle again");
     }
 
     #[gpui_kit::test]

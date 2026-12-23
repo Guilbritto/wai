@@ -308,7 +308,6 @@ pub struct Subagent {
 }
 
 /// A Running subagent with no event for this long is idle (R-15 SR-12).
-#[allow(dead_code)] // the idle timers (T2) read it
 pub const IDLE_AFTER: Duration = Duration::from_secs(60);
 
 impl Subagent {

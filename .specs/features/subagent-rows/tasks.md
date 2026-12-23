@@ -117,10 +117,10 @@ T10 → T11
 
 **Done when**:
 
-- [ ] Two per-session flags, both false at start; a timer per Running subagent, dropped when it ends or the agent exits
-- [ ] `SubagentsChanged` sent on add, remove, rename, state change and idle transition only
-- [ ] Tests pass: `chat::view::tests::r15_one_timer_per_running_subagent`, `chat::view::tests::r15_idle_transition_sends_one_event`, `chat::view::tests::r15_open_flags_start_hidden` (3 new)
-- [ ] Gate passes (the full `Run wai` line), `**Build**` line passes
+- [x] Two per-session flags, both false at start; a timer per Running subagent, dropped when it ends or the agent exits
+- [x] `SubagentsChanged` sent on add, remove, rename, state change and idle transition only
+- [x] Tests pass: `chat::view::tests::r15_one_timer_per_running_subagent`, `chat::view::tests::r15_idle_transition_sends_one_event`, `chat::view::tests::r15_open_flags_start_hidden` (3 new)
+- [x] Gate passes (the full `Run wai` line), `**Build**` line passes
 
 **Tests**: unit and integration, `chat::view::tests`
 **Gate**: full
