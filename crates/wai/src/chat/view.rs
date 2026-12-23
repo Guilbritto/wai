@@ -2689,6 +2689,7 @@ mod tests {
     }
 
     /// R-15: counts the `SubagentsChanged` events a session sends.
+    #[cfg(unix)]
     fn subagent_changes(
         session: &Entity<ChatSession>,
         cx: &mut VisualTestContext,
@@ -2706,6 +2707,7 @@ mod tests {
         count
     }
 
+    #[cfg(unix)]
     fn patch(id: &str, state: SubagentState) -> SessionEvent {
         SessionEvent::Subagent(SubagentPatch {
             id: id.into(),
@@ -2715,6 +2717,7 @@ mod tests {
         })
     }
 
+    #[cfg(unix)]
     fn advance(secs: u64, cx: &mut VisualTestContext) {
         cx.executor().advance_clock(Duration::from_secs(secs));
         cx.run_until_parked();

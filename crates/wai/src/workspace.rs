@@ -13615,6 +13615,7 @@ pub(crate) mod tests {
 
     /// R-15: how many times the sidebar planned its rows, after a first pass that lets the
     /// session settle. The count is of this test's thread.
+    #[cfg(unix)]
     fn plans(cx: &mut VisualTestContext) -> usize {
         idle(cx);
         crate::sidebar::LINE_PLANS.with(|n| n.get())
