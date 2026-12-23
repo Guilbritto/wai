@@ -427,6 +427,27 @@ pub(crate) const SUB_KEYS: usize = 1000;
 /// How often a subagent row's age refreshes.
 const AGE_EVERY: Duration = Duration::from_secs(30);
 
+/// How faint an idle subagent's glyph is.
+const IDLE_GLYPH_OPACITY: f32 = 0.6;
+
+/// The geometry of a subagent row under `parent`: one step in, its rails those of the parent's
+/// own (its level's line over once the parent is the last of its siblings) and one of its own.
+fn child_geometry(key: usize, parent: &NestedRow, last: bool) -> NestedRow {
+    let mut rails = parent.rails.clone();
+    if let Some(own) = rails.last_mut().filter(|own| **own == Rail::End) {
+        *own = Rail::Gap;
+    }
+    rails.push(if last { Rail::End } else { Rail::Line });
+    NestedRow {
+        ix: key,
+        depth: parent.depth + 1,
+        rails,
+        stem: false,
+        opener: Some(parent.ix),
+        again: false,
+    }
+}
+
 /// A subagent's age on its row: the time since it started, as a running clock.
 pub(crate) fn sub_age(started: Instant, now: Instant) -> String {
     clock_age(now.saturating_duration_since(started))
@@ -694,7 +715,6 @@ pub(crate) fn child_rows(m: &ChatModel, now: Instant, show_idle: bool) -> Vec<Ch
 }
 
 /// How many subagents the parent's chip counts (`+N`): every live one, idle or not.
-#[allow(dead_code)] // the child chip (T6) draws it
 pub(crate) fn child_count(m: &ChatModel) -> usize {
     match m.lifecycle {
         Lifecycle::Active => m.subagents.iter().filter(|a| a.live()).count(),
@@ -704,7 +724,6 @@ pub(crate) fn child_count(m: &ChatModel) -> usize {
 
 /// The chip's dot while the rows are hidden: the most urgent child, NeedsYou then Running; none
 /// when every child is idle.
-#[allow(dead_code)] // the child chip (T6) draws it
 pub(crate) fn chip_dot(m: &ChatModel, now: Instant) -> Option<SubagentState> {
     let live = || m.subagents.iter().filter(|a| a.live());
     match () {
@@ -2437,10 +2456,153 @@ impl Workspace {
                     let session = &self.sessions[parent.ix];
                     out.extend(self.subagent_row(key, &parent, last, session, &id, grouped, cx));
                 }
-                Entry::Child(_, Child::Fold(_), _) => {}
+                Entry::Child(parent, Child::Fold(n), last) => {
+                    let k = seen.entry(parent.ix).or_default();
+                    let key = parent.ix * SUB_KEYS + *k;
+                    *k += 1;
+                    let session = &self.sessions[parent.ix];
+                    out.push(self.fold_row(key, &parent, last, n, session, grouped, cx));
+                }
             }
         }
         out
+    }
+
+    /// The row that folds a session's idle subagents: a dim ring, "<N> idle" and a chevron; a click
+    /// shows or hides the idle rows, and the session remembers it.
+    #[allow(clippy::too_many_arguments)]
+    fn fold_row(
+        &self,
+        key: usize,
+        parent: &NestedRow,
+        last: bool,
+        n: usize,
+        session: &Entity<ChatSession>,
+        grouped: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let open = session.read(cx).idle_open;
+        let row = child_geometry(key, parent, last);
+        let lines = lines_of(&SUBAGENT_LINES, key, &row, cx);
+        let name = format!("{} {n} idle subagents", if open { "Hide" } else { "Show" });
+        let chevron = match open {
+            true => IconName::ChevronDown,
+            false => IconName::ChevronRight,
+        };
+        let session = session.clone();
+        aurora::tab(false, cx)
+            .id(("sub-fold", key))
+            .relative()
+            .h(px(SUB_ROW_HEIGHT))
+            .px(px(8.))
+            .pl(px(8. + NEST_STEP * row.depth as f32))
+            .ml(px(if grouped { 16. } else { 0. }))
+            .gap(px(8.))
+            .rounded(px(8.))
+            .text_size(fonts::ui(cx, 12.))
+            .children(lines)
+            .child(
+                ring_glyph(cx)
+                    .opacity(IDLE_GLYPH_OPACITY)
+                    .id(("sub-fold-glyph", key))
+                    .test_support(),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(aurora::nevoa(cx))
+                    .child(format!("{n} idle")),
+            )
+            .child(
+                div()
+                    .id(("sub-fold-chevron", key))
+                    .flex_none()
+                    .child(
+                        Icon::new(chevron)
+                            .size(px(12.))
+                            .text_color(aurora::nevoa(cx)),
+                    )
+                    .test_support(),
+            )
+            .aria_label(name)
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                session.update(cx, |s, _| s.idle_open = !s.idle_open);
+                cx.notify();
+            }))
+            .test_support()
+            .into_any_element()
+    }
+
+    /// The chip at the right of a session row that has subagent rows: a dot for the most urgent
+    /// one and "+N" while they are hidden, then the chevron that shows or hides them.
+    fn child_chip(
+        &self,
+        session: &Entity<ChatSession>,
+        ix: usize,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let s = session.read(cx);
+        let n = child_count(&s.model);
+        if n == 0 {
+            return None;
+        }
+        let open = s.subagents_open;
+        let dot = chip_dot(&s.model, Instant::now()).filter(|_| !open);
+        let dot = dot.map(|state| {
+            let (name, color) = match state {
+                SubagentState::NeedsYou => ("Needs you", aurora::brasa(cx)),
+                _ => ("Running", aurora::ceu(cx)),
+            };
+            div()
+                .id(("open-dot", ix))
+                .flex_none()
+                .size(px(6.))
+                .rounded_full()
+                .bg(color)
+                .aria_label(name)
+                .test_support()
+        });
+        let count = (!open).then(|| {
+            div()
+                .id(("open-more", ix))
+                .aria_label(format!("+{n}"))
+                .child(format!("+{n}"))
+                .test_support()
+        });
+        let chevron = match open {
+            true => IconName::ChevronDown,
+            false => IconName::ChevronRight,
+        };
+        let name = format!(
+            "{} {n} subagent{}",
+            if open { "Hide" } else { "Show" },
+            if n == 1 { "" } else { "s" }
+        );
+        let session = session.clone();
+        Some(
+            h_flex()
+                .id(("open-chip", ix))
+                .flex_none()
+                .items_center()
+                .gap(px(4.))
+                .px(px(4.))
+                .rounded(px(4.))
+                .text_size(fonts::ui(cx, 11.))
+                .text_color(aurora::nevoa(cx))
+                .hover(|el| el.bg(cx.theme().list_hover))
+                .aria_label(name)
+                .children(dot)
+                .children(count)
+                .child(Icon::new(chevron).size(px(12.)))
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    session.update(cx, |s, _| s.subagents_open = !s.subagents_open);
+                    cx.notify();
+                }))
+                .test_support(),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2459,25 +2621,15 @@ impl Workspace {
         let s = session.read(cx);
         let sub = s.model.subagents.iter().find(|a| a.id == id)?;
         let line = s.sub_lines.get(id)?.clone();
+        let idle = sub.idle(Instant::now(), IDLE_AFTER);
         let (name, glyph) = match sub.state {
             SubagentState::NeedsYou => {
                 ("Needs you", disc_glyph(aurora::brasa(cx), Lucide::Hand, cx))
             }
+            _ if idle => ("Idle", ring_glyph(cx).opacity(IDLE_GLYPH_OPACITY)),
             _ => ("Running", glyph_box().child(self.spinning.clone())),
         };
-        let mut rails = parent.rails.clone();
-        if let Some(own) = rails.last_mut().filter(|own| **own == Rail::End) {
-            *own = Rail::Gap;
-        }
-        rails.push(if last { Rail::End } else { Rail::Line });
-        let row = NestedRow {
-            ix: key,
-            depth: parent.depth + 1,
-            rails,
-            stem: false,
-            opener: Some(parent.ix),
-            again: false,
-        };
+        let row = child_geometry(key, parent, last);
         let lines = lines_of(&SUBAGENT_LINES, key, &row, cx);
         Some(
             aurora::tab(false, cx)
@@ -2599,6 +2751,9 @@ impl Workspace {
                 .test_support()
         });
         let meta = meta(age, agent, ("open-agent", ix), row_pr, cx);
+        let chip = (!row.again)
+            .then(|| self.child_chip(session, ix, cx))
+            .flatten();
         two_line_row(active, grouped, cx)
             .pl(px(8. + NEST_STEP * row.depth as f32))
             .children(lines)
@@ -2624,6 +2779,7 @@ impl Workspace {
                     .gap(px(8.))
                     .child(glyph)
                     .child(v_flex().flex_1().min_w_0().child(line_one).child(detail))
+                    .children(chip)
                     .child(meta)
                     .when_some(started_by, |el, text| {
                         el.aria_description(text.clone())
@@ -6834,5 +6990,154 @@ pub(crate) mod tests {
         assert!(own.get() >= 1, "the row's own view repaints");
         let id = line.read_with(cx, |l, _| l.element("line"));
         assert_eq!(label(id, cx).as_deref(), Some("A - reading"));
+    }
+    /// Makes subagent `ids` of `session` silent for two minutes, and has the sidebar rebuilt.
+    #[cfg(unix)]
+    fn go_quiet(
+        workspace: &Entity<Workspace>,
+        session: &Entity<ChatSession>,
+        ids: &[&str],
+        cx: &mut VisualTestContext,
+    ) {
+        session.update(cx, |s, _| {
+            for sub in s
+                .model
+                .subagents
+                .iter_mut()
+                .filter(|a| ids.contains(&&*a.id))
+            {
+                sub.last_event = Instant::now() - Duration::from_secs(120);
+            }
+        });
+        workspace.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_fold_click_toggles_and_is_remembered(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (workspace, session, cx) =
+            with_subagents(&[("a", Running), ("b", Running), ("c", Running)], cx);
+        go_quiet(&workspace, &session, &["b", "c"], cx);
+        // a, then the fold (key 1); b and c stay folded.
+        assert_eq!(label(sub_row(0), cx).as_deref(), Some("A"));
+        assert_eq!(
+            label(("sub-fold", 1usize), cx).as_deref(),
+            Some("Show 2 idle subagents")
+        );
+        assert_eq!(label(sub_row(2), cx), None, "folded");
+        press(("sub-fold", 1usize), cx);
+        assert_eq!(
+            label(("sub-fold", 1usize), cx).as_deref(),
+            Some("Hide 2 idle subagents")
+        );
+        assert_eq!(label(sub_row(2), cx).as_deref(), Some("B"));
+        assert_eq!(label(sub_row(3), cx).as_deref(), Some("C"));
+        assert_eq!(label(("sub-glyph", 2usize), cx).as_deref(), Some("Idle"));
+        // Hiding the session's rows and showing them again keeps the fold open.
+        press(("open-chip", 0usize), cx);
+        assert_eq!(label(sub_row(0), cx), None);
+        press(("open-chip", 0usize), cx);
+        assert_eq!(label(sub_row(2), cx).as_deref(), Some("B"), "remembered");
+        // Another session has its own.
+        let other = start_now(&workspace, cx);
+        assert!(!other.read_with(cx, |s, _| s.idle_open));
+        assert!(session.read_with(cx, |s, _| s.idle_open));
+        press(("sub-fold", 1usize), cx);
+        assert_eq!(label(sub_row(2), cx), None, "folded again");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_fold_row_look(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (workspace, session, cx) = with_subagents(&[("a", Running), ("b", Running)], cx);
+        go_quiet(&workspace, &session, &["a", "b"], cx);
+        assert_eq!(
+            bounds_of(("sub-fold", 0usize), cx).unwrap().size.height,
+            px(24.)
+        );
+        let row = bounds_of(("sub-fold", 0usize), cx).unwrap();
+        let glyph = bounds_of(("sub-fold-glyph", 0usize), cx).unwrap();
+        let chevron = bounds_of(("sub-fold-chevron", 0usize), cx).unwrap();
+        assert_eq!(
+            glyph.origin.x - row.origin.x,
+            px(8. + 22. + 1.),
+            "one step in"
+        );
+        assert!(
+            chevron.right() > row.right() - px(24.),
+            "the chevron is at the right"
+        );
+        assert_eq!(super::IDLE_GLYPH_OPACITY, 0.6, "a muted glyph at 60%");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_parent_chip_shows_chevron_and_count(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::{NeedsYou, Running};
+        let (workspace, session, cx) = with_subagents(&[("a", Running), ("b", NeedsYou)], cx);
+        session.update(cx, |s, _| s.subagents_open = false);
+        workspace.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let chip = ("open-chip", 0usize);
+        assert_eq!(label(chip, cx).as_deref(), Some("Show 2 subagents"));
+        assert_eq!(label(("open-more", 0usize), cx).as_deref(), Some("+2"));
+        assert_eq!(
+            label(("open-dot", 0usize), cx).as_deref(),
+            Some("Needs you")
+        );
+        press(chip, cx);
+        assert_eq!(label(chip, cx).as_deref(), Some("Hide 2 subagents"));
+        assert_eq!(
+            label(("open-more", 0usize), cx),
+            None,
+            "no count while shown"
+        );
+        assert_eq!(label(("open-dot", 0usize), cx), None, "no dot while shown");
+        // Only a subagent's chip: a session with none has no chip.
+        let plain = start_now(&workspace, cx);
+        assert!(plain.read_with(cx, |s, _| s.model.subagents.is_empty()));
+        assert_eq!(label(("open-chip", 1usize), cx), None);
+        // The dot shows nothing when every child is idle.
+        patch(&session, "b", Running, cx);
+        go_quiet(&workspace, &session, &["a", "b"], cx);
+        press(chip, cx);
+        assert_eq!(label(("open-more", 0usize), cx).as_deref(), Some("+2"));
+        assert_eq!(label(("open-dot", 0usize), cx), None, "every child is idle");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_rows_start_hidden_and_chevron_toggles(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_now(&workspace, cx);
+        patch(&session, "a", Running, cx);
+        assert!(!session.read_with(cx, |s, _| s.subagents_open));
+        assert_eq!(label(sub_row(0), cx), None, "hidden at first");
+        assert_eq!(label(("open-more", 0usize), cx).as_deref(), Some("+1"));
+        press(("open-chip", 0usize), cx);
+        assert_eq!(label(sub_row(0), cx).as_deref(), Some("A"));
+        press(("open-chip", 0usize), cx);
+        assert_eq!(label(sub_row(0), cx), None);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_hidden_rows_are_not_built(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (workspace, session, cx) = with_subagents(&[("a", Running)], cx);
+        let line = session.read_with(cx, |s, _| s.sub_lines["a"].clone());
+        let id = line.read_with(cx, |l, _| l.element("line"));
+        assert!(label(id.clone(), cx).is_some(), "built while shown");
+        session.update(cx, |s, _| s.subagents_open = false);
+        workspace.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(label(sub_row(0), cx), None);
+        assert_eq!(label(id, cx), None, "its view is not drawn either");
+        assert_eq!(label(("sub-glyph", 0usize), cx), None);
     }
 }

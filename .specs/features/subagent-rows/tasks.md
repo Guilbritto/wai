@@ -201,10 +201,10 @@ T10 → T11
 
 **Done when**:
 
-- [ ] Fold row 24 pt at 60% glyph opacity with chevron; chip shows chevron, `+N`, dot; hidden rows build nothing
-- [ ] Toggles are remembered per session
-- [ ] Tests pass: `sidebar::tests::r15_fold_click_toggles_and_is_remembered`, `sidebar::tests::r15_fold_row_look`, `sidebar::tests::r15_parent_chip_shows_chevron_and_count`, `sidebar::tests::r15_rows_start_hidden_and_chevron_toggles`, `sidebar::tests::r15_hidden_rows_are_not_built` (5 new)
-- [ ] Gate passes (the full `Run wai` line), `**Build**` line passes
+- [x] Fold row 24 pt at 60% glyph opacity with chevron; chip shows chevron, `+N`, dot; hidden rows build nothing
+- [x] Toggles are remembered per session
+- [x] Tests pass: `sidebar::tests::r15_fold_click_toggles_and_is_remembered`, `sidebar::tests::r15_fold_row_look`, `sidebar::tests::r15_parent_chip_shows_chevron_and_count`, `sidebar::tests::r15_rows_start_hidden_and_chevron_toggles`, `sidebar::tests::r15_hidden_rows_are_not_built` (5 new)
+- [x] Gate passes (the full `Run wai` line), `**Build**` line passes
 
 **Tests**: unit and integration, `sidebar::tests`
 **Gate**: full
