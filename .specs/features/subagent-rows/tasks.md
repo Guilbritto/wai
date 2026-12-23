@@ -282,8 +282,8 @@ T10 → T11
 
 **Done when**:
 
-- [ ] `### Subagent row`, idle fold row and child chip entries after the nested session row, with palette roles and measures
-- [ ] `**Build**` line passes
+- [x] `### Subagent row`, idle fold row and child chip entries after the nested session row, with palette roles and measures
+- [x] `**Build**` line passes
 
 **Tests**: none
 **Gate**: build

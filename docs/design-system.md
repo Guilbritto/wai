@@ -261,3 +261,14 @@ gpui-component sizes its widgets' text in rems and the window rem is the theme's
 
 Used by: the sidebar's Needs You, Working, Active, Snoozed and Done sections, and by nothing outside it (groups nest the same way, the work area's list does not nest).
 - Capture trigger: `WAI_SHOT_AGENT_TOOLS=children` (the sidebar with a session that opened three children, one of them with a child of its own).
+
+### Subagent row
+
+`sidebar::Sidebar::subagent_row` (ids `("sub-row", key)`, `("sub-glyph", key)`), a Running or NeedsYou subagent of a session, drawn under that session's row (and under its nested sessions) in the session's section. One 24 pt line, one `NEST_STEP` (22 px) in from its session and joined to it by the nested row's lines (`SUBAGENT_LINES`: rail, tick at mid-height); 8 px side padding, 8 px between parts, 12 px text, no agent tag, no second line. Glyph (18 px, `glyph_box`): the working spinner for a Running subagent, the hand on a `brasa` disc for a NeedsYou one (its title and detail turn `brasa_text`), a `borda_forte` ring at 60 % opacity for an idle one; its tooltip and label are the state name. Then the title in `tinta`, " - " and the detail in `nevoa` ("<Tool>: <input>", else the last words, else the kind), truncated, and the age at the right, 11 px `nevoa`. The detail and age are `SubagentLine`, a view of its own that repaints on a chunk and every 30 s without rebuilding the sidebar; hovering the line shows it whole. Click, Enter or Space opens the session and the drawer on that subagent; the menu has Open and a Session submenu with the session's own menu. A subagent never makes its title semibold.
+
+The idle fold row: when two or more subagents have had no event for 60 s (`IDLE_AFTER`) they fold into one row after the active ones (`("sub-fold", key)`): the same 24 pt line with the idle glyph, "<N> idle" in `nevoa` and a 12 px chevron at the right; clicking toggles it ("Show/Hide <N> idle subagents") and a lone idle subagent stays its own row.
+
+The child chip: the right side of a session row that has subagent rows (`("open-chip", ix)`): a 6 px dot for the most urgent hidden child (`brasa` for NeedsYou, `ceu` for Running, none when all are idle), "+<N>" while the rows are hidden, and the chevron (right hidden, down shown), 11 px `nevoa`, before the time. The rows start hidden and the choice lasts until wai quits.
+
+Used by: the sidebar's Open tab only.
+- Capture trigger: `WAI_SHOT_SUBAGENTS=running|folded|needs` with `WAI_SHOT_THEME=light|dark`.
