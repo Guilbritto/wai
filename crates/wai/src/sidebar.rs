@@ -519,9 +519,11 @@ impl Render for SidebarRow {
             return div().into_any_element();
         };
         let (line, grouped) = (&self.line, self.grouped);
-        workspace.update(cx, |workspace, cx| {
+        // The cached slot is as wide as its column; so is the row when it is drawn afresh.
+        let row = workspace.update(cx, |workspace, cx| {
             workspace.line_element(line, grouped, cx)
-        })
+        });
+        v_flex().w_full().child(row).into_any_element()
     }
 }
 
