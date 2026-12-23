@@ -1449,7 +1449,7 @@ async fn subagents_shot(
                             ),
                             cx,
                         );
-                    } else {
+                    } else if !needs {
                         add(
                             s,
                             (
