@@ -1054,11 +1054,15 @@ impl ChatModel {
     /// The latest tool call still running, of the session's own (a subagent's card is one, as
     /// the Agent call was); none when idle.
     fn running_tool(&self) -> Option<&ToolItem> {
+        self.running_tool_where(|_| true)
+    }
+
+    fn running_tool_where(&self, keep: impl Fn(&ToolItem) -> bool) -> Option<&ToolItem> {
         if !matches!(self.state, TurnState::Working | TurnState::NeedsYou) {
             return None;
         }
         self.items.iter().rev().find_map(|item| match item {
-            ChatItem::Tool(t) if t.subagent.is_none() && is_running(t.status) => Some(t),
+            ChatItem::Tool(t) if t.subagent.is_none() && is_running(t.status) && keep(t) => Some(t),
             _ => None,
         })
     }
@@ -1091,7 +1095,8 @@ impl ChatModel {
             TurnState::NeedsYou => return Some("Waiting for you…".into()),
             _ => return None,
         }
-        let tool = self.running_tool();
+        // A subagent's card is its row's, not the session's line.
+        let tool = self.running_tool_where(|t| t.kind != "subagent");
         Some(tool.map_or("Thinking…".into(), |t| doing(&t.kind, &t.title)))
     }
 
@@ -1669,6 +1674,36 @@ mod tests {
         assert_eq!(m.activity().as_deref(), Some("Thinking…"));
         m.on_turn_ended(&StopReason::EndTurn);
         assert_eq!(m.activity(), None);
+    }
+
+    #[test]
+    fn r15_activity_skips_a_subagents_card() {
+        let mut m = ChatModel::default();
+        m.push_user("go");
+        m.apply(&tool("1", ToolStatus::InProgress));
+        m.apply(&SessionEvent::Subagent(wai_agent::SubagentPatch {
+            id: "a".into(),
+            title: Some("general-purpose".into()),
+            state: Some(wai_agent::SubagentState::Running),
+            ..Default::default()
+        }));
+        assert_eq!(
+            m.activity().as_deref(),
+            Some("Running t…"),
+            "the session's own tool"
+        );
+        m.apply(&SessionEvent::ToolCallUpdate(ToolCallPatch {
+            id: "1".into(),
+            title: None,
+            status: Some(ToolStatus::Completed),
+            content: None,
+            locations: None,
+        }));
+        assert_eq!(
+            m.activity().as_deref(),
+            Some("Thinking…"),
+            "not \"general-purpose…\""
+        );
     }
 
     #[test]
