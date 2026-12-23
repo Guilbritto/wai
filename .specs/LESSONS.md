@@ -402,6 +402,48 @@ Seen once or not yet corroborated. Tracked, not trusted.
 - evidence: verification.md finding 2 (AT-07, C11) (tests) (+1 more)
 - last seen: 2026-12-22T22:16:21Z
 
+### L-066 - When a child view streams updates, count the parent's re-renders in a test; a GPUI child notify dirties every ancestor view
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `gpui-render` · harmful: 0
+- features: subagent-rows
+- evidence: verification.md F1 (SR-31/SR-34) (gpui-render)
+- last seen: 2026-12-23T19:54:32Z
+
+### L-067 - Bind every keyboard gesture the spec names and drive it with the key press in a test, not with the equivalent mouse action
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `keyboard` · harmful: 0
+- features: subagent-rows
+- evidence: verification.md F2 (SR-26) (keyboard)
+- last seen: 2026-12-23T19:54:32Z
+
+### L-068 - Start a view's periodic timer only while the view is shown, and stop it when the view is hidden or folded
+- signal: `ac_gap` · recurrence: 1 feature(s) · scope: `gpui-render` · harmful: 0
+- features: subagent-rows
+- evidence: verification.md F3 (SR-33/SR-23) (gpui-render)
+- last seen: 2026-12-23T19:54:32Z
+
+### L-069 - Reach a control with Tab in keyboard tests; focusing it directly skips the focus order the criterion is about
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `keyboard` · harmful: 0
+- features: subagent-rows
+- evidence: verification.md F4 (SR-24) (keyboard)
+- last seen: 2026-12-23T19:54:32Z
+
+### L-070 - Read time from the executor clock the tests advance, never from Instant::now, so a timer test proves the outcome
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `time` · harmful: 0
+- features: subagent-rows
+- evidence: verification.md F5 (SR-12/SR-32) (time)
+- last seen: 2026-12-23T19:54:32Z
+
+### L-071 - Assert the drawn element's role and shape, not its accessibility label or a constant
+- signal: `weak_test` · recurrence: 1 feature(s) · scope: `glyphs` · harmful: 0
+- features: subagent-rows
+- evidence: verification.md F6 (SR-04/SR-16) (glyphs)
+- last seen: 2026-12-23T19:54:32Z
+
+### L-072 - Gate test helpers with the same cfg as the only tests that use them, or Windows clippy fails on dead code
+- signal: `gate_fail` · recurrence: 1 feature(s) · scope: `windows` · harmful: 0
+- features: subagent-rows
+- evidence: verification.md F7 (windows)
+- last seen: 2026-12-23T19:54:32Z
+
 ## Quarantined (failed when applied - ignore)
 
 A confirmed lesson that recurred alongside failure. Kept for the maintainer to review.

@@ -3,7 +3,7 @@
   "promote_threshold": 2,
   "window_days": 45,
   "quarantine_threshold": 2,
-  "next_id": 66,
+  "next_id": 73,
   "lessons": [
     {
       "id": "L-001",
@@ -1183,6 +1183,132 @@
       ],
       "created": "2026-12-22T22:16:21Z",
       "last_seen": "2026-12-22T22:16:21Z"
+    },
+    {
+      "id": "L-066",
+      "key": "ac_gap::when a child view streams updates count the parent s re renders in a test a gpui child notify dirties every ancestor view",
+      "text": "When a child view streams updates, count the parent's re-renders in a test; a GPUI child notify dirties every ancestor view",
+      "signal": "ac_gap",
+      "scope": "gpui-render",
+      "status": "candidate",
+      "features": [
+        "subagent-rows"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F1 (SR-31/SR-34) (gpui-render)"
+      ],
+      "created": "2026-12-23T19:54:32Z",
+      "last_seen": "2026-12-23T19:54:32Z"
+    },
+    {
+      "id": "L-067",
+      "key": "ac_gap::bind every keyboard gesture the spec names and drive it with the key press in a test not with the equivalent mouse action",
+      "text": "Bind every keyboard gesture the spec names and drive it with the key press in a test, not with the equivalent mouse action",
+      "signal": "ac_gap",
+      "scope": "keyboard",
+      "status": "candidate",
+      "features": [
+        "subagent-rows"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F2 (SR-26) (keyboard)"
+      ],
+      "created": "2026-12-23T19:54:32Z",
+      "last_seen": "2026-12-23T19:54:32Z"
+    },
+    {
+      "id": "L-068",
+      "key": "ac_gap::start a view s periodic timer only while the view is shown and stop it when the view is hidden or folded",
+      "text": "Start a view's periodic timer only while the view is shown, and stop it when the view is hidden or folded",
+      "signal": "ac_gap",
+      "scope": "gpui-render",
+      "status": "candidate",
+      "features": [
+        "subagent-rows"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F3 (SR-33/SR-23) (gpui-render)"
+      ],
+      "created": "2026-12-23T19:54:32Z",
+      "last_seen": "2026-12-23T19:54:32Z"
+    },
+    {
+      "id": "L-069",
+      "key": "weak_test::reach a control with tab in keyboard tests focusing it directly skips the focus order the criterion is about",
+      "text": "Reach a control with Tab in keyboard tests; focusing it directly skips the focus order the criterion is about",
+      "signal": "weak_test",
+      "scope": "keyboard",
+      "status": "candidate",
+      "features": [
+        "subagent-rows"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F4 (SR-24) (keyboard)"
+      ],
+      "created": "2026-12-23T19:54:32Z",
+      "last_seen": "2026-12-23T19:54:32Z"
+    },
+    {
+      "id": "L-070",
+      "key": "weak_test::read time from the executor clock the tests advance never from instant now so a timer test proves the outcome",
+      "text": "Read time from the executor clock the tests advance, never from Instant::now, so a timer test proves the outcome",
+      "signal": "weak_test",
+      "scope": "time",
+      "status": "candidate",
+      "features": [
+        "subagent-rows"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F5 (SR-12/SR-32) (time)"
+      ],
+      "created": "2026-12-23T19:54:32Z",
+      "last_seen": "2026-12-23T19:54:32Z"
+    },
+    {
+      "id": "L-071",
+      "key": "weak_test::assert the drawn element s role and shape not its accessibility label or a constant",
+      "text": "Assert the drawn element's role and shape, not its accessibility label or a constant",
+      "signal": "weak_test",
+      "scope": "glyphs",
+      "status": "candidate",
+      "features": [
+        "subagent-rows"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F6 (SR-04/SR-16) (glyphs)"
+      ],
+      "created": "2026-12-23T19:54:32Z",
+      "last_seen": "2026-12-23T19:54:32Z"
+    },
+    {
+      "id": "L-072",
+      "key": "gate_fail::gate test helpers with the same cfg as the only tests that use them or windows clippy fails on dead code",
+      "text": "Gate test helpers with the same cfg as the only tests that use them, or Windows clippy fails on dead code",
+      "signal": "gate_fail",
+      "scope": "windows",
+      "status": "candidate",
+      "features": [
+        "subagent-rows"
+      ],
+      "recurrence": 1,
+      "harmful": 0,
+      "evidence": [
+        "verification.md F7 (windows)"
+      ],
+      "created": "2026-12-23T19:54:32Z",
+      "last_seen": "2026-12-23T19:54:32Z"
     }
   ]
 }
