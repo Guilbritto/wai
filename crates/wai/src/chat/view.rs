@@ -307,13 +307,13 @@ pub struct ChatSession {
     pub(crate) settle_at_end: bool,
     /// R-15: the sidebar shows this session's subagent rows, and its idle ones under the fold.
     /// Neither is saved.
-    #[allow(dead_code)] // the sidebar rows (T4, T6) read them
     pub(crate) subagents_open: bool,
-    #[allow(dead_code)] // the sidebar rows (T4, T6) read them
     pub(crate) idle_open: bool,
     /// One timer per Running subagent, by id, with the `last_event` it waits out: it sends
     /// `SubagentsChanged` once the subagent has been silent for `IDLE_AFTER`.
     sub_timers: HashMap<String, (Instant, Task<()>)>,
+    /// The sidebar's detail and age of each subagent with a row, a view each.
+    pub(crate) sub_lines: HashMap<String, Entity<crate::sidebar::SubagentLine>>,
     /// The session's repository, once its folder is known to be in one.
     pub(crate) source_control: Option<Entity<crate::source_control::SourceControl>>,
     pub(super) _subscriptions: Vec<Subscription>,
@@ -440,6 +440,7 @@ impl ChatSession {
             subagents_open: false,
             idle_open: false,
             sub_timers: HashMap::new(),
+            sub_lines: HashMap::new(),
             source_control: None,
             _subscriptions: subscriptions,
         };
@@ -1269,8 +1270,16 @@ impl ChatSession {
         let rows = (self.model.items.len(), self.model.waiting.len());
         let rev = self.model.lifecycle_rev;
         let subagents = self.subagent_rows();
+        let last = self.last_subagent_event();
         let result = f(&mut self.model);
+        // A subagent spoke or ran a tool: its row's own view repaints, not the sidebar around it.
+        if self.last_subagent_event() != last {
+            for line in self.sub_lines.values() {
+                line.update(cx, |_, cx| cx.notify());
+            }
+        }
         if self.subagent_rows() != subagents {
+            self.sync_sub_lines(cx);
             cx.emit(ChatEvent::SubagentsChanged);
         }
         self.sync_idle_timers(cx);
@@ -1302,11 +1311,30 @@ impl ChatSession {
         result
     }
 
+    fn last_subagent_event(&self) -> Option<Instant> {
+        self.model.subagents.iter().map(|s| s.last_event).max()
+    }
+
     /// What a sidebar row shows of each subagent that changes its structure.
     fn subagent_rows(&self) -> Vec<(String, String, SubagentState)> {
         let all = self.model.subagents.iter();
         all.map(|s| (s.id.clone(), s.title.clone(), s.state))
             .collect()
+    }
+
+    /// Keeps one `SubagentLine` per live subagent: it outlives the sidebar's rebuilds.
+    fn sync_sub_lines(&mut self, cx: &mut Context<Self>) {
+        let live: Vec<String> = (self.model.subagents.iter())
+            .filter(|s| s.live())
+            .map(|s| s.id.clone())
+            .collect();
+        self.sub_lines.retain(|id, _| live.contains(id));
+        let session = cx.entity();
+        for id in live {
+            self.sub_lines.entry(id.clone()).or_insert_with(|| {
+                cx.new(|cx| crate::sidebar::SubagentLine::new(&session, id, cx))
+            });
+        }
     }
 
     /// Keeps one timer per Running subagent, armed for its last event; an event arms it again.

@@ -418,13 +418,167 @@ pub(crate) fn nest(
     out
 }
 
+/// A subagent row's height.
+const SUB_ROW_HEIGHT: f32 = 24.;
+
+/// Room for each session's subagent rows in the ids: `session * SUB_KEYS + n`.
+pub(crate) const SUB_KEYS: usize = 1000;
+
+/// How often a subagent row's age refreshes.
+const AGE_EVERY: Duration = Duration::from_secs(30);
+
+/// A subagent's age on its row: the time since it started, as a running clock.
+pub(crate) fn sub_age(started: Instant, now: Instant) -> String {
+    clock_age(now.saturating_duration_since(started))
+}
+
+/// A subagent row's detail and age as a view of its own: it observes its session, so a chunk
+/// repaints this row alone, never the sidebar around it, and its timer refreshes the age.
+pub(crate) struct SubagentLine {
+    session: Entity<ChatSession>,
+    id: String,
+    _observe: Subscription,
+    _tick: Task<()>,
+}
+
+impl SubagentLine {
+    pub(crate) fn new(session: &Entity<ChatSession>, id: String, cx: &mut Context<Self>) -> Self {
+        let tick = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(AGE_EVERY).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            session: session.clone(),
+            id,
+            _observe: cx.observe(session, |_, _, cx| cx.notify()),
+            _tick: tick,
+        }
+    }
+
+    /// The ids of the pieces a test looks for.
+    pub(crate) fn element(&self, part: &str) -> SharedString {
+        format!(
+            "sub-{part}-{}-{}",
+            self.session.entity_id().as_u64(),
+            self.id
+        )
+        .into()
+    }
+}
+
+impl Render for SubagentLine {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let s = self.session.read(cx);
+        let Some(sub) = s.model.subagents.iter().find(|a| a.id == self.id) else {
+            return div().into_any_element();
+        };
+        let name = match sub.title.is_empty() {
+            false => sub.title.clone(),
+            true => sub.kind.clone().unwrap_or_default(),
+        };
+        let detail = sub.detail(&s.model);
+        let whole = match detail.is_empty() {
+            true => name.clone(),
+            false => format!("{name} - {detail}"),
+        };
+        let age = sub_age(sub.started, Instant::now());
+        let hold = sub.state == SubagentState::NeedsYou;
+        let (title_color, detail_color) = match hold {
+            true => (aurora::brasa_text(cx), aurora::brasa_text(cx)),
+            false => (aurora::tinta(cx), aurora::nevoa(cx)),
+        };
+        let tip = whole.clone();
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(8.))
+            .id(self.element("line"))
+            .aria_label(whole.clone())
+            .aria_description(whole)
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .test_support()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w_full()
+                            .truncate()
+                            .text_color(title_color)
+                            .child(name),
+                    )
+                    .when(!detail.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(detail_color)
+                                .child(format!(" - {detail}")),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id(self.element("age"))
+                    .flex_none()
+                    .text_size(fonts::ui(cx, 11.))
+                    .text_color(aurora::nevoa(cx))
+                    .aria_label(age.clone())
+                    .test_support()
+                    .child(age),
+            )
+            .into_any_element()
+    }
+}
+
 /// How far each level of nesting steps in.
 const NEST_STEP: f32 = 22.;
+
+/// The ids and measures of a nested row's lines: those of a session row (44 px high, its tick at
+/// 22 px) or of a subagent row (24 px high, its tick at mid-height).
+struct LineKind {
+    rail: &'static str,
+    tick: &'static str,
+    stem: &'static str,
+    tick_top: f32,
+    tick_w: f32,
+    end_h: f32,
+}
+
+const SESSION_LINES: LineKind = LineKind {
+    rail: "row-rail",
+    tick: "row-tick",
+    stem: "row-stem",
+    tick_top: 22.,
+    tick_w: 12.,
+    end_h: 22.,
+};
+
+const SUBAGENT_LINES: LineKind = LineKind {
+    rail: "sub-rail",
+    tick: "sub-tick",
+    stem: "sub-stem",
+    tick_top: 12.,
+    tick_w: 8.,
+    end_h: 12.,
+};
 
 /// The lines that join a nested row to its opener (the mockup's `.lin-rail`, `.lin-tick` and
 /// `.lin-stem`): a rail per level at `(level - 1) * 22 + 16`, the short one ending at the tick
 /// 22 px from the row's top and 12 px wide, and the stem from the glyph at 32 px.
 fn nest_lines(ix: usize, row: &NestedRow, cx: &App) -> Vec<AnyElement> {
+    lines_of(&SESSION_LINES, ix, row, cx)
+}
+
+fn lines_of(kind: &LineKind, ix: usize, row: &NestedRow, cx: &App) -> Vec<AnyElement> {
     let color = aurora::nevoa(cx).alpha(0.45);
     // Offsets are from the row's outer edge; the row's 1 px border is inside it.
     let at = |v: f32| px(v - 1.);
@@ -439,29 +593,27 @@ fn nest_lines(ix: usize, row: &NestedRow, cx: &App) -> Vec<AnyElement> {
     };
     let mut lines = Vec::new();
     for (n, rail) in row.rails.iter().enumerate() {
-        let rail_line = line(("row-rail", ix * 8 + n + 1), n).top(at(0.));
+        let rail_line = line((kind.rail, ix * 8 + n + 1), n).top(at(0.));
         match rail {
             Rail::Gap => {}
             Rail::Line => lines.push(rail_line.bottom(at(0.)).into_any_element()),
-            Rail::End => lines.push(rail_line.h(px(22.)).into_any_element()),
+            Rail::End => lines.push(rail_line.h(px(kind.end_h)).into_any_element()),
         }
     }
     if row.depth > 0 {
         let tick = div()
-            .id(("row-tick", ix))
+            .id((kind.tick, ix))
             .absolute()
             .left(at((row.depth - 1) as f32 * NEST_STEP + 16.))
-            .top(at(22.))
-            .w(px(12.))
+            .top(at(kind.tick_top))
+            .w(px(kind.tick_w))
             .h(px(1.))
             .bg(color)
             .test_support();
         lines.push(tick.into_any_element());
     }
     if row.stem {
-        let stem = line(("row-stem", ix), row.depth)
-            .top(at(32.))
-            .bottom(at(0.));
+        let stem = line((kind.stem, ix), row.depth).top(at(32.)).bottom(at(0.));
         lines.push(stem.into_any_element());
     }
     lines
@@ -521,7 +673,6 @@ pub(crate) enum Child {
 /// ones fold into one `Fold(n)` after the active rows (their own rows follow it when `show_idle`);
 /// a lone idle one stays a row. A session that is Snoozed or Done has none, nor one whose agent
 /// exited (that marks its subagents Unknown).
-#[allow(dead_code)] // the child rows (T5) draw them
 pub(crate) fn child_rows(m: &ChatModel, now: Instant, show_idle: bool) -> Vec<Child> {
     if !matches!(m.lifecycle, Lifecycle::Active) {
         return Vec::new();
@@ -570,38 +721,68 @@ pub(crate) fn section_count(sessions: &[NestedRow], asking: usize) -> usize {
     sessions.len() + asking
 }
 
-/// One line of a section: a session's row, or a subagent row under the session at `ix`.
+/// One line of a section: a session's row, or a subagent row under it (the session's row as laid
+/// out, the row, and whether it is the last one).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Entry {
     Session(NestedRow),
-    Child(usize, Child),
+    Child(NestedRow, Child, bool),
 }
 
 /// A section's lines: each session's row, then its nested sessions (they are always shown), then its
-/// subagent rows.
-#[allow(dead_code)] // the child rows (T5) draw them
+/// subagent rows. A session with subagent rows hangs its stem from its glyph, and its last nested
+/// session keeps its line going down to them.
 pub(crate) fn lay_out(rows: &[NestedRow], children: impl Fn(usize) -> Vec<Child>) -> Vec<Entry> {
+    // A second row for a child that needs you has no subagents of its own.
+    let kids: Vec<Vec<Child>> = (rows.iter())
+        .map(|r| if r.again { Vec::new() } else { children(r.ix) })
+        .collect();
+    let mut rows = rows.to_vec();
+    for p in 0..rows.len() {
+        if kids[p].is_empty() {
+            continue;
+        }
+        rows[p].stem = true;
+        let depth = rows[p].depth;
+        let end = (rows.iter().enumerate().skip(p + 1))
+            .find(|(_, r)| r.depth <= depth)
+            .map_or(rows.len(), |(q, _)| q);
+        // From the last direct child on, its level of the lines goes on.
+        if let Some(last) = (p + 1..end).rev().find(|q| rows[*q].depth == depth + 1) {
+            for r in &mut rows[last..end] {
+                r.rails[depth] = Rail::Line;
+            }
+        }
+    }
     let mut out = Vec::new();
     // The rows still open: a row's subagents come once its nested sessions are done.
-    let mut open: Vec<(usize, usize)> = Vec::new();
-    let close = |open: &mut Vec<(usize, usize)>, out: &mut Vec<Entry>, depth: usize| {
-        while let Some(&(ix, d)) = open.last() {
-            if d < depth {
+    let mut open: Vec<usize> = Vec::new();
+    fn flush(
+        open: &mut Vec<usize>,
+        out: &mut Vec<Entry>,
+        rows: &[NestedRow],
+        kids: &[Vec<Child>],
+        depth: usize,
+    ) {
+        while let Some(&p) = open.last() {
+            if rows[p].depth < depth {
                 break;
             }
             open.pop();
-            out.extend(children(ix).into_iter().map(|c| Entry::Child(ix, c)));
-        }
-    };
-    for row in rows {
-        close(&mut open, &mut out, row.depth);
-        out.push(Entry::Session(row.clone()));
-        // A second row for a child that needs you has no subagents of its own.
-        if !row.again {
-            open.push((row.ix, row.depth));
+            let n = kids[p].len();
+            for (i, c) in kids[p].iter().enumerate() {
+                out.push(Entry::Child(rows[p].clone(), c.clone(), i + 1 == n));
+            }
         }
     }
-    close(&mut open, &mut out, 0);
+    for p in 0..rows.len() {
+        flush(&mut open, &mut out, &rows, &kids, rows[p].depth);
+        out.push(Entry::Session(rows[p].clone()));
+        if !kids[p].is_empty() {
+            open.push(p);
+        }
+    }
+    flush(&mut open, &mut out, &rows, &kids, 0);
     out
 }
 
@@ -1289,13 +1470,10 @@ impl Workspace {
             let asking = if key == "needs" { &asking[..] } else { &[] };
             if !sessions.is_empty() || !asking.is_empty() {
                 let rows = || {
-                    let open = (sessions.iter()).map(|row| {
-                        let session = &self.sessions[row.ix];
-                        self.open_row(session, false, row, cx).into_any_element()
-                    });
+                    let open = self.session_lines(sessions, false, cx);
                     let waiting = (asking.iter())
                         .map(|(ix, d)| self.draft_row(*ix, d, cx).into_any_element());
-                    open.chain(waiting).collect()
+                    open.into_iter().chain(waiting).collect()
                 };
                 let (count, first) = (section_count(sessions, asking.len()), ungrouped.is_empty());
                 ungrouped.push(self.section(key, id, label, Some(count), rows, first, cx));
@@ -1334,10 +1512,8 @@ impl Workspace {
             let header = self.work_area_row(ax, area, all.len(), on, needs, collapsed, cx);
             areas.push(header.into_any_element());
             if !collapsed {
-                let rows = hits
-                    .iter()
-                    .map(|(ix, s)| self.open_row(s, true, &NestedRow::root(*ix), cx));
-                areas.extend(rows.map(IntoElement::into_any_element));
+                let rows: Vec<_> = hits.iter().map(|(ix, _)| NestedRow::root(*ix)).collect();
+                areas.extend(self.session_lines(&rows, true, cx));
             }
         }
         for (gx, group) in self.groups.iter().enumerate() {
@@ -1356,11 +1532,7 @@ impl Workspace {
             if !collapsed {
                 let list: Vec<_> = hits.iter().map(|(ix, _)| (*ix, Bucket::Active)).collect();
                 let [_, _, rows, ..] = nest(&list, opener, |_| false);
-                let rows = (rows.iter()).map(|row| {
-                    let session = &self.sessions[row.ix];
-                    self.open_row(session, true, row, cx)
-                });
-                areas.extend(rows.map(IntoElement::into_any_element));
+                areas.extend(self.session_lines(&rows, true, cx));
             }
         }
         let no_match = filtering && !matched;
@@ -2234,6 +2406,106 @@ impl Workspace {
     /// been in its state (a turn: since it started), then what it does; Open to the side and ×
     /// show on hover. A group's rows sit further in, and a child's `row` further still, with the
     /// lines that join it to its opener.
+    /// A section's lines: its sessions' rows, each followed by its nested sessions and then by its
+    /// subagent rows while the session shows them.
+    fn session_lines(
+        &self,
+        rows: &[NestedRow],
+        grouped: bool,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let now = Instant::now();
+        let children = |ix: usize| {
+            let s = self.sessions[ix].read(cx);
+            match s.subagents_open {
+                true => child_rows(&s.model, now, s.idle_open),
+                false => Vec::new(),
+            }
+        };
+        let mut seen: HashMap<usize, usize> = HashMap::new();
+        let mut out = Vec::new();
+        for entry in lay_out(rows, children) {
+            match entry {
+                Entry::Session(row) => {
+                    let session = &self.sessions[row.ix];
+                    out.push(self.open_row(session, grouped, &row, cx).into_any_element());
+                }
+                Entry::Child(parent, Child::Sub(id), last) => {
+                    let n = seen.entry(parent.ix).or_default();
+                    let key = parent.ix * SUB_KEYS + *n;
+                    *n += 1;
+                    let session = &self.sessions[parent.ix];
+                    out.extend(self.subagent_row(key, &parent, last, session, &id, grouped, cx));
+                }
+                Entry::Child(_, Child::Fold(_), _) => {}
+            }
+        }
+        out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// A subagent's row under its session's: the state's glyph, its title and detail, its age; the
+    /// lines join it to the session at 22 px a step.
+    fn subagent_row(
+        &self,
+        key: usize,
+        parent: &NestedRow,
+        last: bool,
+        session: &Entity<ChatSession>,
+        id: &str,
+        grouped: bool,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let s = session.read(cx);
+        let sub = s.model.subagents.iter().find(|a| a.id == id)?;
+        let line = s.sub_lines.get(id)?.clone();
+        let (name, glyph) = match sub.state {
+            SubagentState::NeedsYou => {
+                ("Needs you", disc_glyph(aurora::brasa(cx), Lucide::Hand, cx))
+            }
+            _ => ("Running", glyph_box().child(self.spinning.clone())),
+        };
+        let mut rails = parent.rails.clone();
+        if let Some(own) = rails.last_mut().filter(|own| **own == Rail::End) {
+            *own = Rail::Gap;
+        }
+        rails.push(if last { Rail::End } else { Rail::Line });
+        let row = NestedRow {
+            ix: key,
+            depth: parent.depth + 1,
+            rails,
+            stem: false,
+            opener: Some(parent.ix),
+            again: false,
+        };
+        let lines = lines_of(&SUBAGENT_LINES, key, &row, cx);
+        Some(
+            aurora::tab(false, cx)
+                .id(("sub-row", key))
+                .relative()
+                .h(px(SUB_ROW_HEIGHT))
+                .px(px(8.))
+                .pl(px(8. + NEST_STEP * row.depth as f32))
+                .ml(px(if grouped { 16. } else { 0. }))
+                .gap(px(8.))
+                .rounded(px(8.))
+                .text_size(fonts::ui(cx, 12.))
+                .children(lines)
+                .child(
+                    glyph
+                        .id(("sub-glyph", key))
+                        .aria_label(name)
+                        .aria_description(name)
+                        .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
+                        .test_support(),
+                )
+                .child(line)
+                .aria_label(sub.title.clone())
+                .test_support()
+                .into_any_element(),
+        )
+    }
+
     fn open_row(
         &self,
         session: &Entity<ChatSession>,
@@ -3308,7 +3580,7 @@ pub(crate) mod tests {
     use wai_agent::{SessionEvent, SessionSummary};
     use wai_settings::{AppState, SessionGroup, Settings, WorkArea};
 
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     thread_local! {
         pub(super) static CLOCK: std::cell::Cell<Option<chrono::DateTime<chrono::Local>>> =
@@ -6269,8 +6541,8 @@ pub(crate) mod tests {
                 .iter()
                 .map(|e| match e {
                     Entry::Session(r) => format!("session {}", r.ix),
-                    Entry::Child(ix, c) => {
-                        format!("child {ix} {}", ids(std::slice::from_ref(c))[0])
+                    Entry::Child(parent, c, _) => {
+                        format!("child {} {}", parent.ix, ids(std::slice::from_ref(c))[0])
                     }
                 })
                 .collect();
@@ -6331,5 +6603,236 @@ pub(crate) mod tests {
         assert!(before.is_some());
         assert_eq!(after, before, "no \"2 subagents\" in the line's name");
         assert!(!after.unwrap().contains("subagent"));
+    }
+    /// A started session whose subagent rows are shown, with `subs` announced.
+    #[cfg(unix)]
+    fn with_subagents<'a>(
+        subs: &[(&str, wai_agent::SubagentState)],
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<Workspace>,
+        Entity<ChatSession>,
+        &'a mut VisualTestContext,
+    ) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_now(&workspace, cx);
+        session.update(cx, |s, _| s.subagents_open = true);
+        for (id, state) in subs {
+            patch(&session, id, *state, cx);
+        }
+        (workspace, session, cx)
+    }
+
+    #[cfg(unix)]
+    fn patch(
+        session: &Entity<ChatSession>,
+        id: &str,
+        state: wai_agent::SubagentState,
+        cx: &mut VisualTestContext,
+    ) {
+        let event = SessionEvent::Subagent(wai_agent::SubagentPatch {
+            id: id.into(),
+            title: Some(id.to_uppercase()),
+            state: Some(state),
+            ..Default::default()
+        });
+        session.update(cx, |s, cx| s.handle_event(&event, cx));
+        cx.run_until_parked();
+    }
+
+    fn sub_row(n: usize) -> (&'static str, usize) {
+        ("sub-row", n)
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_running_subagents_get_child_rows(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::{Done, NeedsYou, Running};
+        let (_workspace, session, cx) =
+            with_subagents(&[("a", Running), ("b", NeedsYou), ("c", Done)], cx);
+        assert_eq!(label(sub_row(0), cx).as_deref(), Some("A"));
+        assert_eq!(label(sub_row(1), cx).as_deref(), Some("B"));
+        assert_eq!(label(sub_row(2), cx), None, "a Done subagent has no row");
+        patch(&session, "a", Done, cx);
+        assert_eq!(label(sub_row(0), cx).as_deref(), Some("B"), "its row left");
+        assert_eq!(label(sub_row(1), cx), None);
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_child_rows_step_in_with_a_line(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (_workspace, _session, cx) = with_subagents(&[("a", Running), ("b", Running)], cx);
+        let x = |id: (&'static str, usize), cx: &mut VisualTestContext| {
+            bounds_of(id, cx).expect("drawn").origin.x
+        };
+        assert_eq!(
+            x(("sub-glyph", 0usize), cx) - x(("open-glyph", 0), cx),
+            px(22.),
+            "one step in"
+        );
+        assert!(
+            bounds_of(("row-stem", 0usize), cx).is_some(),
+            "hangs from the session"
+        );
+        assert!(bounds_of(("sub-tick", 0usize), cx).is_some());
+        assert!(bounds_of(("sub-tick", 1usize), cx).is_some());
+        // The first row's line goes on to the next row; the last ends at its tick.
+        let h = |ix: usize, cx: &mut VisualTestContext| {
+            bounds_of(("sub-rail", ix * 8 + 1), cx).map(|b| b.size.height)
+        };
+        assert_eq!(h(0, cx), Some(px(24.)), "goes on");
+        assert_eq!(h(1, cx), Some(px(12.)), "ends at its tick");
+        let stem = bounds_of(("row-stem", 0usize), cx).unwrap();
+        let first = bounds_of(sub_row(0), cx).unwrap();
+        assert_eq!(stem.bottom(), first.top(), "the stem meets the first row");
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_child_row_is_one_24pt_line(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (_workspace, _session, cx) = with_subagents(&[("a", Running)], cx);
+        assert_eq!(bounds_of(sub_row(0), cx).unwrap().size.height, px(24.));
+        assert!(label(("open-agent", 1usize), cx).is_none(), "no agent tag");
+        assert!(
+            label(("open-detail", 1usize), cx).is_none(),
+            "no second line"
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_running_glyph_spins_and_needs_you_shows_the_hand(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::{NeedsYou, Running};
+        let (_workspace, _session, cx) = with_subagents(&[("a", Running), ("b", NeedsYou)], cx);
+        assert_eq!(label(("sub-glyph", 0usize), cx).as_deref(), Some("Running"));
+        assert_eq!(
+            label(("sub-glyph", 1usize), cx).as_deref(),
+            Some("Needs you")
+        );
+    }
+
+    #[test]
+    fn r15_age_counts_from_start() {
+        let t = Instant::now();
+        let at = |s: u64| super::sub_age(t, t + Duration::from_secs(s));
+        assert_eq!(
+            [0, 42, 65, 130, 3599, 3600].map(at),
+            ["0:00", "0:42", "1:05", "2:10", "59:59", "1h"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_age_counts_from_start_and_refreshes_every_30s(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (_workspace, session, cx) = with_subagents(&[("a", Running)], cx);
+        session.update(cx, |s, _| {
+            s.model.subagents[0].started = Instant::now() - Duration::from_secs(125);
+        });
+        let line = session.read_with(cx, |s, _| s.sub_lines["a"].clone());
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = seen.clone();
+        cx.update(|_, cx| {
+            cx.observe(&line, move |_, _| count.set(count.get() + 1))
+                .detach()
+        });
+        let age = line.read_with(cx, |l, _| l.element("age"));
+        cx.executor().advance_clock(Duration::from_secs(29));
+        cx.run_until_parked();
+        assert_eq!(seen.get(), 0, "not yet");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        assert_eq!(seen.get(), 1, "at 30 s");
+        cx.executor().advance_clock(Duration::from_secs(30));
+        cx.run_until_parked();
+        assert_eq!(seen.get(), 2, "and every 30 s after");
+        assert_eq!(label(age.clone(), cx).as_deref(), Some("2:05"));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_child_row_tooltips(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (_workspace, session, cx) = with_subagents(&[("a", Running)], cx);
+        session.update(cx, |s, cx| {
+            let said = SessionEvent::SubagentSaid {
+                id: "a".into(),
+                thought: false,
+                text: "first\nlooking at the sidebar".into(),
+            };
+            s.handle_event(&said, cx);
+        });
+        cx.run_until_parked();
+        let line = session.read_with(cx, |s, _| s.sub_lines["a"].clone());
+        let id = line.read_with(cx, |l, _| l.element("line"));
+        let tip = |id: ElementId, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(id).description().map(|d| d.to_string())
+            })
+        };
+        assert_eq!(
+            tip(id.into(), cx).as_deref(),
+            Some("A - looking at the sidebar"),
+            "the whole line"
+        );
+        assert_eq!(
+            tip(("sub-glyph", 0usize).into(), cx).as_deref(),
+            Some("Running")
+        );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_started_by_tooltip_stays(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (workspace, cx) = with_idle(2, cx);
+        opened_by(&workspace, 1, 0, cx);
+        let parent = workspace.read_with(cx, |w, _| w.sessions[0].clone());
+        parent.update(cx, |s, _| s.subagents_open = true);
+        patch(&parent, "a", Running, cx);
+        assert_eq!(label(sub_row(0), cx).as_deref(), Some("A"));
+        let tip = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window
+                .find(("open", 1usize))
+                .description()
+                .map(|d| d.to_string())
+        });
+        assert_eq!(tip.as_deref(), Some("Started by Session 0"));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_detail_and_age_are_a_view_of_their_own(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (workspace, session, cx) = with_subagents(&[("a", Running)], cx);
+        let line = session.read_with(cx, |s, _| s.sub_lines["a"].clone());
+        let (sidebar, own) = (
+            std::rc::Rc::new(std::cell::Cell::new(0)),
+            std::rc::Rc::new(std::cell::Cell::new(0)),
+        );
+        let (a, b) = (sidebar.clone(), own.clone());
+        cx.update(|_, cx| {
+            cx.observe(&workspace, move |_, _| a.set(a.get() + 1))
+                .detach();
+            cx.observe(&line, move |_, _| b.set(b.get() + 1)).detach();
+        });
+        session.update(cx, |s, cx| {
+            let said = SessionEvent::SubagentSaid {
+                id: "a".into(),
+                thought: false,
+                text: "reading".into(),
+            };
+            s.handle_event(&said, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(sidebar.get(), 0, "the sidebar is not rebuilt");
+        assert!(own.get() >= 1, "the row's own view repaints");
+        let id = line.read_with(cx, |l, _| l.element("line"));
+        assert_eq!(label(id, cx).as_deref(), Some("A - reading"));
     }
 }

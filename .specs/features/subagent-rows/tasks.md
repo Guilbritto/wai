@@ -180,10 +180,10 @@ T10 → T11
 
 **Done when**:
 
-- [ ] Rows draw at 22 px with the R-06 lines, 24 pt, run and signal colour roles, no literal colours
-- [ ] Age and detail live in a `SubagentLine` entity that repaints without a sidebar rebuild
-- [ ] Tests pass: `sidebar::tests::r15_running_subagents_get_child_rows`, `sidebar::tests::r15_child_rows_step_in_with_a_line`, `sidebar::tests::r15_child_row_is_one_24pt_line`, `sidebar::tests::r15_running_glyph_spins_and_needs_you_shows_the_hand`, `sidebar::tests::r15_age_counts_from_start_and_refreshes_every_30s`, `sidebar::tests::r15_child_row_tooltips`, `sidebar::tests::r15_started_by_tooltip_stays`, `sidebar::tests::r15_detail_and_age_are_a_view_of_their_own` (8 new)
-- [ ] Gate passes (the full `Run wai` line), `**Build**` line passes
+- [x] Rows draw at 22 px with the R-06 lines, 24 pt, run and signal colour roles, no literal colours
+- [x] Age and detail live in a `SubagentLine` entity that repaints without a sidebar rebuild
+- [x] Tests pass: `sidebar::tests::r15_running_subagents_get_child_rows`, `sidebar::tests::r15_child_rows_step_in_with_a_line`, `sidebar::tests::r15_child_row_is_one_24pt_line`, `sidebar::tests::r15_running_glyph_spins_and_needs_you_shows_the_hand`, `sidebar::tests::r15_age_counts_from_start_and_refreshes_every_30s`, `sidebar::tests::r15_child_row_tooltips`, `sidebar::tests::r15_started_by_tooltip_stays`, `sidebar::tests::r15_detail_and_age_are_a_view_of_their_own` (8 new)
+- [x] Gate passes (the full `Run wai` line), `**Build**` line passes
 
 **Tests**: unit and integration, `sidebar::tests`
 **Gate**: full

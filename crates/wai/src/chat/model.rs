@@ -316,14 +316,12 @@ impl Subagent {
         matches!(self.state, SubagentState::Running | SubagentState::NeedsYou)
     }
 
-    #[allow(dead_code)] // the idle timers (T2) read it
     /// Running, and silent for `after` at `now`.
     pub fn idle(&self, now: Instant, after: Duration) -> bool {
         self.state == SubagentState::Running
             && now.saturating_duration_since(self.last_event) >= after
     }
 
-    #[allow(dead_code)] // the child rows (T4) read it
     /// What the row says after the title: its running tool, else the last line it said, else
     /// its kind.
     pub fn detail(&self, model: &ChatModel) -> String {
