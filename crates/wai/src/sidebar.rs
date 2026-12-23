@@ -644,9 +644,17 @@ pub(crate) struct SubagentLine {
     id: String,
     /// The row's focus, so Tab reaches it and Enter or Space opens the subagent.
     focus: FocusHandle,
+    /// The row's menu while Shift+F10 has it open (a right-click is the context menu's own).
+    menu: Option<(Entity<PopupMenu>, Subscription)>,
     _observe: Subscription,
     _tick: Task<()>,
 }
+
+/// How a menu builds itself: the context menu's and Shift+F10's share it.
+type MenuBuild = Rc<dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu>;
+
+/// The priority of a popup's layer: over every row.
+const POPUP_PRIORITY: usize = 100;
 
 impl SubagentLine {
     pub(crate) fn new(session: &Entity<ChatSession>, id: String, cx: &mut Context<Self>) -> Self {
@@ -662,9 +670,23 @@ impl SubagentLine {
             session: session.clone(),
             id,
             focus: cx.focus_handle().tab_stop(true),
+            menu: None,
             _observe: cx.observe(session, |_, _, cx| cx.notify()),
             _tick: tick,
         }
+    }
+
+    /// Opens the row's menu from the keyboard, under the row, with the focus in it.
+    fn open_menu(&mut self, build: MenuBuild, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = PopupMenu::build(window, cx, move |menu, window, cx| build(menu, window, cx));
+        menu.focus_handle(cx).focus(window, cx);
+        let closed = cx.subscribe_in(&menu, window, |this, _, _: &DismissEvent, window, cx| {
+            this.menu = None;
+            this.focus.focus(window, cx);
+            cx.notify();
+        });
+        self.menu = Some((menu, closed));
+        cx.notify();
     }
 
     /// The ids of the pieces a test looks for.
@@ -700,10 +722,19 @@ impl Render for SubagentLine {
             false => (aurora::tinta(cx), aurora::nevoa(cx)),
         };
         let tip = whole.clone();
+        let menu = (self.menu.as_ref()).map(|(menu, _)| {
+            deferred(
+                anchored()
+                    .snap_to_window_with_margin(px(8.))
+                    .child(menu.clone()),
+            )
+            .with_priority(POPUP_PRIORITY)
+        });
         h_flex()
             .flex_1()
             .min_w_0()
             .gap(px(8.))
+            .children(menu)
             .id(self.element("line"))
             .aria_label(whole.clone())
             .aria_description(whole)
@@ -2903,6 +2934,14 @@ impl Workspace {
         let focus = line.read(cx).focus.clone();
         let (open, menu_session, id) = (session.clone(), session.clone(), id.to_string());
         let (menu_id, workspace) = (id.clone(), cx.entity().downgrade());
+        let build: MenuBuild = Rc::new(move |menu, window, cx| {
+            let Some(w) = workspace.upgrade() else {
+                return menu;
+            };
+            track_menu(None, cx);
+            Workspace::subagent_menu(menu, &w, &menu_session, &menu_id, window, cx)
+        });
+        let (keyed, shown) = (build.clone(), line.clone());
         Some(
             aurora::tab(false, cx)
                 .id(("sub-row", key))
@@ -2933,13 +2972,14 @@ impl Workspace {
                 }))
                 .test_support()
                 .track_focus(&focus)
-                .context_menu(move |menu, window, cx| {
-                    let Some(w) = workspace.upgrade() else {
-                        return menu;
-                    };
-                    track_menu(None, cx);
-                    Workspace::subagent_menu(menu, &w, &menu_session, &menu_id, window, cx)
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "f10" && event.keystroke.modifiers.shift {
+                        cx.stop_propagation();
+                        let build = keyed.clone();
+                        shown.update(cx, |line, cx| line.open_menu(build, window, cx));
+                    }
                 })
+                .context_menu(move |menu, window, cx| build(menu, window, cx))
                 .into_any_element(),
         )
     }
@@ -7558,13 +7598,26 @@ pub(crate) mod tests {
 
     /// Moves the focus to the subagent row of `id` in `session`, as Tab would.
     #[cfg(unix)]
-    fn focus_row(session: &Entity<ChatSession>, id: &str, cx: &mut VisualTestContext) {
-        let line = session.read_with(cx, |s, _| s.sub_lines[id].clone());
-        let focus = line.read_with(cx, |l, _| l.focus.clone());
+    /// Puts the caret in the sessions filter (⌘K) and Tabs to subagent row `n`, as a person
+    /// without a mouse.
+    fn tab_to_row(workspace: &Entity<Workspace>, n: usize, cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
-            window.focus(&focus, cx);
-            window.render_frame(cx);
+            workspace.update(cx, |w, cx| {
+                w.filter_sessions(&crate::app::FilterSessions, window, cx)
+            })
         });
+        cx.run_until_parked();
+        for _ in 0..100 {
+            let on_it = cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(sub_row(n)).focused() == Some(true)
+            });
+            if on_it {
+                return;
+            }
+            cx.simulate_keystrokes("tab");
+        }
+        panic!("Tab never reached the subagent row {n}");
     }
 
     #[cfg(unix)]
@@ -7576,10 +7629,7 @@ pub(crate) mod tests {
         let on_screen =
             |cx: &mut VisualTestContext| shown(&workspace, cx).contains(&Some(session.entity_id()));
         assert!(!on_screen(cx), "another session is open");
-        press(sub_row(1), cx);
-        assert!(on_screen(cx), "click opens the session");
-        assert_eq!(drawer_of(&session, cx).as_deref(), Some("b"));
-        for (key, id) in [("space", "b"), ("enter", "a")] {
+        let reset = |cx: &mut VisualTestContext| {
             session.update(cx, |s, cx| s.open_drawer(None, cx));
             workspace.update(cx, |w, cx| {
                 let pane = w.focused_pane;
@@ -7588,14 +7638,18 @@ pub(crate) mod tests {
             });
             cx.run_until_parked();
             assert!(!on_screen(cx));
-            focus_row(&session, id, cx);
-            let f = cx.update(|w, _| w.find(sub_row(if id == "a" { 0 } else { 1 })).focused());
-            assert_eq!(f, Some(true), "row focused");
+        };
+        for (key, id) in [("space", "b"), ("enter", "a")] {
+            tab_to_row(&workspace, if id == "a" { 0 } else { 1 }, cx);
             cx.update(|window, cx| window.press(key, cx));
             cx.run_until_parked();
             assert!(on_screen(cx), "{key} opens the session");
             assert_eq!(drawer_of(&session, cx).as_deref(), Some(id), "{key}");
+            reset(cx);
         }
+        press(sub_row(1), cx);
+        assert!(on_screen(cx), "click opens the session");
+        assert_eq!(drawer_of(&session, cx).as_deref(), Some("b"));
     }
 
     #[cfg(unix)]
@@ -7644,5 +7698,22 @@ pub(crate) mod tests {
         }
         click_entry("Open", cx);
         assert_eq!(drawer_of(&session, cx).as_deref(), Some("a"));
+    }
+
+    /// SR-26: Shift+F10 on a focused row opens the menu a right-click does.
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_shift_f10_opens_the_row_menu(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (workspace, session, cx) = with_subagents(&[("a", Running)], cx);
+        let _other = start_now(&workspace, cx);
+        tab_to_row(&workspace, 0, cx);
+        assert!(menu_names(cx).is_empty(), "closed until asked");
+        cx.update(|window, cx| window.press("shift-f10", cx));
+        cx.run_until_parked();
+        assert_eq!(menu_names(cx), ["Open", "Session"]);
+        click_entry("Open", cx);
+        assert_eq!(drawer_of(&session, cx).as_deref(), Some("a"));
+        assert!(menu_names(cx).is_empty(), "the menu closed");
     }
 }
