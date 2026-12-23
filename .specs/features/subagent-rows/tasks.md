@@ -159,10 +159,10 @@ T10 → T11
 
 **Done when**:
 
-- [ ] `child_rows` and the section count take `now`, so tests use a literal clock (L-029)
-- [ ] `line_two` no longer adds the subagent extra
-- [ ] Tests pass: `sidebar::tests::r15_rows_follow_announcement_order_active_first`, `sidebar::tests::r15_no_rows_for_done_snoozed_or_exited`, `sidebar::tests::r15_agent_exit_removes_the_rows`, `sidebar::tests::r15_section_count_ignores_subagent_rows`, `sidebar::tests::r15_two_idle_fold_into_one_row`, `sidebar::tests::r15_lone_idle_stays_a_row`, `sidebar::tests::r15_chip_dot_shows_the_most_urgent_child`, `sidebar::tests::r15_subtitle_has_no_subagent_extra`, `sidebar::tests::r15_nested_sessions_draw_before_subagent_rows`, `sidebar::tests::r15_nested_stay_visible_and_count_counts_subagents_only` (10 new)
-- [ ] Gate passes (the full `Run wai` line), `**Build**` line passes
+- [x] `child_rows` and the section count take `now`, so tests use a literal clock (L-029)
+- [x] `line_two` no longer adds the subagent extra
+- [x] Tests pass: `sidebar::tests::r15_rows_follow_announcement_order_active_first`, `sidebar::tests::r15_no_rows_for_done_snoozed_or_exited`, `sidebar::tests::r15_agent_exit_removes_the_rows`, `sidebar::tests::r15_section_count_ignores_subagent_rows`, `sidebar::tests::r15_two_idle_fold_into_one_row`, `sidebar::tests::r15_lone_idle_stays_a_row`, `sidebar::tests::r15_chip_dot_shows_the_most_urgent_child`, `sidebar::tests::r15_subtitle_has_no_subagent_extra`, `sidebar::tests::r15_nested_sessions_draw_before_subagent_rows`, `sidebar::tests::r15_nested_stay_visible_and_count_counts_subagents_only` (10 new)
+- [x] Gate passes (the full `Run wai` line), `**Build**` line passes
 
 **Tests**: unit and integration, `sidebar::tests`
 **Gate**: full

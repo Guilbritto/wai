@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use gpui_kit::assets::IconName as Lucide;
@@ -18,7 +18,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use wai_agent::SessionSummary;
+use wai_agent::{SessionSummary, SubagentState};
 use wai_ext::PanelLocation;
 pub use wai_settings::canonical;
 use wai_settings::{CheckStatus, SessionGroup, WorkArea};
@@ -28,7 +28,7 @@ use crate::app::{FilterSessions, NewSession, ToggleAgents, ToggleDone, ToggleSid
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::bars::{HideEntry, hide_menu};
-use crate::chat::model::ScriptKind;
+use crate::chat::model::{IDLE_AFTER, ScriptKind, Subagent};
 use crate::chat::{ChatItem, ChatModel, ChatSession, DraftView, TurnState};
 use crate::ext_host::PanelIcon;
 use crate::lifecycle::{Lifecycle, Preset, preset_until};
@@ -509,12 +509,100 @@ fn menu_outline(ix: usize, cx: &App) -> impl IntoElement + use<> {
         .border_color(aurora::boreal(cx))
 }
 
-pub(crate) fn live_subagents(m: &ChatModel) -> usize {
-    use wai_agent::SubagentState::{NeedsYou, Running};
-    m.subagents
-        .iter()
-        .filter(|a| matches!(a.state, Running | NeedsYou))
-        .count()
+/// What a session's subagents add under its row (R-15): a row of their own, or the one row that
+/// folds the idle ones (the count).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Child {
+    Sub(String),
+    Fold(usize),
+}
+
+/// A session's subagent rows: the live ones in the order announced, active first. Two or more idle
+/// ones fold into one `Fold(n)` after the active rows (their own rows follow it when `show_idle`);
+/// a lone idle one stays a row. A session that is Snoozed or Done has none, nor one whose agent
+/// exited (that marks its subagents Unknown).
+#[allow(dead_code)] // the child rows (T5) draw them
+pub(crate) fn child_rows(m: &ChatModel, now: Instant, show_idle: bool) -> Vec<Child> {
+    if !matches!(m.lifecycle, Lifecycle::Active) {
+        return Vec::new();
+    }
+    let live = m.subagents.iter().filter(|a| a.live());
+    let (idle, active): (Vec<_>, Vec<_>) = live.partition(|a| a.idle(now, IDLE_AFTER));
+    let sub = |a: &&Subagent| Child::Sub(a.id.clone());
+    let mut rows: Vec<_> = active.iter().map(sub).collect();
+    match idle.len() {
+        0 | 1 => rows.extend(idle.iter().map(sub)),
+        n => {
+            rows.push(Child::Fold(n));
+            if show_idle {
+                rows.extend(idle.iter().map(sub));
+            }
+        }
+    }
+    rows
+}
+
+/// How many subagents the parent's chip counts (`+N`): every live one, idle or not.
+#[allow(dead_code)] // the child chip (T6) draws it
+pub(crate) fn child_count(m: &ChatModel) -> usize {
+    match m.lifecycle {
+        Lifecycle::Active => m.subagents.iter().filter(|a| a.live()).count(),
+        _ => 0,
+    }
+}
+
+/// The chip's dot while the rows are hidden: the most urgent child, NeedsYou then Running; none
+/// when every child is idle.
+#[allow(dead_code)] // the child chip (T6) draws it
+pub(crate) fn chip_dot(m: &ChatModel, now: Instant) -> Option<SubagentState> {
+    let live = || m.subagents.iter().filter(|a| a.live());
+    match () {
+        _ if !matches!(m.lifecycle, Lifecycle::Active) => None,
+        _ if live().any(|a| a.state == SubagentState::NeedsYou) => Some(SubagentState::NeedsYou),
+        _ if live().any(|a| !a.idle(now, IDLE_AFTER)) => Some(SubagentState::Running),
+        _ => None,
+    }
+}
+
+/// What a section lists: its sessions (nested ones too) and the drafts waiting on a question.
+/// Subagent rows are not counted.
+pub(crate) fn section_count(sessions: &[NestedRow], asking: usize) -> usize {
+    sessions.len() + asking
+}
+
+/// One line of a section: a session's row, or a subagent row under the session at `ix`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Entry {
+    Session(NestedRow),
+    Child(usize, Child),
+}
+
+/// A section's lines: each session's row, then its nested sessions (they are always shown), then its
+/// subagent rows.
+#[allow(dead_code)] // the child rows (T5) draw them
+pub(crate) fn lay_out(rows: &[NestedRow], children: impl Fn(usize) -> Vec<Child>) -> Vec<Entry> {
+    let mut out = Vec::new();
+    // The rows still open: a row's subagents come once its nested sessions are done.
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    let close = |open: &mut Vec<(usize, usize)>, out: &mut Vec<Entry>, depth: usize| {
+        while let Some(&(ix, d)) = open.last() {
+            if d < depth {
+                break;
+            }
+            open.pop();
+            out.extend(children(ix).into_iter().map(|c| Entry::Child(ix, c)));
+        }
+    };
+    for row in rows {
+        close(&mut open, &mut out, row.depth);
+        out.push(Entry::Session(row.clone()));
+        // A second row for a child that needs you has no subagents of its own.
+        if !row.again {
+            open.push((row.ix, row.depth));
+        }
+    }
+    close(&mut open, &mut out, 0);
+    out
 }
 
 /// A history row's date, from the agent's RFC 3339 `updated_at`: its age as `short_age` gives
@@ -1209,7 +1297,7 @@ impl Workspace {
                         .map(|(ix, d)| self.draft_row(*ix, d, cx).into_any_element());
                     open.chain(waiting).collect()
                 };
-                let (count, first) = (sessions.len() + asking.len(), ungrouped.is_empty());
+                let (count, first) = (section_count(sessions, asking.len()), ungrouped.is_empty());
                 ungrouped.push(self.section(key, id, label, Some(count), rows, first, cx));
             }
         }
@@ -2184,12 +2272,7 @@ impl Workspace {
             }
             _ => short_age(since.elapsed()),
         });
-        let detail = line_two(
-            ("open-detail", ix),
-            pr_line(&status, s.pr.as_ref()),
-            live_subagents(&s.model),
-            cx,
-        );
+        let detail = line_two(("open-detail", ix), pr_line(&status, s.pr.as_ref()), cx);
         // Review keeps the row of the session it reviews marked while it has the focus.
         let active = match &self.panes[self.focused_pane] {
             Pane::Review(review) => review.read(cx).session() == Some(session),
@@ -2343,10 +2426,9 @@ impl Workspace {
             Some(s) => line_two(
                 ("draft-detail", ix),
                 detail(&s.model, s.changed_files().len()),
-                live_subagents(&s.model),
                 cx,
             ),
-            None => line_two(("draft-detail", ix), Detail::Draft, 0, cx),
+            None => line_two(("draft-detail", ix), Detail::Draft, cx),
         };
         let title_color = match starting {
             Some(_) => theme.foreground,
@@ -3014,27 +3096,15 @@ fn chip_button(id: impl Into<ElementId>, icon: IconName, tip: &'static str) -> B
         .focus_visible(|style| style.opacity(1.))
 }
 
-/// A row's second line (11 px, muted; orange while it waits on the user): what the session does,
-/// then its live subagents. Its accessible name is the whole line.
-fn line_two(id: impl Into<ElementId>, detail: Detail, live: usize, cx: &App) -> impl IntoElement {
+/// A row's second line (11 px, muted; orange while it waits on the user): what the session does.
+/// Its accessible name is the whole line.
+fn line_two(id: impl Into<ElementId>, detail: Detail, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let hold = matches!(
         detail,
         Detail::Edit { .. } | Detail::Approval { .. } | Detail::Question { .. } | Detail::Setup
     );
     let text = words(&detail).replace('\n', " ");
-    // Extra facts are their own elements, not joined by a middle dot.
-    let mut extras = Vec::new();
-    match live {
-        0 => {}
-        1 => extras.push("1 subagent".into()),
-        n => extras.push(format!("{n} subagents")),
-    }
-    let name = [text.clone()]
-        .into_iter()
-        .chain(extras.clone())
-        .collect::<Vec<_>>()
-        .join(", ");
     h_flex()
         .id(id)
         .gap(px(6.))
@@ -3044,9 +3114,8 @@ fn line_two(id: impl Into<ElementId>, detail: Detail, live: usize, cx: &App) -> 
             true => aurora::brasa_text(cx),
             false => theme.muted_foreground,
         })
-        .aria_label(name)
+        .aria_label(text.clone())
         .child(div().min_w_0().truncate().child(text))
-        .children(extras.into_iter().map(|e| div().flex_none().child(e)))
         .test_support()
 }
 
@@ -6031,5 +6100,236 @@ pub(crate) mod tests {
             label(("open-glyph", 1usize), cx).as_deref(),
             Some("Working")
         );
+    }
+    mod r15_rows {
+        use std::time::{Duration, Instant};
+
+        use wai_agent::SubagentState::{self, Done, Failed, NeedsYou, Running, Stopped};
+
+        use super::super::{
+            Bucket, Child, Entry, IDLE_AFTER, child_count, child_rows, chip_dot, lay_out, nest,
+            section_count,
+        };
+        use crate::chat::ChatModel;
+        use crate::chat::model::Subagent;
+        use crate::lifecycle::Lifecycle;
+
+        /// A subagent whose last event came `quiet` seconds before `now`.
+        fn sub(id: &str, state: SubagentState, quiet: u64, now: Instant) -> Subagent {
+            Subagent {
+                id: id.into(),
+                title: id.to_uppercase(),
+                kind: None,
+                state,
+                used: None,
+                started: now - Duration::from_secs(600),
+                ended: None,
+                turn: 1,
+                said: Vec::new(),
+                plan: Vec::new(),
+                can_stop: false,
+                last_event: now - Duration::from_secs(quiet),
+            }
+        }
+
+        fn model(subs: Vec<Subagent>) -> ChatModel {
+            ChatModel {
+                subagents: subs,
+                ..ChatModel::default()
+            }
+        }
+
+        fn ids(rows: &[Child]) -> Vec<String> {
+            rows.iter()
+                .map(|c| match c {
+                    Child::Sub(id) => id.clone(),
+                    Child::Fold(n) => format!("fold {n}"),
+                })
+                .collect()
+        }
+
+        #[test]
+        fn r15_rows_follow_announcement_order_active_first() {
+            let now = Instant::now();
+            let m = model(vec![
+                sub("a", Running, 90, now),
+                sub("b", Running, 5, now),
+                sub("c", NeedsYou, 5, now),
+                sub("d", Running, 0, now),
+            ]);
+            // a is idle (alone), so it follows the active b, c and d, each in announcement order.
+            assert_eq!(ids(&child_rows(&m, now, false)), ["b", "c", "d", "a"]);
+        }
+
+        #[test]
+        fn r15_no_rows_for_done_snoozed_or_exited() {
+            let now = Instant::now();
+            let settled = model(vec![
+                sub("a", Done, 0, now),
+                sub("b", Stopped, 0, now),
+                sub("c", Failed, 0, now),
+                sub("d", Running, 0, now),
+            ]);
+            assert_eq!(ids(&child_rows(&settled, now, false)), ["d"]);
+            for lifecycle in [Lifecycle::Done, Lifecycle::Snoozed { until: 9, at: 0 }] {
+                let mut m = settled.clone();
+                m.lifecycle = lifecycle;
+                assert!(child_rows(&m, now, true).is_empty());
+                assert_eq!(child_count(&m), 0);
+                assert_eq!(chip_dot(&m, now), None);
+            }
+        }
+
+        #[test]
+        fn r15_agent_exit_removes_the_rows() {
+            let now = Instant::now();
+            let mut m = model(vec![sub("a", Running, 0, now), sub("b", NeedsYou, 0, now)]);
+            assert_eq!(ids(&child_rows(&m, now, false)), ["a", "b"]);
+            m.on_exited(None);
+            assert!(child_rows(&m, now, false).is_empty());
+            assert_eq!(child_count(&m), 0);
+        }
+
+        #[test]
+        fn r15_section_count_ignores_subagent_rows() {
+            let now = Instant::now();
+            let m = model(vec![sub("a", Running, 0, now), sub("b", Running, 0, now)]);
+            let list = [(0, Bucket::Working), (1, Bucket::Working)];
+            let [_, working, ..] = nest(&list, |_| None, |_| false);
+            let lines = lay_out(&working, |_| child_rows(&m, now, true));
+            assert_eq!(lines.len(), 6, "two sessions, each with two subagent rows");
+            assert_eq!(section_count(&working, 0), 2);
+            assert_eq!(section_count(&working, 1), 3, "a waiting draft counts");
+        }
+
+        #[test]
+        fn r15_two_idle_fold_into_one_row() {
+            let now = Instant::now();
+            let m = model(vec![
+                sub("a", Running, 61, now),
+                sub("b", Running, 1, now),
+                sub("c", Running, 60, now),
+                sub("d", Running, 300, now),
+            ]);
+            assert_eq!(ids(&child_rows(&m, now, false)), ["b", "fold 3"]);
+            assert_eq!(
+                ids(&child_rows(&m, now, true)),
+                ["b", "fold 3", "a", "c", "d"]
+            );
+            assert_eq!(IDLE_AFTER, Duration::from_secs(60));
+        }
+
+        #[test]
+        fn r15_lone_idle_stays_a_row() {
+            let now = Instant::now();
+            let m = model(vec![sub("a", Running, 120, now), sub("b", Running, 0, now)]);
+            assert_eq!(ids(&child_rows(&m, now, false)), ["b", "a"]);
+            let only = model(vec![sub("a", Running, 120, now)]);
+            assert_eq!(ids(&child_rows(&only, now, false)), ["a"]);
+        }
+
+        #[test]
+        fn r15_chip_dot_shows_the_most_urgent_child() {
+            let now = Instant::now();
+            let both = model(vec![sub("a", Running, 0, now), sub("b", NeedsYou, 0, now)]);
+            assert_eq!(chip_dot(&both, now), Some(NeedsYou));
+            let running = model(vec![sub("a", Running, 0, now), sub("b", Running, 200, now)]);
+            assert_eq!(chip_dot(&running, now), Some(Running));
+            let idle = model(vec![
+                sub("a", Running, 70, now),
+                sub("b", Running, 200, now),
+            ]);
+            assert_eq!(chip_dot(&idle, now), None);
+            assert_eq!(child_count(&idle), 2, "the chip still counts idle ones");
+            assert_eq!(chip_dot(&model(Vec::new()), now), None);
+        }
+
+        #[test]
+        fn r15_nested_sessions_draw_before_subagent_rows() {
+            let now = Instant::now();
+            // 0 opened 1 and 2; 1 opened 3.
+            let list = [
+                (0, Bucket::Active),
+                (1, Bucket::Active),
+                (2, Bucket::Active),
+                (3, Bucket::Active),
+            ];
+            let opener = |ix| match ix {
+                1 | 2 => Some(0),
+                3 => Some(1),
+                _ => None,
+            };
+            let [_, _, rows, ..] = nest(&list, opener, |_| false);
+            let m = model(vec![sub("x", Running, 0, now)]);
+            let lines = lay_out(&rows, |ix| match ix {
+                0 => child_rows(&m, now, false),
+                _ => Vec::new(),
+            });
+            let order: Vec<String> = lines
+                .iter()
+                .map(|e| match e {
+                    Entry::Session(r) => format!("session {}", r.ix),
+                    Entry::Child(ix, c) => {
+                        format!("child {ix} {}", ids(std::slice::from_ref(c))[0])
+                    }
+                })
+                .collect();
+            assert_eq!(
+                order,
+                [
+                    "session 0",
+                    "session 1",
+                    "session 3",
+                    "session 2",
+                    "child 0 x"
+                ]
+            );
+        }
+
+        #[test]
+        fn r15_nested_stay_visible_and_count_counts_subagents_only() {
+            let now = Instant::now();
+            let list = [(0, Bucket::Active), (1, Bucket::Active)];
+            let [_, _, rows, ..] = nest(&list, |ix| (ix == 1).then_some(0), |_| false);
+            let m = model(vec![sub("x", Running, 0, now), sub("y", Running, 0, now)]);
+            // Rows hidden: no subagent entry, and the nested session still draws.
+            let hidden = lay_out(&rows, |_| Vec::new());
+            assert_eq!(hidden.len(), 2);
+            assert!(hidden.iter().all(|e| matches!(e, Entry::Session(_))));
+            // The chip counts the two subagents, not the nested session.
+            assert_eq!(child_count(&m), 2);
+            let shown = lay_out(&rows, |ix| match ix {
+                0 => child_rows(&m, now, false),
+                _ => Vec::new(),
+            });
+            assert_eq!(shown.len(), 4);
+        }
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_subtitle_has_no_subagent_extra(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        let session = start_now(&workspace, cx);
+        let before = label(("open-detail", 0usize), cx);
+        for id in ["a", "b"] {
+            session.update(cx, |s, cx| {
+                s.handle_event(
+                    &SessionEvent::Subagent(wai_agent::SubagentPatch {
+                        id: id.into(),
+                        title: Some(id.into()),
+                        state: Some(wai_agent::SubagentState::Running),
+                        ..Default::default()
+                    }),
+                    cx,
+                )
+            });
+        }
+        cx.run_until_parked();
+        let after = label(("open-detail", 0usize), cx);
+        assert!(before.is_some());
+        assert_eq!(after, before, "no \"2 subagents\" in the line's name");
+        assert!(!after.unwrap().contains("subagent"));
     }
 }
