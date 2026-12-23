@@ -2,7 +2,7 @@
 
 **Approved**: 2026-12-23 - user: "Aprovo as quatro (Recomendado)"
 
-Roadmap item R-15 (`docs/ROADMAP.md`, branch `docs/roadmap`). Orca's behaviour is binding (owner, 2026-12-23: "Vamos fazer igual ao Orca"). The owner's standing rule for the doubts (2026-12-23): "Sempre nessas dúvidas segue o que o orca faz, ou o recomendado", so each doubt takes Orca's behaviour when Orca's code has one, else the recommended option. Not approved.
+Roadmap item R-15 (`docs/ROADMAP.md`, branch `docs/roadmap`). Orca's behaviour is binding (owner, 2026-12-23: "Vamos fazer igual ao Orca"). The owner's standing rule for the doubts (2026-12-23): "Sempre nessas dúvidas segue o que o orca faz, ou o recomendado", so each doubt takes Orca's behaviour when Orca's code has one, else the recommended option.
 
 ## Problem Statement
 
