@@ -721,6 +721,10 @@ impl Render for SubagentLine {
             true => (aurora::brasa_text(cx), aurora::brasa_text(cx)),
             false => (aurora::tinta(cx), aurora::nevoa(cx)),
         };
+        let title_weight = match hold {
+            true => FontWeight::SEMIBOLD,
+            false => FontWeight::NORMAL,
+        };
         let tip = whole.clone();
         let menu = (self.menu.as_ref()).map(|(menu, _)| {
             deferred(
@@ -752,6 +756,7 @@ impl Render for SubagentLine {
                             .max_w_full()
                             .truncate()
                             .text_color(title_color)
+                            .font_weight(title_weight)
                             .child(name),
                     )
                     .when(!detail.is_empty(), |el| {
@@ -2796,8 +2801,8 @@ impl Workspace {
             .text_size(fonts::ui(cx, 12.))
             .children(lines)
             .child(
-                ring_glyph(cx)
-                    .opacity(IDLE_GLYPH_OPACITY)
+                SubGlyph::Fold
+                    .draw(key, &self.spinning, cx)
                     .id(("sub-fold-glyph", key))
                     .test_support(),
             )
@@ -2807,6 +2812,7 @@ impl Workspace {
                     .min_w_0()
                     .truncate()
                     .text_color(aurora::nevoa(cx))
+                    .font_weight(FontWeight::MEDIUM)
                     .child(format!("{n} idle")),
             )
             .child(
@@ -2890,9 +2896,15 @@ impl Workspace {
                 .text_color(aurora::nevoa(cx))
                 .hover(|el| el.bg(cx.theme().list_hover))
                 .aria_label(name)
+                .child(
+                    div()
+                        .id(("open-chevron", ix))
+                        .flex_none()
+                        .child(Icon::new(chevron).size(px(12.)))
+                        .test_support(),
+                )
                 .children(dot)
                 .children(count)
-                .child(Icon::new(chevron).size(px(12.)))
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     session.update(cx, |s, cx| {
@@ -2922,13 +2934,8 @@ impl Workspace {
         let sub = s.model.subagents.iter().find(|a| a.id == id)?;
         let line = s.sub_lines.get(id)?.clone();
         let idle = sub.idle(cx.background_executor().now(), IDLE_AFTER);
-        let (name, glyph) = match sub.state {
-            SubagentState::NeedsYou => {
-                ("Needs you", disc_glyph(aurora::brasa(cx), Lucide::Hand, cx))
-            }
-            _ if idle => ("Idle", ring_glyph(cx).opacity(IDLE_GLYPH_OPACITY)),
-            _ => ("Running", glyph_box().child(self.spinning.clone())),
-        };
+        let kind = SubGlyph::of(sub.state, idle);
+        let (name, glyph) = (kind.name(), kind.draw(key, &self.spinning, cx));
         let row = child_geometry(key, parent, last);
         let lines = lines_of(&SUBAGENT_LINES, key, &row, cx);
         let focus = line.read(cx).focus.clone();
@@ -3726,6 +3733,72 @@ pub(crate) fn title_weight(detail: &Detail) -> FontWeight {
             FontWeight::SEMIBOLD
         }
         _ => FontWeight::NORMAL,
+    }
+}
+
+/// What a subagent row's glyph draws: the one mapping from state to glyph, colour role and
+/// opacity, used by the subagent rows and the fold row alike.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SubGlyph {
+    /// The spinner in the running colour.
+    Spinner,
+    /// The hand on the signal colour.
+    Hand,
+    /// A ring with a dot at its centre.
+    Idle,
+    /// The fold row's: the idle ring, muted.
+    Fold,
+}
+
+impl SubGlyph {
+    pub(crate) fn of(state: SubagentState, idle: bool) -> Self {
+        match state {
+            SubagentState::NeedsYou => Self::Hand,
+            _ if idle => Self::Idle,
+            _ => Self::Spinner,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Spinner => "Running",
+            Self::Hand => "Needs you",
+            Self::Idle | Self::Fold => "Idle",
+        }
+    }
+
+    pub(crate) fn opacity(self) -> f32 {
+        match self {
+            Self::Fold => IDLE_GLYPH_OPACITY,
+            _ => 1.,
+        }
+    }
+
+    /// The palette role that colours it: the spinner, the disc or the ring.
+    pub(crate) fn tone(self, cx: &App) -> Hsla {
+        match self {
+            Self::Spinner => aurora::ceu(cx),
+            Self::Hand => aurora::brasa(cx),
+            Self::Idle | Self::Fold => aurora::borda_forte(cx),
+        }
+    }
+
+    pub(crate) fn draw(self, key: usize, spinning: &Entity<Spinning>, cx: &App) -> Div {
+        let mark = |id: &'static str| div().id((id, key)).test_support();
+        match self {
+            Self::Spinner => glyph_box().child(mark("sub-glyph-spinner").child(spinning.clone())),
+            Self::Hand => disc_glyph(self.tone(cx), Lucide::Hand, cx),
+            Self::Idle | Self::Fold => glyph_box()
+                .border_1()
+                .border_color(self.tone(cx))
+                .opacity(self.opacity())
+                .child(
+                    mark("sub-glyph-dot")
+                        .size(px(7.))
+                        .rounded_full()
+                        .bg(aurora::nevoa(cx)),
+                ),
+        }
     }
 }
 
@@ -7158,6 +7231,7 @@ pub(crate) mod tests {
         cx.run_until_parked();
     }
 
+    #[cfg(unix)]
     fn sub_row(n: usize) -> (&'static str, usize) {
         ("sub-row", n)
     }
@@ -7229,6 +7303,61 @@ pub(crate) mod tests {
             label(("sub-glyph", 1usize), cx).as_deref(),
             Some("Needs you")
         );
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_glyph_mapping_is_one_table(cx: &mut TestAppContext) {
+        use super::SubGlyph::{self, *};
+        use wai_agent::SubagentState::{NeedsYou, Running};
+        let (_workspace, cx) = open(cx, fake_settings(""));
+        cx.update(|_, cx| {
+            let look = |g: SubGlyph| (g.name(), g.opacity(), g.tone(cx));
+            assert_eq!(SubGlyph::of(Running, false), Spinner);
+            assert_eq!(SubGlyph::of(NeedsYou, false), Hand);
+            assert_eq!(SubGlyph::of(NeedsYou, true), Hand, "needing you beats idle");
+            assert_eq!(SubGlyph::of(Running, true), Idle);
+            assert_eq!(look(Spinner), ("Running", 1., crate::aurora::ceu(cx)));
+            assert_eq!(look(Hand), ("Needs you", 1., crate::aurora::brasa(cx)));
+            assert_eq!(look(Idle), ("Idle", 1., crate::aurora::borda_forte(cx)));
+            assert_eq!(look(Fold), ("Idle", 0.6, crate::aurora::borda_forte(cx)));
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_each_state_draws_its_own_glyph(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::{NeedsYou, Running};
+        let (workspace, session, cx) = with_subagents(
+            &[
+                ("a", Running),
+                ("b", NeedsYou),
+                ("c", Running),
+                ("d", Running),
+            ],
+            cx,
+        );
+        go_quiet(&workspace, &session, &["c", "d"], cx);
+        let drawn = |id: (&'static str, usize), cx: &mut VisualTestContext| bounds_of(id, cx);
+        assert!(
+            drawn(("sub-glyph-spinner", 0), cx).is_some(),
+            "running spins"
+        );
+        assert!(drawn(("sub-glyph-dot", 0), cx).is_none());
+        assert!(
+            drawn(("sub-glyph-spinner", 1), cx).is_none(),
+            "the hand is no spinner"
+        );
+        assert!(drawn(("sub-glyph-dot", 1), cx).is_none());
+        assert_eq!(
+            label(("sub-glyph", 1usize), cx).as_deref(),
+            Some("Needs you")
+        );
+        let fold = drawn(("sub-fold-glyph", 2), cx).unwrap();
+        let dot = drawn(("sub-glyph-dot", 2), cx).expect("the fold's glyph has a centre dot");
+        assert_eq!(dot.size, size(px(7.), px(7.)));
+        assert_eq!(dot.center(), fold.center(), "the dot sits at the centre");
+        assert!(drawn(("sub-glyph-spinner", 2), cx).is_none());
     }
 
     #[test]
@@ -7525,6 +7654,14 @@ pub(crate) mod tests {
             label(("open-dot", 0usize), cx).as_deref(),
             Some("Needs you")
         );
+        let x = |id: (&'static str, usize), cx: &mut VisualTestContext| {
+            bounds_of(id, cx).unwrap().origin.x
+        };
+        assert!(
+            x(("open-chevron", 0), cx) < x(("open-dot", 0), cx)
+                && x(("open-dot", 0), cx) < x(("open-more", 0), cx),
+            "chevron, dot, +N"
+        );
         press(chip, cx);
         assert_eq!(label(chip, cx).as_deref(), Some("Hide 2 subagents"));
         assert_eq!(
@@ -7600,6 +7737,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     /// Puts the caret in the sessions filter (⌘K) and Tabs to subagent row `n`, as a person
     /// without a mouse.
+    #[cfg(unix)]
     fn tab_to_row(workspace: &Entity<Workspace>, n: usize, cx: &mut VisualTestContext) {
         cx.update(|window, cx| {
             workspace.update(cx, |w, cx| {
