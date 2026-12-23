@@ -2791,6 +2791,7 @@ mod tests {
                 turn: s.model.turn,
                 said: Vec::new(),
                 plan: Vec::new(),
+                last_event: std::time::Instant::now(),
                 can_stop: false,
             });
             s.open_drawer(Some("old".into()), cx);
@@ -2942,6 +2943,7 @@ mod tests {
                     turn: 0,
                     said: Vec::new(),
                     plan: Vec::new(),
+                    last_event: std::time::Instant::now(),
                     can_stop: false,
                 });
             }
@@ -3100,6 +3102,7 @@ mod tests {
                 turn: s.model.turn,
                 said: Vec::new(),
                 plan: Vec::new(),
+                last_event: std::time::Instant::now(),
                 can_stop: false,
             });
             s.open_drawer(Some("old".into()), cx);

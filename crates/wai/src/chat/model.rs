@@ -1,7 +1,7 @@
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use wai_agent::{
     CommandInfo, ConfigOption, FileDiff, Location, ModeInfo, PermissionRequest, PlanEntry,
@@ -303,6 +303,43 @@ pub struct Subagent {
     pub plan: Vec<PlanEntry>,
     /// The agent lets wai stop it alone.
     pub can_stop: bool,
+    /// When it last sent a patch, text or tool event: `idle` reads it.
+    pub last_event: Instant,
+}
+
+/// A Running subagent with no event for this long is idle (R-15 SR-12).
+#[allow(dead_code)] // the idle timers (T2) read it
+pub const IDLE_AFTER: Duration = Duration::from_secs(60);
+
+impl Subagent {
+    /// Running or NeedsYou: the states that get a sidebar row.
+    pub fn live(&self) -> bool {
+        matches!(self.state, SubagentState::Running | SubagentState::NeedsYou)
+    }
+
+    #[allow(dead_code)] // the idle timers (T2) read it
+    /// Running, and silent for `after` at `now`.
+    pub fn idle(&self, now: Instant, after: Duration) -> bool {
+        self.state == SubagentState::Running
+            && now.saturating_duration_since(self.last_event) >= after
+    }
+
+    #[allow(dead_code)] // the child rows (T4) read it
+    /// What the row says after the title: its running tool, else the last line it said, else
+    /// its kind.
+    pub fn detail(&self, model: &ChatModel) -> String {
+        if let Some(tool) = model.subagent_tool(&self.id) {
+            return tool.lines().next().unwrap_or_default().trim().into();
+        }
+        let words = self.said.iter().rev().find_map(|said| match said {
+            Said::Text(t) => t.lines().rev().map(str::trim).find(|l| !l.is_empty()),
+            _ => None,
+        });
+        match words {
+            Some(line) => line.into(),
+            None => self.kind.clone().unwrap_or_default(),
+        }
+    }
 }
 
 fn is_terminal(state: SubagentState) -> bool {
@@ -639,6 +676,7 @@ impl ChatModel {
                 }));
                 let line = v.subagent.as_deref().and_then(|id| self.subagent_mut(id));
                 if let Some(line) = line {
+                    line.last_event = Instant::now();
                     line.said.push(Said::Call(ix));
                 }
                 Some(ix)
@@ -688,6 +726,7 @@ impl ChatModel {
             SessionEvent::Subagent(patch) => Some(self.patch_subagent(patch)),
             SessionEvent::SubagentSaid { id, thought, text } => {
                 if let Some(line) = self.subagent_mut(id) {
+                    line.last_event = Instant::now();
                     match (line.said.last_mut(), thought) {
                         (Some(Said::Thought(t)), true) | (Some(Said::Text(t)), false) => {
                             t.push_str(text)
@@ -736,6 +775,7 @@ impl ChatModel {
                 line.kind = patch.description.clone().or(line.kind.take());
                 line.used = patch.used.or(line.used);
                 line.can_stop = patch.can_stop.unwrap_or(line.can_stop);
+                line.last_event = Instant::now();
                 if line.ended.is_none() && is_terminal(line.state) {
                     line.ended = Some(Instant::now());
                 }
@@ -755,6 +795,7 @@ impl ChatModel {
                     said: Vec::new(),
                     plan: Vec::new(),
                     can_stop: patch.can_stop.unwrap_or(false),
+                    last_event: Instant::now(),
                 };
                 let seen = (line.title.clone(), line.state);
                 self.subagents.push(line);
@@ -786,21 +827,17 @@ impl ChatModel {
 
     /// The subagents of this turn, and any still running from an earlier one.
     pub fn shown_subagents(&self) -> Vec<&Subagent> {
-        let live =
-            |s: &Subagent| matches!(s.state, SubagentState::Running | SubagentState::NeedsYou);
         self.subagents
             .iter()
-            .filter(|s| s.turn == self.turn || live(s))
+            .filter(|s| s.turn == self.turn || s.live())
             .collect()
     }
 
     /// Whether wai can stop subagent `id` now: Running or NeedsYou, and its agent allows it.
     pub fn stoppable(&self, id: &str) -> bool {
-        self.subagents.iter().any(|s| {
-            s.id == id
-                && s.can_stop
-                && matches!(s.state, SubagentState::Running | SubagentState::NeedsYou)
-        })
+        self.subagents
+            .iter()
+            .any(|s| s.id == id && s.can_stop && s.live())
     }
 
     /// `{subagent title}: ` for a request a known subagent made.
@@ -831,6 +868,11 @@ impl ChatModel {
         }
         if let Some(locations) = &p.locations {
             t.locations = locations.clone();
+        }
+        if let Some(id) = t.subagent.clone()
+            && let Some(line) = self.subagent_mut(&id)
+        {
+            line.last_event = Instant::now();
         }
         Some(idx)
     }
@@ -1210,6 +1252,114 @@ mod tests {
 
     fn ids(v: Vec<&Subagent>) -> Vec<&str> {
         v.into_iter().map(|s| s.id.as_str()).collect()
+    }
+
+    /// R-15 SR-05: the running tool, else the last line it said, else its kind.
+    #[test]
+    fn r15_detail_prefers_tool_then_words_then_kind() {
+        let mut m = ChatModel::default();
+        m.apply(&SessionEvent::Subagent(SubagentPatch {
+            description: Some("Explore".into()),
+            ..running("a")
+        }));
+        assert_eq!(m.subagents[0].detail(&m), "Explore");
+        m.apply(&said("a", false, "Looking at it\nChecked 9 links\n"));
+        m.apply(&said("a", true, "hmm, a thought"));
+        assert_eq!(m.subagents[0].detail(&m), "Checked 9 links");
+        m.apply(&call(
+            "t1",
+            "Grep NEST_STEP",
+            ToolStatus::InProgress,
+            Some("a"),
+        ));
+        assert_eq!(m.subagents[0].detail(&m), "Grep NEST_STEP");
+        m.apply(&SessionEvent::ToolCallUpdate(ToolCallPatch {
+            id: "t1".into(),
+            title: None,
+            status: Some(ToolStatus::Completed),
+            content: None,
+            locations: None,
+        }));
+        assert_eq!(m.subagents[0].detail(&m), "Checked 9 links");
+    }
+
+    /// R-15 SR-08: only Running and NeedsYou are live; every settled state leaves.
+    #[test]
+    fn r15_rows_leave_when_the_subagent_ends() {
+        let mut m = ChatModel::default();
+        m.apply(&subagent("a", Some("A"), Some(SubagentState::Running)));
+        m.apply(&subagent("b", Some("B"), Some(SubagentState::NeedsYou)));
+        let live = |m: &ChatModel| m.subagents.iter().map(Subagent::live).collect::<Vec<_>>();
+        assert_eq!(live(&m), [true, true]);
+        for end in [
+            SubagentState::Done,
+            SubagentState::Stopped,
+            SubagentState::Failed,
+            SubagentState::Ended,
+        ] {
+            m.apply(&subagent("a", None, Some(end)));
+            m.apply(&subagent("b", None, Some(end)));
+            assert_eq!(live(&m), [false, false], "{end:?}");
+            m.apply(&subagent("a", None, Some(SubagentState::Running)));
+            m.apply(&subagent("b", None, Some(SubagentState::NeedsYou)));
+        }
+    }
+
+    /// R-15 SR-12: Running and silent for 60 s is idle, at the edge and not before.
+    #[test]
+    fn r15_idle_after_60s_without_events() {
+        let mut m = ChatModel::default();
+        m.apply(&subagent("a", Some("A"), Some(SubagentState::Running)));
+        let t0 = Instant::now();
+        m.subagents[0].last_event = t0;
+        assert_eq!(IDLE_AFTER, Duration::from_secs(60));
+        let idle = |m: &ChatModel, secs: u64, ms: u64| {
+            let at = t0 + Duration::from_secs(secs) + Duration::from_millis(ms);
+            m.subagents[0].idle(at, IDLE_AFTER)
+        };
+        assert!(!idle(&m, 0, 0));
+        assert!(!idle(&m, 59, 999));
+        assert!(idle(&m, 60, 0));
+        assert!(idle(&m, 600, 0));
+        m.apply(&subagent("a", None, Some(SubagentState::NeedsYou)));
+        m.subagents[0].last_event = t0;
+        assert!(!idle(&m, 600, 0), "only Running goes idle");
+        m.apply(&subagent("a", None, Some(SubagentState::Done)));
+        m.subagents[0].last_event = t0;
+        assert!(!idle(&m, 600, 0));
+    }
+
+    /// R-15 SR-17: a patch, words or a tool event stamps the clock; the subagent is active again.
+    #[test]
+    fn r15_idle_subagent_with_an_event_returns_to_active() {
+        let mut m = ChatModel::default();
+        m.apply(&subagent("a", Some("A"), Some(SubagentState::Running)));
+        m.apply(&call("t1", "Read x", ToolStatus::InProgress, Some("a")));
+        let events = [
+            subagent("a", Some("A2"), None),
+            said("a", false, "words"),
+            call("t2", "Grep y", ToolStatus::InProgress, Some("a")),
+            SessionEvent::ToolCallUpdate(ToolCallPatch {
+                id: "t1".into(),
+                title: None,
+                status: Some(ToolStatus::Completed),
+                content: None,
+                locations: None,
+            }),
+        ];
+        for ev in events {
+            let stale = Instant::now() - Duration::from_secs(120);
+            m.subagents[0].last_event = stale;
+            assert!(m.subagents[0].idle(Instant::now(), IDLE_AFTER));
+            m.apply(&ev);
+            assert!(m.subagents[0].last_event > stale, "{ev:?}");
+            assert!(!m.subagents[0].idle(Instant::now(), IDLE_AFTER), "{ev:?}");
+        }
+        // The session's own tool call is no subagent event.
+        let stale = Instant::now() - Duration::from_secs(120);
+        m.subagents[0].last_event = stale;
+        m.apply(&call("t3", "Own", ToolStatus::InProgress, None));
+        assert_eq!(m.subagents[0].last_event, stale);
     }
 
     #[test]

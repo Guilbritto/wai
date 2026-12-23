@@ -1202,6 +1202,7 @@ async fn lifecycle_shot(
                         turn: 0,
                         said: Vec::new(),
                         plan: Vec::new(),
+                        last_event: std::time::Instant::now(),
                         can_stop: false,
                     });
                     s.model.on_question(wai_agent::QuestionRequest {
@@ -1659,6 +1660,7 @@ async fn review_shot((window, workspace): (AnyWindowHandle, Entity<Workspace>), 
                         turn: 0,
                         said: Vec::new(),
                         plan: Vec::new(),
+                        last_event: std::time::Instant::now(),
                         can_stop: false,
                     });
                     s.model.on_question(wai_agent::QuestionRequest {
@@ -2144,6 +2146,7 @@ async fn source_control_shot(
                         turn: 0,
                         said: Vec::new(),
                         plan: Vec::new(),
+                        last_event: std::time::Instant::now(),
                         can_stop: false,
                     });
                     s.model.on_question(wai_agent::QuestionRequest {

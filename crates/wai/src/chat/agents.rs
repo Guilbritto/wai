@@ -519,6 +519,7 @@ mod tests {
             turn: 0,
             said: Vec::new(),
             plan: Vec::new(),
+            last_event: std::time::Instant::now(),
             can_stop: false,
         };
         assert_eq!(sub_stat(&sub), "9s, ↓ 46k tokens");

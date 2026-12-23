@@ -96,10 +96,10 @@ T10 → T11
 
 **Done when**:
 
-- [ ] `Subagent.last_event` stamped by every patch, text and tool event; `idle(now, after)` and `detail` are pure and take the clock
-- [ ] `IDLE_AFTER` is 60 s
-- [ ] Tests pass: `chat::model::tests::r15_detail_prefers_tool_then_words_then_kind`, `chat::model::tests::r15_rows_leave_when_the_subagent_ends`, `chat::model::tests::r15_idle_after_60s_without_events`, `chat::model::tests::r15_idle_subagent_with_an_event_returns_to_active` (4 new)
-- [ ] Gate passes (the full `Run wai` line), `**Build**` line passes
+- [x] `Subagent.last_event` stamped by every patch, text and tool event; `idle(now, after)` and `detail` are pure and take the clock
+- [x] `IDLE_AFTER` is 60 s
+- [x] Tests pass: `chat::model::tests::r15_detail_prefers_tool_then_words_then_kind`, `chat::model::tests::r15_rows_leave_when_the_subagent_ends`, `chat::model::tests::r15_idle_after_60s_without_events`, `chat::model::tests::r15_idle_subagent_with_an_event_returns_to_active` (4 new)
+- [x] Gate passes (the full `Run wai` line), `**Build**` line passes
 
 **Tests**: unit and integration, `chat::model::tests`
 **Gate**: full
@@ -443,7 +443,7 @@ Proof: `grep -q "### Subagent row" docs/design-system.md && grep -q "idle fold r
 The feature's live state, written as it happens - a compaction gives no warning.
 
 **Settled mid-build:** none yet
-**Dispatched:** none yet
+**Dispatched:** batch 1 (Phases 1+2, T1-T7) at 90a5fac, 2026-12-23
 **Walked:** not yet
 
 ---
