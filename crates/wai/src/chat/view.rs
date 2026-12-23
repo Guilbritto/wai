@@ -288,7 +288,7 @@ pub struct ChatSession {
     pub(super) pickers: Vec<(String, Entity<SelectState<Vec<Choice>>>)>,
     pickers_stale: bool,
     /// The subagent whose drawer is open; `None`: `main`.
-    pub(super) drawer: Option<String>,
+    pub(crate) drawer: Option<String>,
     /// The agent list's keyboard row (0 is `main`) while it has the keys; `None`: the prompt.
     pub(super) agent_cursor: Option<usize>,
     pub(super) agent_scroll: ScrollHandle,

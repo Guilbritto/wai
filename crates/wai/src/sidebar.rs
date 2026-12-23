@@ -458,6 +458,8 @@ pub(crate) fn sub_age(started: Instant, now: Instant) -> String {
 pub(crate) struct SubagentLine {
     session: Entity<ChatSession>,
     id: String,
+    /// The row's focus, so Tab reaches it and Enter or Space opens the subagent.
+    focus: FocusHandle,
     _observe: Subscription,
     _tick: Task<()>,
 }
@@ -475,6 +477,7 @@ impl SubagentLine {
         Self {
             session: session.clone(),
             id,
+            focus: cx.focus_handle().tab_stop(true),
             _observe: cx.observe(session, |_, _, cx| cx.notify()),
             _tick: tick,
         }
@@ -2631,9 +2634,15 @@ impl Workspace {
         };
         let row = child_geometry(key, parent, last);
         let lines = lines_of(&SUBAGENT_LINES, key, &row, cx);
+        let focus = line.read(cx).focus.clone();
+        let (open, menu_session, id) = (session.clone(), session.clone(), id.to_string());
+        let (menu_id, workspace) = (id.clone(), cx.entity().downgrade());
         Some(
             aurora::tab(false, cx)
                 .id(("sub-row", key))
+                .role(Role::Button)
+                // Focusable, and Enter or Space clicks it.
+                .tab_index(0)
                 .relative()
                 .h(px(SUB_ROW_HEIGHT))
                 .px(px(8.))
@@ -2653,7 +2662,18 @@ impl Workspace {
                 )
                 .child(line)
                 .aria_label(sub.title.clone())
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_subagent(&open, &id, window, cx)
+                }))
                 .test_support()
+                .track_focus(&focus)
+                .context_menu(move |menu, window, cx| {
+                    let Some(w) = workspace.upgrade() else {
+                        return menu;
+                    };
+                    track_menu(None, cx);
+                    Workspace::subagent_menu(menu, &w, &menu_session, &menu_id, window, cx)
+                })
                 .into_any_element(),
         )
     }
@@ -2831,6 +2851,41 @@ impl Workspace {
                 track_menu(Some(menu_session.entity_id()), cx);
                 Workspace::session_menu(menu, &w, &menu_session, window, cx)
             })
+    }
+
+    /// A click on a subagent's row: its session shows (unless a pane already has it) and the
+    /// drawer opens on the subagent.
+    fn open_subagent(
+        &mut self,
+        session: &Entity<ChatSession>,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.panes.iter().any(|p| p.session() == Some(session)) {
+            self.show(session.clone(), false, window, cx);
+        }
+        let id = id.to_string();
+        session.update(cx, |s, cx| s.open_drawer(Some(id), cx));
+    }
+
+    /// A subagent row's menu: Open, and the session's own menu under Session.
+    fn subagent_menu(
+        menu: PopupMenu,
+        workspace: &Entity<Self>,
+        session: &Entity<ChatSession>,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let (open, id) = (session.clone(), id.to_string());
+        let (w, session) = (workspace.clone(), session.clone());
+        menu.item(item(workspace, "Open", move |w, window, cx| {
+            w.open_subagent(&open, &id, window, cx)
+        }))
+        .submenu_with_icon(None, "Session", window, cx, move |menu, window, cx| {
+            Workspace::session_menu(menu, &w, &session, window, cx)
+        })
     }
 
     /// A draft's row: a pencil in a ring, "New session" and `Not started` (once it sends, its session's
@@ -7161,5 +7216,113 @@ pub(crate) mod tests {
         assert_eq!(label(sub_row(0), cx), None);
         assert_eq!(label(id, cx), None, "its view is not drawn either");
         assert_eq!(label(("sub-glyph", 0usize), cx), None);
+    }
+
+    /// The session the focused pane shows, and each pane's session, for the open-the-subagent tests.
+    #[cfg(unix)]
+    fn shown(
+        workspace: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<Option<gpui_kit::EntityId>> {
+        workspace.read_with(cx, |w, _| {
+            (w.panes.iter())
+                .map(|p| p.session().map(|s| s.entity_id()))
+                .collect()
+        })
+    }
+
+    #[cfg(unix)]
+    fn drawer_of(session: &Entity<ChatSession>, cx: &mut VisualTestContext) -> Option<String> {
+        session.read_with(cx, |s, _| s.drawer.clone())
+    }
+
+    /// Moves the focus to the subagent row of `id` in `session`, as Tab would.
+    #[cfg(unix)]
+    fn focus_row(session: &Entity<ChatSession>, id: &str, cx: &mut VisualTestContext) {
+        let line = session.read_with(cx, |s, _| s.sub_lines[id].clone());
+        let focus = line.read_with(cx, |l, _| l.focus.clone());
+        cx.update(|window, cx| {
+            window.focus(&focus, cx);
+            window.render_frame(cx);
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_click_enter_space_open_the_subagent(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (workspace, session, cx) = with_subagents(&[("a", Running), ("b", Running)], cx);
+        let other = start_now(&workspace, cx);
+        let on_screen =
+            |cx: &mut VisualTestContext| shown(&workspace, cx).contains(&Some(session.entity_id()));
+        assert!(!on_screen(cx), "another session is open");
+        press(sub_row(1), cx);
+        assert!(on_screen(cx), "click opens the session");
+        assert_eq!(drawer_of(&session, cx).as_deref(), Some("b"));
+        for (key, id) in [("space", "b"), ("enter", "a")] {
+            session.update(cx, |s, cx| s.open_drawer(None, cx));
+            workspace.update(cx, |w, cx| {
+                let pane = w.focused_pane;
+                w.panes[pane] = crate::workspace::Pane::Session(other.clone());
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert!(!on_screen(cx));
+            focus_row(&session, id, cx);
+            let f = cx.update(|w, _| w.find(sub_row(if id == "a" { 0 } else { 1 })).focused());
+            assert_eq!(f, Some(true), "row focused");
+            cx.update(|window, cx| window.press(key, cx));
+            cx.run_until_parked();
+            assert!(on_screen(cx), "{key} opens the session");
+            assert_eq!(drawer_of(&session, cx).as_deref(), Some(id), "{key}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_session_on_screen_only_opens_the_drawer(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (workspace, session, cx) = with_subagents(&[("a", Running)], cx);
+        let other = start_now(&workspace, cx);
+        workspace.update(cx, |w, cx| {
+            w.panes
+                .push(crate::workspace::Pane::Session(session.clone()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let before = (
+            shown(&workspace, cx),
+            workspace.read_with(cx, |w, _| w.focused_pane),
+        );
+        assert!(before.0.contains(&Some(other.entity_id())));
+        assert!(before.0.contains(&Some(session.entity_id())));
+        press(sub_row(0), cx);
+        let after = (
+            shown(&workspace, cx),
+            workspace.read_with(cx, |w, _| w.focused_pane),
+        );
+        assert_eq!(after, before, "the panes stay as they were");
+        assert_eq!(drawer_of(&session, cx).as_deref(), Some("a"));
+    }
+
+    #[cfg(unix)]
+    #[gpui_kit::test]
+    fn r15_context_menu_has_open_and_session(cx: &mut TestAppContext) {
+        use wai_agent::SubagentState::Running;
+        let (workspace, session, cx) = with_subagents(&[("a", Running)], cx);
+        let _other = start_now(&workspace, cx);
+        open_menu(sub_row(0), cx);
+        assert_eq!(
+            menu_names(cx),
+            ["Open", "Session"],
+            "no Mark Unread, Copy ID or Fork"
+        );
+        click_entry("Session", cx);
+        let names = menu_names(cx);
+        for name in ["Snooze", "Archive", "Rename…"] {
+            assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+        }
+        click_entry("Open", cx);
+        assert_eq!(drawer_of(&session, cx).as_deref(), Some("a"));
     }
 }

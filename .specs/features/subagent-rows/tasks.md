@@ -262,9 +262,9 @@ T10 → T11
 
 **Done when**:
 
-- [ ] Click, Enter and Space open the session and the drawer; menu has Open and a Session submenu, no Mark Unread, Copy ID or Fork
-- [ ] Tests pass: `sidebar::tests::r15_click_enter_space_open_the_subagent`, `sidebar::tests::r15_session_on_screen_only_opens_the_drawer`, `sidebar::tests::r15_context_menu_has_open_and_session` (3 new)
-- [ ] Gate passes (the full `Run wai` line), `**Build**` line passes
+- [x] Click, Enter and Space open the session and the drawer; menu has Open and a Session submenu, no Mark Unread, Copy ID or Fork
+- [x] Tests pass: `sidebar::tests::r15_click_enter_space_open_the_subagent`, `sidebar::tests::r15_session_on_screen_only_opens_the_drawer`, `sidebar::tests::r15_context_menu_has_open_and_session` (3 new)
+- [x] Gate passes (the full `Run wai` line), `**Build**` line passes
 
 **Tests**: unit and integration, `sidebar::tests`
 **Gate**: full
