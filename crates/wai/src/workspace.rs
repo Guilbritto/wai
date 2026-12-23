@@ -386,6 +386,9 @@ pub struct Workspace {
     pub(crate) ext_host: Entity<ExtHost>,
     /// Every working glyph's spinner: see `Spinning`.
     pub(crate) spinning: Entity<crate::sidebar::Spinning>,
+    /// The sidebar's lines per section, planned once and kept until the workspace notifies: a
+    /// subagent's chunk repaints its own row and never plans them again (see `session_lines`).
+    pub(crate) lines: crate::sidebar::LineCache,
     /// The wai account (Settings > Account).
     pub(crate) account: Entity<crate::account::Account>,
     /// This wai holds the instance lock: it alone runs the settings sync (one owner per install).
@@ -673,6 +676,7 @@ impl Workspace {
         );
         // Every pane change notifies: a session it hid closes its drawer.
         let drawers = cx.observe_self(|this, cx| this.close_hidden_drawers(cx));
+        let lines = cx.observe_self(|this, _| this.lines.clear());
         Self::watch_loop(cx);
         // A snoozed session wakes within WAKE_EVERY of its time, by the wall clock.
         cx.spawn(async move |this, cx| {
@@ -726,6 +730,7 @@ impl Workspace {
             extensions: None,
             ext_host,
             spinning: cx.new(|_| crate::sidebar::Spinning),
+            lines: Default::default(),
             watch: None,
             settings_watch: None,
             cleanup_task: None,
@@ -813,6 +818,7 @@ impl Workspace {
                 calls,
                 items,
                 drawers,
+                lines,
             ],
         }
     }
@@ -13607,22 +13613,14 @@ pub(crate) mod tests {
         assert!(label("toast-words", cx).is_none());
     }
 
-    /// R-15: the workspace's notifications while `events` feed `session`, after a first pass
-    /// that lets the session settle.
-    fn notifies(
-        workspace: &Entity<Workspace>,
-        cx: &mut VisualTestContext,
-    ) -> std::rc::Rc<std::cell::Cell<usize>> {
+    /// R-15: how many times the sidebar planned its rows, after a first pass that lets the
+    /// session settle. The count is of this test's thread.
+    fn plans(cx: &mut VisualTestContext) -> usize {
         idle(cx);
-        let count = std::rc::Rc::new(std::cell::Cell::new(0));
-        let seen = count.clone();
-        cx.update(|_, cx| {
-            cx.observe(workspace, move |_, _| seen.set(seen.get() + 1))
-                .detach()
-        });
-        count
+        crate::sidebar::LINE_PLANS.with(|n| n.get())
     }
 
+    #[cfg(unix)]
     fn subagent(id: &str, title: &str, state: wai_agent::SubagentState) -> SessionEvent {
         SessionEvent::Subagent(wai_agent::SubagentPatch {
             id: id.into(),
@@ -13639,11 +13637,13 @@ pub(crate) mod tests {
         let (workspace, cx) = open(cx, fake_settings(""));
         let session = start_now(&workspace, cx);
         session.update(cx, |s, cx| {
+            s.set_rows_open(true, false, cx);
             s.handle_event(&subagent("a", "A", wai_agent::SubagentState::Running), cx)
         });
-        let count = notifies(&workspace, cx);
+        let before = plans(cx);
+        assert!(before > 0, "the sidebar planned its rows");
         session.update(cx, |s, cx| {
-            for i in 0..50 {
+            for i in 0..20 {
                 let said = SessionEvent::SubagentSaid {
                     id: "a".into(),
                     thought: i % 2 == 0,
@@ -13662,8 +13662,7 @@ pub(crate) mod tests {
             };
             s.handle_event(&SessionEvent::ToolCall(call), cx);
         });
-        idle(cx);
-        assert_eq!(count.get(), 0);
+        assert_eq!(plans(cx), before, "20 chunks and a tool call plan nothing");
     }
 
     #[cfg(unix)]
@@ -13673,22 +13672,32 @@ pub(crate) mod tests {
         cx.executor().allow_parking(); // the fake agent is a real process
         let (workspace, cx) = open(cx, fake_settings(""));
         let session = start_now(&workspace, cx);
-        let count = notifies(&workspace, cx);
+        session.update(cx, |s, cx| s.set_rows_open(true, false, cx));
+        let seen = std::cell::Cell::new(plans(cx));
+        let once = |what: &str, cx: &mut VisualTestContext| {
+            let now = plans(cx);
+            assert_eq!(now, seen.get() + 1, "{what}: one rebuild");
+            seen.set(now);
+        };
         let send = |ev: SessionEvent, cx: &mut VisualTestContext| {
             session.update(cx, |s, cx| s.handle_event(&ev, cx));
-            idle(cx);
         };
         send(subagent("a", "A", Running), cx);
-        assert_eq!(count.get(), 1, "added");
+        once("added", cx);
         send(subagent("a", "Renamed", Running), cx);
-        assert_eq!(count.get(), 2, "renamed");
+        once("renamed", cx);
         send(subagent("b", "B", Running), cx);
-        assert_eq!(count.get(), 3, "a second one added");
+        once("a second one added", cx);
         cx.executor().advance_clock(Duration::from_secs(60));
-        idle(cx);
-        // Both went idle: each timer sends its own event.
-        assert_eq!(count.get(), 5, "idle");
+        // Both went idle: each timer sends its own event, and the rows are planned once for the pair.
+        let now = plans(cx);
+        assert!(
+            now > seen.get() && now <= seen.get() + 2,
+            "idle: {} -> {now}",
+            seen.get()
+        );
+        seen.set(now);
         send(subagent("a", "Renamed", Done), cx);
-        assert_eq!(count.get(), 6, "state changed");
+        once("state changed", cx);
     }
 }

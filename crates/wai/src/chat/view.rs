@@ -1266,19 +1266,20 @@ impl ChatSession {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut ChatModel) -> R,
     ) -> R {
+        self.model.now = cx.background_executor().now();
         let (state, title) = (self.model.state.clone(), self.model.title.clone());
         let rows = (self.model.items.len(), self.model.waiting.len());
         let rev = self.model.lifecycle_rev;
-        let subagents = self.subagent_rows();
-        let last = self.last_subagent_event();
+        let subagents = self.subagent_rows(cx);
+        let last = self.model.subagent_events;
         let result = f(&mut self.model);
         // A subagent spoke or ran a tool: its row's own view repaints, not the sidebar around it.
-        if self.last_subagent_event() != last {
+        if self.model.subagent_events != last {
             for line in self.sub_lines.values() {
                 line.update(cx, |_, cx| cx.notify());
             }
         }
-        if self.subagent_rows() != subagents {
+        if self.subagent_rows(cx) != subagents {
             self.sync_sub_lines(cx);
             cx.emit(ChatEvent::SubagentsChanged);
         }
@@ -1311,34 +1312,56 @@ impl ChatSession {
         result
     }
 
-    fn last_subagent_event(&self) -> Option<Instant> {
-        self.model.subagents.iter().map(|s| s.last_event).max()
-    }
-
-    /// What a sidebar row shows of each subagent that changes its structure.
-    fn subagent_rows(&self) -> Vec<(String, String, SubagentState)> {
+    /// What a sidebar row shows of each subagent that changes its structure: its title, state and
+    /// whether it is idle.
+    fn subagent_rows(&self, cx: &App) -> Vec<(String, String, SubagentState, bool)> {
+        let now = cx.background_executor().now();
         let all = self.model.subagents.iter();
-        all.map(|s| (s.id.clone(), s.title.clone(), s.state))
-            .collect()
+        all.map(|s| {
+            let idle = s.idle(now, IDLE_AFTER);
+            (s.id.clone(), s.title.clone(), s.state, idle)
+        })
+        .collect()
     }
 
-    /// Keeps one `SubagentLine` per live subagent: it outlives the sidebar's rebuilds.
+    /// The subagents whose rows the sidebar draws now: none while the rows are hidden, the idle
+    /// ones only while the fold is open.
+    fn shown_subagents(&self, cx: &App) -> Vec<String> {
+        if !self.subagents_open {
+            return Vec::new();
+        }
+        let now = cx.background_executor().now();
+        let rows = crate::sidebar::child_rows(&self.model, now, self.idle_open);
+        let sub = |row| match row {
+            crate::sidebar::Child::Sub(id) => Some(id),
+            _ => None,
+        };
+        rows.into_iter().filter_map(sub).collect()
+    }
+
+    /// Keeps one `SubagentLine` per subagent row on show: a hidden or folded row has no view and
+    /// no timer.
     fn sync_sub_lines(&mut self, cx: &mut Context<Self>) {
-        let live: Vec<String> = (self.model.subagents.iter())
-            .filter(|s| s.live())
-            .map(|s| s.id.clone())
-            .collect();
-        self.sub_lines.retain(|id, _| live.contains(id));
+        let shown = self.shown_subagents(cx);
+        self.sub_lines.retain(|id, _| shown.contains(id));
         let session = cx.entity();
-        for id in live {
+        for id in shown {
             self.sub_lines.entry(id.clone()).or_insert_with(|| {
                 cx.new(|cx| crate::sidebar::SubagentLine::new(&session, id, cx))
             });
         }
     }
 
-    /// Keeps one timer per Running subagent, armed for its last event; an event arms it again.
+    /// Shows or hides the subagent rows and the idle fold's rows; the rows' views follow.
+    pub(crate) fn set_rows_open(&mut self, subagents: bool, idle: bool, cx: &mut Context<Self>) {
+        (self.subagents_open, self.idle_open) = (subagents, idle);
+        self.sync_sub_lines(cx);
+    }
+
+    /// Keeps one timer per Running subagent, armed for its last event; an event arms it again. A
+    /// timer that wakes before the subagent is idle (its clock moved) arms itself again.
     fn sync_idle_timers(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
         let running: Vec<(String, Instant)> = (self.model.subagents.iter())
             .filter(|s| s.state == SubagentState::Running)
             .map(|s| (s.id.clone(), s.last_event))
@@ -1349,11 +1372,26 @@ impl ChatSession {
             if matches!(self.sub_timers.get(&id), Some((armed, _)) if *armed == at) {
                 continue;
             }
-            let wait = IDLE_AFTER.saturating_sub(at.elapsed());
+            let wait = IDLE_AFTER.saturating_sub(now.saturating_duration_since(at));
+            let timed = id.clone();
             let timer = cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
-                this.update(cx, |_, cx| cx.emit(ChatEvent::SubagentsChanged))
-                    .ok();
+                this.update(cx, |this, cx| {
+                    let now = cx.background_executor().now();
+                    let idle = (this.model.subagents.iter())
+                        .any(|s| s.id == timed && s.idle(now, IDLE_AFTER));
+                    match idle {
+                        true => {
+                            this.sync_sub_lines(cx);
+                            cx.emit(ChatEvent::SubagentsChanged);
+                        }
+                        false => {
+                            this.sub_timers.remove(&timed);
+                            this.sync_idle_timers(cx);
+                        }
+                    }
+                })
+                .ok();
             });
             self.sub_timers.insert(id, (at, timer));
         }
@@ -2764,14 +2802,16 @@ mod tests {
         advance(600, cx);
         assert_eq!(changes.get(), announced + 1, "and only one");
 
-        // Words and a tool chunk are no structure change; they wake it from idle, and 60 s of
-        // silence after them is one more event.
+        // A chunk that wakes it from idle moves its row out of the fold: one event. The chunks
+        // after that are no structure change and send none; 60 s of silence is one more event.
         session.update(cx, |s, cx| s.handle_event(&said("hi"), cx));
-        assert_eq!(changes.get(), announced + 1, "a chunk sends none");
+        assert_eq!(changes.get(), announced + 2, "waking it is a state change");
+        session.update(cx, |s, cx| s.handle_event(&said("again"), cx));
+        assert_eq!(changes.get(), announced + 2, "a chunk sends none");
         advance(59, cx);
-        assert_eq!(changes.get(), announced + 1);
+        assert_eq!(changes.get(), announced + 2);
         advance(1, cx);
-        assert_eq!(changes.get(), announced + 2, "idle again");
+        assert_eq!(changes.get(), announced + 3, "idle again");
     }
 
     #[gpui_kit::test]

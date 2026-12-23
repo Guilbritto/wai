@@ -1283,7 +1283,7 @@ async fn subagents_shot(
                     s.model.items.push(ChatItem::User {
                         text: "Draft the release notes for 0.34.".into(),
                     });
-                    s.subagents_open = true;
+                    s.set_rows_open(true, false, cx);
                     if needs {
                         add(
                             s,
@@ -1422,8 +1422,7 @@ async fn subagents_shot(
                         None,
                     ));
                     if folded {
-                        s.subagents_open = true;
-                        s.idle_open = true;
+                        s.set_rows_open(true, true, cx);
                         add(
                             s,
                             (

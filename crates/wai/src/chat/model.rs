@@ -398,6 +398,11 @@ pub struct ChatModel {
     pub lifecycle_rev: u32,
     /// The last turn ended in plan mode: the plan is written. A new turn clears it.
     pub plan_written: bool,
+    /// The clock the subagents' times are read from: the session sets it from the executor before
+    /// each change, so a test's executor clock drives them.
+    pub now: Instant,
+    /// How many events touched a subagent: the session repaints the rows' own views by it.
+    pub subagent_events: u64,
 }
 
 /// A message sent into the running turn; `injected` once the agent took it.
@@ -439,6 +444,8 @@ impl Default for ChatModel {
             lifecycle: Lifecycle::Active,
             lifecycle_rev: 0,
             plan_written: false,
+            now: Instant::now(),
+            subagent_events: 0,
         }
     }
 }
@@ -632,6 +639,7 @@ impl ChatModel {
     }
 
     pub fn apply(&mut self, ev: &SessionEvent) -> Option<usize> {
+        let now = self.now;
         if self.waiting.is_empty() && reads_steer(ev) {
             self.read_steers();
         }
@@ -671,9 +679,10 @@ impl ChatModel {
                     expanded: false,
                     subagent: v.subagent.clone(),
                 }));
+                self.subagent_events += 1;
                 let line = v.subagent.as_deref().and_then(|id| self.subagent_mut(id));
                 if let Some(line) = line {
-                    line.last_event = Instant::now();
+                    line.last_event = now;
                     line.said.push(Said::Call(ix));
                 }
                 Some(ix)
@@ -722,8 +731,9 @@ impl ChatModel {
             }
             SessionEvent::Subagent(patch) => Some(self.patch_subagent(patch)),
             SessionEvent::SubagentSaid { id, thought, text } => {
+                self.subagent_events += 1;
                 if let Some(line) = self.subagent_mut(id) {
-                    line.last_event = Instant::now();
+                    line.last_event = now;
                     match (line.said.last_mut(), thought) {
                         (Some(Said::Thought(t)), true) | (Some(Said::Text(t)), false) => {
                             t.push_str(text)
@@ -762,6 +772,8 @@ impl ChatModel {
 
     /// A subagent's line and card: made at first sight, then kept to its title and state.
     fn patch_subagent(&mut self, patch: &SubagentPatch) -> usize {
+        let now = self.now;
+        self.subagent_events += 1;
         let (title, state) = match self.subagents.iter_mut().find(|s| s.id == patch.id) {
             Some(line) => {
                 line.title = patch
@@ -772,9 +784,9 @@ impl ChatModel {
                 line.kind = patch.description.clone().or(line.kind.take());
                 line.used = patch.used.or(line.used);
                 line.can_stop = patch.can_stop.unwrap_or(line.can_stop);
-                line.last_event = Instant::now();
+                line.last_event = now;
                 if line.ended.is_none() && is_terminal(line.state) {
-                    line.ended = Some(Instant::now());
+                    line.ended = Some(now);
                 }
                 (line.title.clone(), line.state)
             }
@@ -786,13 +798,13 @@ impl ChatModel {
                     kind: patch.description.clone(),
                     state,
                     used: patch.used,
-                    started: Instant::now(),
-                    ended: is_terminal(state).then(Instant::now),
+                    started: now,
+                    ended: is_terminal(state).then_some(now),
                     turn: self.turn,
                     said: Vec::new(),
                     plan: Vec::new(),
                     can_stop: patch.can_stop.unwrap_or(false),
-                    last_event: Instant::now(),
+                    last_event: now,
                 };
                 let seen = (line.title.clone(), line.state);
                 self.subagents.push(line);
@@ -847,6 +859,7 @@ impl ChatModel {
     }
 
     fn patch_tool(&mut self, p: &ToolCallPatch) -> Option<usize> {
+        let now = self.now;
         let idx = self
             .items
             .iter()
@@ -866,10 +879,11 @@ impl ChatModel {
         if let Some(locations) = &p.locations {
             t.locations = locations.clone();
         }
-        if let Some(id) = t.subagent.clone()
-            && let Some(line) = self.subagent_mut(&id)
-        {
-            line.last_event = Instant::now();
+        if let Some(id) = t.subagent.clone() {
+            self.subagent_events += 1;
+            if let Some(line) = self.subagent_mut(&id) {
+                line.last_event = now;
+            }
         }
         Some(idx)
     }
@@ -1187,7 +1201,7 @@ impl ChatModel {
             });
             // Parked: nothing ends it now, so its clock stops here.
             if let Some(sub) = self.subagents.iter_mut().find(|s| s.id == id) {
-                sub.ended = Some(Instant::now());
+                sub.ended = Some(self.now);
             }
         }
     }
