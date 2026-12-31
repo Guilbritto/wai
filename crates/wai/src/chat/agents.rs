@@ -1,32 +1,46 @@
-//! The agent list under the prompt box (mockup `.agents`): `main` and the session's subagents,
+//! The agent list under the prompt box (mockup `.agents`): the agent and the session's subagents,
 //! by mouse and keyboard; opening one sets `drawer`.
 
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Enter, MoveDown, MoveUp};
-use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_agent::SubagentState;
+use wai_ext::panel::Tone;
 
-use super::model::{ChatItem, Said, Subagent, elapsed};
-use super::render::{markdown, output_box, tokens};
-use super::view::{ChatSession, sync_markdown};
-use crate::agents_view::{MAX_PLAN_ROWS, plan_row};
+use super::composer;
+use super::model::{ChatItem, IDLE_AFTER, Said, Subagent, TurnState, clock, elapsed};
+use super::render::{TIGHT, gap_before_line, log_row, markdown, output_box, step_line, tokens};
+use super::view::{ChatEvent, ChatSession, sync_markdown};
+use crate::agents_view::{MAX_PLAN_ROWS, plan_row, status_label};
 use crate::appearance::fonts;
-use crate::aurora;
+use crate::sidebar::status_glyph;
+use crate::tools::Tool;
+use crate::{aurora, campo};
 
 /// A row's height and the gap between rows: the list shows `ROWS` rows and scrolls past them.
-const ROW: f32 = 22.;
+/// As high as the sidebar's subagent row, for the same 18 px glyph.
+const ROW: f32 = 24.;
 const GAP: f32 = 1.;
 const ROWS: f32 = 6.;
 
-/// `9s`, `done in 32s`, then `, ↓ 46k tokens` when the agent reports them.
-// ponytail: live times repaint on the turn clock's ticks; a background subagent's time holds
-// still between turns. Give the session a 1 s tick while one runs if that matters.
+/// `0:09`, `done in 32s`, `failed after 32s`, then `, ↓ 46k tokens` when the agent reports them.
 pub(super) fn sub_stat(sub: &Subagent) -> String {
     let time = match sub.ended {
-        Some(end) => format!("done in {}", elapsed((end - sub.started).as_secs())),
-        None => elapsed(sub.started.elapsed().as_secs()),
+        Some(end) => {
+            let how = match sub.state {
+                SubagentState::Failed => "failed after",
+                SubagentState::Stopped | SubagentState::Unknown => "stopped after",
+                _ => "done in",
+            };
+            format!("{how} {}", elapsed((end - sub.started).as_secs()))
+        }
+        None => clock(sub.started.elapsed().as_secs()),
     };
     match sub.used {
         Some(n) => format!("{time}, ↓ {} tokens", tokens(n)),
@@ -34,25 +48,88 @@ pub(super) fn sub_stat(sub: &Subagent) -> String {
     }
 }
 
-/// A subagent's state mark, its colour and its word, as the list, the drawer and the card show it.
-pub(super) fn state_look(sub: &Subagent, cx: &App) -> (&'static str, Hsla, &'static str) {
-    let (blue, warn, ok, erro, muted) = (
-        aurora::ceu(cx),
-        aurora::ambar(cx),
-        aurora::ok(cx),
-        aurora::erro(cx),
-        aurora::nevoa(cx),
-    );
+/// A state as the list, the drawer and the card show it: what `status_glyph` takes (the state and
+/// whether it ended well) and its word.
+pub(crate) type Look = (TurnState, bool, &'static str);
+
+/// A subagent's look at `now`. One silent for `IDLE_AFTER` is idle, as in the sidebar.
+pub(crate) fn state_look(sub: &Subagent, now: Instant) -> Look {
     match sub.state {
-        SubagentState::Running => ("○", blue, "running"),
-        SubagentState::NeedsYou => ("○", warn, "needs you"),
-        SubagentState::Done | SubagentState::Ended => ("✓", ok, "done"),
-        SubagentState::Stopped => ("✗", erro, "stopped"),
-        SubagentState::Failed => ("✗", erro, "failed"),
+        _ if sub.idle(now, IDLE_AFTER) => (TurnState::Idle, false, "Idle"),
+        SubagentState::Running => (TurnState::Working, false, "Running"),
+        SubagentState::NeedsYou => (TurnState::NeedsYou, false, "Needs you"),
+        SubagentState::Done | SubagentState::Ended => (TurnState::Idle, true, "Done"),
+        SubagentState::Failed => (TurnState::Error(String::new()), false, "Failed"),
+        SubagentState::Stopped => (TurnState::Idle, false, "Stopped"),
         // Parked by the agent's exit (`wind_down`).
-        SubagentState::Unknown if sub.ended.is_some() => ("✗", erro, "stopped"),
-        SubagentState::Unknown => ("○", muted, "starting"),
+        SubagentState::Unknown if sub.ended.is_some() => (TurnState::Idle, false, "Stopped"),
+        // The ring: a spinner is for one that runs.
+        SubagentState::Unknown => (TurnState::Idle, false, "Starting"),
     }
+}
+
+/// The state's word as a tag, with the hand when it needs you.
+pub(super) fn state_tag((state, done, word): &Look, cx: &App) -> Div {
+    let tone = match state {
+        // No tone is `brasa`: it is only for what needs the user.
+        TurnState::NeedsYou => {
+            return campo::tag(Some(Lucide::Hand), *word, Tone::Neutral, cx)
+                .bg(aurora::brasa(cx).alpha(0.15))
+                .text_color(aurora::brasa_text(cx));
+        }
+        TurnState::Working => Tone::Info,
+        TurnState::Error(_) => Tone::Danger,
+        TurnState::Idle if *done => Tone::Success,
+        TurnState::Idle => Tone::Neutral,
+    };
+    campo::tag(None, *word, tone, cx)
+}
+
+/// A subagent's name and its task: its kind and its title. Without a kind, or with one that only
+/// repeats the title, the title is the name and there is no task.
+pub(super) fn named(sub: &Subagent) -> (&str, &str) {
+    match sub.kind.as_deref() {
+        Some(kind) if kind != sub.title => (kind, &sub.title),
+        _ => (&sub.title, ""),
+    }
+}
+
+/// A subagent's line after its glyph, `h` high: its `name`, its `task`, then the `ends` at the
+/// right, the last of them first to drop out when they leave the two too little room.
+pub(super) fn sub_line(h: Pixels, name: Div, task: Div, ends: Vec<AnyElement>) -> Div {
+    let end = |end| h_flex().flex_none().h(h).pl(px(8.)).child(end);
+    campo::dropping(h)
+        .flex_1()
+        .child(
+            campo::filling(h, 120.)
+                .gap(px(8.))
+                // Registers the id so tests can find it.
+                .child(name.truncate().id("sub-name").test_support())
+                .child(task.flex_1().min_w_0().truncate()),
+        )
+        .children(ends.into_iter().map(end))
+}
+
+/// The right of a line in the list and the drawer: that it needs you, in words beside the hand,
+/// then its time and tokens.
+fn line_ends((state, _, word): &Look, stat: String, cx: &App) -> Vec<AnyElement> {
+    let needs = (*state == TurnState::NeedsYou).then(|| {
+        div()
+            .id("sub-needs")
+            .text_color(aurora::brasa_text(cx))
+            .aria_label(*word)
+            .child(*word)
+            // Registers the id so tests can find it.
+            .test_support()
+            .into_any_element()
+    });
+    let stat = div()
+        .id("sub-stat")
+        .text_color(aurora::nevoa(cx))
+        .child(stat)
+        // Registers the id so tests can find it.
+        .test_support();
+    needs.into_iter().chain([stat.into_any_element()]).collect()
 }
 
 /// The non-empty parts, comma-separated: a row's name for assistive tech.
@@ -62,93 +139,144 @@ fn join<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
 }
 
 impl ChatSession {
-    /// The list, while the session has subagents to show; `None` draws nothing.
+    fn live_subagent_count(&self) -> usize {
+        self.model.subagents.iter().filter(|s| s.live()).count()
+    }
+
+    /// The strip shows only while a subagent lives and while Summary is not on screen, and gives
+    /// its place to a waiting card in a pane too short for both. A `tiny` pane has no room for its
+    /// names: there the transcript's last line opens Summary.
+    fn strip_shown(&self) -> bool {
+        self.live_subagent_count() > 0
+            && !self.summary_open
+            && !super::composer::tiny(self.prompt_width)
+            && !self.card_needs_room()
+    }
+
+    /// Whether a card waits and the strip would leave it less than `TIGHT`.
+    fn card_needs_room(&self) -> bool {
+        // The header, the status line and the message box with one line in it.
+        const REST: f32 = 180.;
+        let rows = (self.model.shown_subagents().len() as f32 + 1.).min(ROWS);
+        !self.model.waiting.is_empty()
+            && self.pane_height > px(0.)
+            && self.pane_height < px(REST + TIGHT + rows * (ROW + GAP))
+    }
+
+    /// Remeasures the last row when the line under it comes or goes.
+    pub(super) fn sync_subagents_line(&mut self, cx: &mut Context<Self>) {
+        let line = self.live_subagent_count() > 0;
+        if std::mem::replace(&mut self.subagents_line, line) != line {
+            let rows = self.model.items.len();
+            self.remeasure(rows.saturating_sub(1)..rows, cx);
+        }
+    }
+
+    /// The transcript's last line, saying how many subagents work; a click opens Summary.
+    pub(super) fn render_subagents_line(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let count = self.live_subagent_count();
+        if count == 0 {
+            return None;
+        }
+        let text = match count {
+            1 => "1 subagent working".to_string(),
+            n => format!("{n} subagents working"),
+        };
+        let gap = gap_before_line(&self.model.items, |ix| self.shown(ix));
+        let ring = cx.theme().ring;
+        let line = step_line(cx)
+            .id("subagents-working")
+            .border_1()
+            .border_color(transparent_black())
+            .role(Role::Button)
+            .tab_index(0)
+            .focus_visible(move |el| el.border_color(ring))
+            .aria_label(format!("{text}. Open summary"))
+            .tooltip(campo::tip("Open summary"))
+            .child(Icon::new(Lucide::Users).size(px(15.)).flex_none())
+            .child(div().min_w_0().truncate().child(text))
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(ChatEvent::Tool(Tool::Summary));
+            }))
+            // Registers the id so tests can find it.
+            .test_support();
+        Some(log_row(line).pt(px(gap)).into_any_element())
+    }
+
+    /// The strip over the message box, while a subagent lives and Summary is not on screen; `None`
+    /// draws nothing.
     pub(super) fn render_agents(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.prune_agents();
+        if !self.strip_shown() {
+            return None;
+        }
         let subs = self.model.shown_subagents();
         if subs.is_empty() {
             return None;
         }
-        let theme = cx.theme();
-        let (fg, fg2, muted, faint) = (
-            aurora::tinta(cx),
-            aurora::tinta_2(cx),
-            aurora::nevoa(cx),
-            aurora::nevoa_2(cx),
-        );
-        // The cursor's row while the list has the keys, else the open drawer's, else `main`.
+        let (fg, fg2, muted) = (aurora::tinta(cx), aurora::tinta_2(cx), aurora::nevoa(cx));
+        let narrow = self.narrow();
+        // The cursor's row while the list has the keys, else the open drawer's, else the agent's.
         let cursor = self.agent_cursor.map(|c| c.min(subs.len()));
         let selected = |ix: usize, id: Option<&str>| match cursor {
             Some(c) => c == ix,
             None => self.drawer.as_deref() == id,
         };
-        // `.ag`: the mark, the name, what it does, then its time and tokens.
-        let row = |id: ElementId,
-                   on: bool,
-                   (mark, color): (&str, Hsla),
-                   name: Div,
-                   what: &str,
-                   stat: String| {
+        // `.ag`: the state, the name, what it does, then its time and tokens.
+        let row = |id: ElementId, on: bool, glyph: AnyElement, name: Div, what: &str, ends| {
+            // The tasks start on one line, past the usual name.
+            let name = name.min_w(px(if narrow { 0. } else { 116. }));
             aurora::tab(on, cx)
                 .id(id)
                 .flex_none()
                 .h(px(ROW))
-                .gap(px(9.))
+                .gap(px(8.))
                 .px(px(8.))
-                .rounded(px(7.))
+                .rounded(px(8.))
                 .when(!on, |el| el.text_color(fg2))
                 .role(Role::ListItem)
                 .aria_selected(on)
-                .child(
-                    div()
-                        .w(px(10.))
-                        .flex_none()
-                        .text_center()
-                        .text_color(color)
-                        .child(mark.to_string()),
-                )
-                .child(name.min_w(px(116.)).flex_none())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(muted)
-                        .child(what.to_string()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(fonts::chat(cx, 12.))
-                        .text_color(faint)
-                        .child(stat),
-                )
+                .child(glyph)
+                .child(sub_line(
+                    px(ROW),
+                    name,
+                    div().text_color(muted).child(what.to_string()),
+                    ends,
+                ))
         };
-        let turn = (self.turn_started()).map(|at| elapsed(at.elapsed().as_secs()));
+        let turn = (self.turn_started()).map(|at| clock(at.elapsed().as_secs()));
         let used = (self.model.usage.as_ref()).map(|u| format!("↓ {} tokens", tokens(u.used)));
         let stat: Vec<String> = [turn, used].into_iter().flatten().collect();
         let stat = stat.join(", ");
         let on = selected(0, None);
+        let agent = wai_settings::agent_label(&self.agent);
         let name = div()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(fg)
-            .child("main");
-        let mark = ("●", if on { fg } else { fg2 });
-        let main = row("agent-main".into(), on, mark, name, "", stat.clone())
-            .aria_label(join(["main", &stat]))
+            .child(agent.clone());
+        let (state, done) = (self.model.state.clone(), self.model.done);
+        let word = status_label(&state, done).unwrap_or("Idle");
+        let look = (state, done, word);
+        let glyph = self.state_glyph("agent-main-glyph", &look, cx);
+        let ends = line_ends(&look, stat.clone(), cx);
+        // While one row has a Stop, the others keep its room: the times stay in one column.
+        let stops = subs.iter().any(|sub| self.model.stoppable(&sub.id));
+        let no_stop = || stops.then(|| div().flex_none().w_5());
+        let main = row("agent-main".into(), on, glyph, name, "", ends)
+            .aria_label(join([agent.as_str(), &word.to_lowercase(), &stat]))
+            .children(no_stop())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.agent_cursor = None;
                 this.open_drawer(None, cx);
             }))
             // Registers the id so tests can find and click it.
             .test_support();
+        let now = cx.background_executor().now();
         let rows = subs.iter().enumerate().map(|(ix, sub)| {
-            let (mark, color, state) = state_look(sub, cx);
-            // Without a kind the title is the name and there is no task.
-            let (name, task) = match &sub.kind {
-                Some(kind) => (kind.as_str(), sub.title.as_str()),
-                None => (sub.title.as_str(), ""),
-            };
+            let look = state_look(sub, now);
+            let glyph = self.state_glyph(("agent-glyph", ix), &look, cx);
+            let state = look.2.to_lowercase();
+            let (name, task) = named(sub);
             let stat = sub_stat(sub);
             let id = sub.id.clone();
             let on = selected(ix + 1, Some(&sub.id));
@@ -158,7 +286,7 @@ impl ChatSession {
                 Button::new(("agent-stop", ix))
                     .ghost()
                     .xsmall()
-                    .icon(IconName::Square)
+                    .icon(Lucide::CircleStop)
                     .tooltip("Stop subagent")
                     .accessibility_label("Stop subagent")
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -166,23 +294,20 @@ impl ChatSession {
                         this.stop_subagent(&target);
                     }))
             });
-            row(
-                ("agent-row", ix).into(),
-                on,
-                (mark, color),
-                name_el,
-                task,
-                stat.clone(),
-            )
-            .aria_label(join([name, task, state, &stat]))
-            .children(stop)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.agent_cursor = None;
-                let again = this.drawer.as_deref() == Some(id.as_str());
-                this.open_drawer((!again).then(|| id.clone()), cx);
-            }))
-            // Registers the id so tests can find and click it.
-            .test_support()
+            let ends = line_ends(&look, stat.clone(), cx);
+            row(("agent-row", ix).into(), on, glyph, name_el, task, ends)
+                .aria_label(join([name, task, &state, &stat]))
+                .map(|el| match stop {
+                    Some(stop) => el.child(stop),
+                    None => el.children(no_stop()),
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.agent_cursor = None;
+                    let again = this.drawer.as_deref() == Some(id.as_str());
+                    this.open_drawer((!again).then(|| id.clone()), cx);
+                }))
+                // Registers the id so tests can find and click it.
+                .test_support()
         });
         let list = v_flex()
             .id("agent-list")
@@ -198,36 +323,54 @@ impl ChatSession {
             // Registers the id so tests can find it.
             .test_support();
         let hint = self.agent_cursor.is_some().then(|| {
-            div()
+            h_flex()
                 .id("agent-hint")
+                .gap_4()
                 .px(px(14.))
                 .pt(px(2.))
-                .font_family(theme.font_family.clone())
                 .text_size(fonts::chat(cx, 11.))
-                .text_color(faint)
-                .child("↑↓ navigate, Enter open, Esc back to main")
+                .text_color(muted)
+                .child("↑↓ to move")
+                .child("Return to open")
+                .child("Esc to go back")
                 // Registers the id so tests can find it.
                 .test_support()
         });
-        // `.agents` sits 10 px under the box: the prompt's 12 px padding, less 4, plus its 2.
         let el = v_flex()
-            .px_3()
-            .pt(px(2.))
-            .pb(px(8.))
-            .mt(px(-4.))
-            .font_family(fonts::chat_code_family(cx))
-            .font_features(fonts::mono_features(cx))
+            .pt(px(6.))
+            .pb(px(2.))
+            .font_family(fonts::chat_family(cx))
+            // Figures of one width: the times and counts line up from row to row.
+            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
             .text_size(fonts::chat(cx, 12.))
             .child(list)
             .children(hint);
+        let el = composer::column(cx.entity_id(), self.prompt_width, composer::WIDTH, el, cx);
         Some(el.into_any_element())
     }
 
-    /// Closes a drawer whose subagent is gone from the model, and leaves the list once it has
-    /// no rows, so Esc and Enter are the prompt's again. A subagent of an earlier turn keeps its
+    /// A state's glyph, the sidebar's: its word is its tooltip and its label.
+    pub(super) fn state_glyph(
+        &self,
+        id: impl Into<ElementId>,
+        (state, done, word): &Look,
+        cx: &App,
+    ) -> AnyElement {
+        let word = *word;
+        status_glyph(state, *done, &self.spinning, cx)
+            .id(id)
+            .aria_label(word)
+            .tooltip(campo::tip(word))
+            // Registers the id so tests can find it.
+            .test_support()
+            .into_any_element()
+    }
+
+    /// Closes a drawer whose subagent is gone from the model, and leaves the list once it does not
+    /// show, so Esc and Return are the prompt's again. A subagent of an earlier turn keeps its
     /// drawer: its transcript card opens it.
     pub(super) fn prune_agents(&mut self) {
-        if self.model.shown_subagents().is_empty() {
+        if !self.strip_shown() {
             self.agent_cursor = None;
         }
         let known = (self.model.subagents.iter()).any(|s| self.drawer.as_deref() == Some(&s.id));
@@ -236,7 +379,7 @@ impl ChatSession {
         }
     }
 
-    /// Opens the subagent `id`'s drawer; `None` closes it (back to `main`).
+    /// Opens the subagent `id`'s drawer; `None` closes it (back to the agent).
     pub(crate) fn open_drawer(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.drawer == id {
             return;
@@ -245,10 +388,13 @@ impl ChatSession {
         cx.notify();
     }
 
-    /// With the prompt box empty, ↓ enters the list at `main` and moves down it, ↑ moves up and
-    /// from `main` back to the prompt, Enter opens the row (`main` closes the drawer).
+    /// With the prompt box empty, ↓ enters the list at the agent's row and moves down it, ↑ moves
+    /// up and from there back to the prompt, Return opens the row (the agent's closes the drawer).
     pub(super) fn agent_keys(&self, el: Div, cx: &Context<Self>) -> Div {
         el.capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+            if !this.strip_shown() {
+                return;
+            }
             let n = this.model.shown_subagents().len();
             if n == 0 || (this.agent_cursor.is_none() && !this.prompt_empty(cx)) {
                 return;
@@ -292,8 +438,8 @@ impl ChatSession {
 }
 
 impl ChatSession {
-    /// `.drawer`: the open subagent's calls and answer, as a glass panel laid over the
-    /// transcript's bottom (like `render_waiting`, which is drawn after it, on top).
+    /// `.drawer`: the open subagent's calls and answer, as an opaque panel laid over the
+    /// transcript's bottom. `render_waiting`'s cards stay clear above the prompt, under it.
     pub(super) fn render_drawer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let si = self
             .drawer
@@ -306,17 +452,9 @@ impl ChatSession {
             }
         }
         let sub = &self.model.subagents[si];
-        let (fg, fg2, muted, faint) = (
-            aurora::tinta(cx),
-            aurora::tinta_2(cx),
-            aurora::nevoa(cx),
-            aurora::nevoa_2(cx),
-        );
-        let (mark, color, _) = state_look(sub, cx);
-        let (name, task) = match &sub.kind {
-            Some(kind) => (kind.as_str(), sub.title.as_str()),
-            None => (sub.title.as_str(), ""),
-        };
+        let (fg, fg2, muted) = (aurora::tinta(cx), aurora::tinta_2(cx), aurora::nevoa(cx));
+        let look = state_look(sub, cx.background_executor().now());
+        let (name, task) = named(sub);
         let stat = sub_stat(sub);
         let mut body_rows: Vec<AnyElement> = Vec::new();
         for (k, said) in sub.said.iter().enumerate() {
@@ -369,12 +507,14 @@ impl ChatSession {
                     // Registers the id so tests can find it.
                     .test_support()
             });
+        // The rules stop short of the drawer's round corners.
+        let inset = px(aurora::SHEET_RADIUS);
         let plan = (!sub.plan.is_empty()).then(|| {
             v_flex()
                 .id("subagent-plan")
                 .flex_none()
                 .gap_1()
-                .px(px(12.))
+                .mx(inset)
                 .py(px(6.))
                 .border_b_1()
                 .border_color(aurora::borda(cx))
@@ -399,7 +539,7 @@ impl ChatSession {
             Button::new("subagent-stop")
                 .ghost()
                 .xsmall()
-                .icon(IconName::Square)
+                .icon(Lucide::CircleStop)
                 .tooltip("Stop subagent")
                 .accessibility_label("Stop subagent")
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -409,29 +549,20 @@ impl ChatSession {
         });
         let head = h_flex()
             .flex_none()
-            .items_center()
             .gap_2()
             .px(px(12.))
-            .py(px(7.))
-            .border_b_1()
-            .border_color(aurora::borda(cx))
+            .py(px(8.))
             .text_size(fonts::chat(cx, 12.))
-            .child(div().text_color(color).child(mark))
-            .child(
+            .child(self.state_glyph("subagent-glyph", &look, cx))
+            .child(sub_line(
+                fonts::chat(cx, 20.),
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(fg)
                     .child(name.to_string()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(muted)
-                    .child(task.to_string()),
-            )
-            .child(div().flex_none().text_color(faint).child(stat))
+                div().text_color(muted).child(task.to_string()),
+                line_ends(&look, stat, cx),
+            ))
             .children(stop)
             .child(close);
         // Follow the bottom only while it is where the reader is. The offset is last frame's,
@@ -461,21 +592,37 @@ impl ChatSession {
             .text_color(fg2)
             .children(body_rows)
             .children(answer);
+        // Cut to the room under the head, so with none its rule goes too.
+        let under = v_flex()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                div()
+                    .id("subagent-rule")
+                    .flex_none()
+                    .h(px(1.))
+                    .mx(inset)
+                    .bg(aurora::borda(cx))
+                    // Registers the id so tests can find it.
+                    .test_support(),
+            )
+            .children(plan)
+            .child(body);
         let panel = v_flex()
             .id("subagent-drawer")
             .h(relative(0.46))
             .min_h_0()
             .occlude()
-            .rounded(px(14.))
+            .rounded(px(aurora::SHEET_RADIUS))
             .border_1()
             .child(head)
-            .children(plan)
-            .child(body);
+            .child(under);
         let panel = panel
             .border_color(aurora::borda_forte(cx))
             .bg(aurora::noite(cx))
             .shadow(vec![
-                BoxShadow::new(px(0.), px(-6.), aurora::shadow(cx).alpha(0.2)).blur_radius(px(12.)),
+                BoxShadow::new(px(0.), px(-2.), aurora::shadow(cx)).blur_radius(px(8.)),
             ]);
         // 46 % of the transcript above the waiting cards, shrunk to the room left there when a
         // tall card leaves less. The wrapper has no listeners, so clicks pass through it.
@@ -490,7 +637,8 @@ impl ChatSession {
                 .child(div().flex_none().h(px(8.)))
                 // Registers the id so tests can find it.
                 .child(panel.test_support())
-                .child(div().flex_none().h(self.waiting_height + px(16.)))
+                // The stack's own top room keeps the drawer off the cards.
+                .child(div().flex_none().h(self.waiting_height.max(px(16.))))
                 .into_any_element(),
         )
     }
@@ -502,29 +650,84 @@ mod tests {
 
     use wai_agent::SubagentState;
 
-    use super::sub_stat;
-    use crate::chat::model::Subagent;
+    use super::{named, state_look, sub_stat};
+    use crate::chat::model::{IDLE_AFTER, Subagent, TurnState};
 
-    #[test]
-    fn stat_says_time_then_tokens() {
-        let started = Instant::now() - Duration::from_secs(9);
-        let mut sub = Subagent {
+    /// A subagent in `state` that started 9 s ago and spoke just now.
+    fn sub(state: SubagentState) -> Subagent {
+        Subagent {
             id: "a".into(),
             title: "t".into(),
             kind: None,
-            state: SubagentState::Running,
-            used: Some(46_900),
-            started,
+            state,
+            used: None,
+            started: Instant::now() - Duration::from_secs(9),
             ended: None,
             turn: 0,
             said: Vec::new(),
             plan: Vec::new(),
-            last_event: std::time::Instant::now(),
+            last_event: Instant::now(),
             can_stop: false,
-        };
-        assert_eq!(sub_stat(&sub), "9s, ↓ 46k tokens");
-        (sub.ended, sub.used) = (Some(started + Duration::from_secs(32)), None);
-        assert_eq!(sub_stat(&sub), "done in 32s");
+        }
+    }
+
+    #[test]
+    fn stat_says_time_then_tokens() {
+        let mut sub = sub(SubagentState::Running);
+        sub.used = Some(46_900);
+        assert_eq!(sub_stat(&sub), "0:09, ↓ 46k tokens");
+        (sub.ended, sub.used) = (Some(sub.started + Duration::from_secs(32)), None);
+        for (state, said) in [
+            (SubagentState::Done, "done in 32s"),
+            (SubagentState::Ended, "done in 32s"),
+            (SubagentState::Failed, "failed after 32s"),
+            (SubagentState::Stopped, "stopped after 32s"),
+            (SubagentState::Unknown, "stopped after 32s"),
+        ] {
+            sub.state = state;
+            assert_eq!(sub_stat(&sub), said);
+        }
+    }
+
+    /// Each state has its glyph and its word: one stopped did not fail, and one silent for a
+    /// minute is idle.
+    #[test]
+    fn looks_follow_the_state() {
+        let now = Instant::now();
+        let look = |state| state_look(&sub(state), now);
+        let idle = |word| (TurnState::Idle, false, word);
+        let done = (TurnState::Idle, true, "Done");
+        assert_eq!(
+            look(SubagentState::Running),
+            (TurnState::Working, false, "Running")
+        );
+        assert_eq!(look(SubagentState::Unknown), idle("Starting"));
+        assert_eq!(
+            look(SubagentState::NeedsYou),
+            (TurnState::NeedsYou, false, "Needs you")
+        );
+        assert_eq!(look(SubagentState::Done), done);
+        assert_eq!(look(SubagentState::Ended), done);
+        assert_eq!(look(SubagentState::Stopped), idle("Stopped"));
+        let failed = look(SubagentState::Failed);
+        assert_eq!(failed, (TurnState::Error(String::new()), false, "Failed"));
+        // Parked by the agent's exit.
+        let mut parked = sub(SubagentState::Unknown);
+        parked.ended = Some(now);
+        assert_eq!(state_look(&parked, now), idle("Stopped"));
+        let silent = sub(SubagentState::Running);
+        let later = silent.last_event + IDLE_AFTER;
+        assert_eq!(state_look(&silent, later), idle("Idle"));
+    }
+
+    #[test]
+    fn name_is_the_kind_unless_it_repeats_the_title() {
+        let mut sub = sub(SubagentState::Running);
+        assert_eq!(named(&sub), ("t", ""));
+        sub.kind = Some("Explore".into());
+        assert_eq!(named(&sub), ("Explore", "t"));
+        sub.title = "Explore".into();
+        assert_eq!(named(&sub), ("Explore", ""));
     }
 
     #[cfg(unix)]

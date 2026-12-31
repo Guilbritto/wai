@@ -1,5 +1,6 @@
 //! What Review shows that needs no window: Git's diff parsed into files and numbered rows.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use gpui_kit::SharedString;
@@ -9,6 +10,7 @@ use wai_settings::ReviewComment;
 use crate::chat::edits::{CHANGED, DiffLine, DiffRow, bounded_diff, diff_rows, only_on_lines};
 use crate::chat::model::ChatItem;
 use crate::git::ReviewBase;
+use crate::source_control::rules::{Group, GroupKind, Row};
 
 /// Rows kept per file; the rest is "Open file to see all".
 const MAX_ROWS: usize = 2000;
@@ -39,7 +41,7 @@ pub(crate) enum Body {
         rows: Vec<DiffRow>,
         truncated: bool,
     },
-    /// This Turn's edit whose place in the file is unknown: its rows carry no line numbers.
+    /// This turn's edit whose place in the file is unknown: its rows carry no line numbers.
     Unnumbered(Vec<DiffRow>),
     Binary,
 }
@@ -167,6 +169,12 @@ pub(crate) fn parse(lines: impl Iterator<Item = String>) -> Listing {
 pub(crate) const OPEN_FILE: &str = "Open file to see all";
 /// Shown in place of a binary file's lines.
 pub(crate) const BINARY: &str = "Binary file changed";
+/// Shown while a tab's diff is read.
+pub(crate) const LOADING: &str = "Loading changes\u{2026}";
+/// Shown under an open file whose diff could not be read: the note over the files says why.
+pub(crate) const UNREAD: &str = "Its lines could not be read";
+/// Shown under an open file that changed in another way: it is empty, or its mode or name changed.
+pub(crate) const NO_LINES: &str = "No lines to show";
 /// The title of the comments whose file is not in the shown diff.
 pub(crate) const NOT_IN_DIFF: &str = "Not in this diff";
 
@@ -176,10 +184,17 @@ pub(crate) struct OpenBox {
     pub end: u32,
 }
 
-/// One row of the pane's list. Indices point into the listing and the comments given to `layout`.
+/// One row of the page's list. Indices point into the groups, the listing and the comments given
+/// to `layout`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Item {
-    Header(usize),
+    /// The heading of a group.
+    Group(usize),
+    /// A file's row: its place in its group. An open file goes on in the items after it.
+    File {
+        group: usize,
+        row: usize,
+    },
     Row {
         file: usize,
         row: usize,
@@ -187,96 +202,207 @@ pub(crate) enum Item {
     Card(usize),
     Box,
     Notice(String),
+    /// The files past the cap of a group.
+    More(usize),
     /// The "Not in this diff" title.
     NotInDiff,
     /// A file of `NotInDiff` that the tab does not list.
     MissingPath(String),
 }
 
-/// The pane's list: each file's header and rows with the comments under them, then the comments
-/// of files the listing lacks. A card sits under the row of its last line (an added or unchanged
-/// one: removed rows have old numbers); when that line is not in the rows, after them.
+impl Item {
+    /// Whether it is part of the open file above it.
+    pub(crate) fn in_file(&self) -> bool {
+        matches!(
+            self,
+            Item::Row { .. } | Item::Card(_) | Item::Box | Item::Notice(_)
+        )
+    }
+
+    /// The file it is the row of.
+    pub(crate) fn file<'a>(&self, groups: &'a [Group]) -> Option<&'a Row> {
+        match self {
+            Item::File { group, row } => Some(&groups[*group].rows[*row]),
+            _ => None,
+        }
+    }
+}
+
+/// Where in the `new` page is what stood at `ix` in the `old` one: the same line of its file, else
+/// the next file that is still listed. None when there is no such file.
+pub(crate) fn same_place(
+    old: (&[Group], &[Item]),
+    new: (&[Group], &[Item]),
+    ix: usize,
+) -> Option<usize> {
+    let path = |page: (&'_ [Group], &'_ [Item]), at: usize| {
+        page.1[at].file(page.0).map(|file| file.path.clone())
+    };
+    let Some(head) = (0..=ix).rev().find(|&at| path(old, at).is_some()) else {
+        return Some(ix);
+    };
+    let now: HashMap<String, usize> = (0..new.1.len())
+        .filter_map(|at| Some((path(new, at)?, at)))
+        .collect();
+    let mut files = (head..old.1.len()).filter_map(|at| path(old, at));
+    if let Some(&at) = files.next().and_then(|file| now.get(&file)) {
+        let lines = new.1[at + 1..].iter().take_while(|item| item.in_file());
+        return Some(at + lines.count().min(ix - head));
+    }
+    files.find_map(|file| now.get(&file).copied())
+}
+
+/// The files of a diff that Source control does not sort: This turn, Against, and any outside Git.
+pub(crate) fn ungrouped(listing: &Listing) -> Group {
+    let row = |f: &ReviewFile| Row::new(&f.path, f.old_path.as_ref(), (f.added, f.removed));
+    Group {
+        kind: GroupKind::Diff,
+        title: "",
+        count: listing.files.len() + listing.more,
+        rows: listing.files.iter().map(row).collect(),
+        more: listing.more,
+        empty: None,
+        unstages: false,
+        stages: false,
+    }
+}
+
+/// The page's list: each group's heading and files, those that are `open` with their rows and the
+/// comments under them, then the comments of files no group has. A card sits under the row of its
+/// last line (an added or unchanged one: removed rows have old numbers); when that line is not in
+/// the rows, after them. `listing` has the files' rows, or says why there are none.
 pub(crate) fn layout(
-    listing: &Listing,
+    groups: &[Group],
+    listing: Result<&Listing, &str>,
     comments: &[ReviewComment],
     open_box: Option<&OpenBox>,
+    open: impl Fn(&str) -> bool,
 ) -> Vec<Item> {
+    let files = listing.map_or(&[][..], |l| &l.files);
+    let found: HashMap<&str, usize> = (files
+        .iter()
+        .enumerate()
+        .map(|(ix, f)| (f.path.as_str(), ix)))
+    .collect();
     let mut items = Vec::new();
-    for (file_ix, file) in listing.files.iter().enumerate() {
-        items.push(Item::Header(file_ix));
-        let mine: Vec<usize> = (0..comments.len())
-            .filter(|&c| comments[c].path == file.path)
-            .collect();
-        let mut placed = vec![false; mine.len()];
-        let mut box_open = open_box.filter(|b| b.path == file.path);
-        let (rows, numbered): (&[DiffRow], bool) = match &file.body {
-            Body::Rows { rows, .. } => (rows, true),
-            Body::Unnumbered(rows) => (rows, false),
-            Body::Binary => (&[], false),
-        };
-        for (row_ix, row) in rows.iter().enumerate() {
-            items.push(Item::Row {
-                file: file_ix,
-                row: row_ix,
+    for (group_ix, group) in groups.iter().enumerate() {
+        if !group.title.is_empty() {
+            items.push(Item::Group(group_ix));
+        }
+        for (ix, head) in group.rows.iter().enumerate() {
+            items.push(Item::File {
+                group: group_ix,
+                row: ix,
             });
-            let DiffRow::Line { number, sign, .. } = row else {
-                continue;
-            };
-            if !numbered || *sign == '-' {
+            if !open(&head.path) {
                 continue;
             }
-            for (n, &c) in mine.iter().enumerate() {
-                if !placed[n] && comments[c].end as usize == *number {
-                    placed[n] = true;
-                    items.push(Item::Card(c));
+            let start = items.len();
+            let mine: Vec<usize> = (0..comments.len())
+                .filter(|&c| comments[c].path == head.path)
+                .collect();
+            let mut placed = vec![false; mine.len()];
+            let mut box_open = open_box.filter(|b| b.path == head.path);
+            // Git pairs a rename by how alike its two files are: here the diff may have the old
+            // one apart, as deleted.
+            let parts = [Some(&head.path), head.from.as_ref()];
+            for &file_ix in (parts.into_iter().flatten()).filter_map(|path| found.get(&path[..])) {
+                let file = &files[file_ix];
+                let (rows, numbered): (&[DiffRow], bool) = match &file.body {
+                    Body::Rows { rows, .. } => (rows, true),
+                    Body::Unnumbered(rows) => (rows, false),
+                    Body::Binary => (&[], false),
+                };
+                for (row_ix, row) in rows.iter().enumerate() {
+                    items.push(Item::Row {
+                        file: file_ix,
+                        row: row_ix,
+                    });
+                    let DiffRow::Line { number, sign, .. } = row else {
+                        continue;
+                    };
+                    if !numbered || *sign == '-' {
+                        continue;
+                    }
+                    for (n, &c) in mine.iter().enumerate() {
+                        if !placed[n] && comments[c].end as usize == *number {
+                            placed[n] = true;
+                            items.push(Item::Card(c));
+                        }
+                    }
+                    if box_open.is_some_and(|b| b.end as usize == *number) {
+                        box_open = None;
+                        items.push(Item::Box);
+                    }
+                }
+                match &file.body {
+                    Body::Rows {
+                        truncated: true, ..
+                    } => items.push(Item::Notice(OPEN_FILE.into())),
+                    Body::Unnumbered(_) => items.push(Item::Notice(CHANGED.into())),
+                    Body::Binary => items.push(Item::Notice(BINARY.into())),
+                    Body::Rows { .. } => {}
                 }
             }
-            if box_open.is_some_and(|b| b.end as usize == *number) {
-                box_open = None;
+            if items.len() == start {
+                items.push(Item::Notice(blank(&head.path, listing)));
+            }
+            items.extend(
+                (mine.iter().zip(&placed))
+                    .filter(|(_, p)| !**p)
+                    .map(|(&c, _)| Item::Card(c)),
+            );
+            if box_open.is_some() {
                 items.push(Item::Box);
             }
         }
-        match &file.body {
-            Body::Rows {
-                truncated: true, ..
-            } => items.push(Item::Notice(OPEN_FILE.into())),
-            Body::Unnumbered(_) => items.push(Item::Notice(CHANGED.into())),
-            Body::Binary => items.push(Item::Notice(BINARY.into())),
-            Body::Rows { .. } => {}
-        }
-        items.extend(
-            (mine.iter().zip(&placed))
-                .filter(|(_, p)| !**p)
-                .map(|(&c, _)| Item::Card(c)),
-        );
-        if box_open.is_some() {
-            items.push(Item::Box);
+        if group.more > 0 {
+            items.push(Item::More(group_ix));
         }
     }
-    let listed = |path: &str| listing.files.iter().any(|f| f.path == path);
-    let mut missing: Vec<usize> = (0..comments.len())
-        .filter(|&c| !listed(&comments[c].path))
+    // Until the diff is read there is nothing to say of what it lacks.
+    if listing.is_err() {
+        return items;
+    }
+    let listed: HashSet<&str> = (groups.iter())
+        .flat_map(|g| g.rows.iter().map(|r| r.path.as_str()))
         .collect();
-    missing.sort_by(|&a, &b| comments[a].path.cmp(&comments[b].path));
+    let cards = (0..comments.len()).map(|c| (&comments[c].path[..], Item::Card(c)));
+    // What is being written stays in sight when its file leaves the diff.
+    let writing = open_box.map(|b| (&b.path[..], Item::Box));
+    let mut missing: Vec<(&str, Item)> = (cards.chain(writing))
+        .filter(|(path, _)| !listed.contains(path))
+        .collect();
+    missing.sort_by_key(|(path, _)| *path);
     if !missing.is_empty() {
         items.push(Item::NotInDiff);
-        let mut last = None;
-        for c in missing {
-            if last != Some(&comments[c].path) {
-                last = Some(&comments[c].path);
-                items.push(Item::MissingPath(comments[c].path.clone()));
+        let mut last = "";
+        for (path, item) in missing {
+            if path != last {
+                last = path;
+                items.push(Item::MissingPath(path.to_string()));
             }
-            items.push(Item::Card(c));
+            items.push(item);
         }
     }
-    if listing.more > 0 {
-        let files = if listing.more == 1 { "file" } else { "files" };
-        items.push(Item::Notice(format!(
-            "{} more {files} not shown",
-            listing.more
-        )));
-    }
     items
+}
+
+/// What an open file with no rows says.
+fn blank(path: &str, listing: Result<&Listing, &str>) -> String {
+    let listing = match listing {
+        Ok(listing) => listing,
+        Err(why) => return why.to_string(),
+    };
+    let now = (listing.files.iter()).find(|f| f.old_path.as_deref() == Some(path));
+    match now {
+        Some(now) => format!("Renamed to {}", now.path),
+        // It is past the files that were read.
+        None if listing.more > 0 && !listing.files.iter().any(|f| f.path == path) => {
+            OPEN_FILE.into()
+        }
+        None => NO_LINES.into(),
+    }
 }
 
 /// Bigger than this, Git itself calls a file binary (`core.bigFileThreshold=10m`).
@@ -537,24 +663,69 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+pub(crate) fn comments(n: usize) -> String {
+    plural(n, "comment", "comments")
+}
+
 /// The footer's count words.
 pub(crate) fn footer(n: usize) -> String {
-    format!("{}, sent as one message", plural(n, "comment", "comments"))
+    format!("{}, sent as one message", comments(n))
 }
 
 pub(crate) fn send_label(n: usize, agent: &str) -> String {
-    format!("Send {} to {agent}", plural(n, "Comment", "Comments"))
+    format!("{} to {agent}", send_short(n))
+}
+
+/// `send_label` where the agent's name does not fit.
+pub(crate) fn send_short(n: usize) -> String {
+    format!("Send {}", comments(n))
 }
 
 pub(crate) fn discard_question(n: usize) -> String {
-    format!("Discard {}?", plural(n, "comment", "comments"))
+    format!("Discard {}?", comments(n))
 }
 
 pub(crate) fn tab_label(tab: Tab, default: &str) -> String {
     match tab {
-        Tab::ThisTurn => "This Turn".into(),
+        Tab::ThisTurn => "This turn".into(),
         Tab::Uncommitted => "Uncommitted".into(),
         Tab::Against => format!("Against {default}"),
+    }
+}
+
+/// How much the tabs say; a pane takes the first of `ALL` that fits it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Words {
+    /// Whole names and their counts.
+    Counted,
+    /// Whole names.
+    Named,
+    Short,
+    Shortest,
+}
+
+impl Words {
+    pub(crate) const ALL: [Words; 4] =
+        [Words::Counted, Words::Named, Words::Short, Words::Shortest];
+}
+
+/// A tab's name as `words` puts it.
+pub(crate) fn tab_name(tab: Tab, default: &str, words: Words) -> String {
+    match (tab, words) {
+        (_, Words::Counted | Words::Named) => tab_label(tab, default),
+        (Tab::ThisTurn, _) => "Turn".into(),
+        (Tab::Uncommitted, Words::Short) => "Uncommitted".into(),
+        (Tab::Uncommitted, Words::Shortest) => "Local".into(),
+        (Tab::Against, _) => "Branch".into(),
+    }
+}
+
+/// The tooltip of a tab that shows less than its name and count.
+pub(crate) fn tab_tip(tab: Tab, default: &str, count: Option<usize>) -> String {
+    let name = tab_label(tab, default);
+    match count {
+        Some(n) => format!("{name}, {}", plural(n, "file", "files")),
+        None => name,
     }
 }
 
@@ -581,9 +752,9 @@ pub(crate) fn disabled(tab: Tab, base: Option<&ReviewBase>) -> Option<String> {
     }
 }
 
-/// A file's header: `old → new` for a rename.
-pub(crate) fn title(file: &ReviewFile) -> String {
-    match &file.old_path {
+/// A file's whole path: `old → new` for a rename.
+pub(crate) fn title(file: &Row) -> String {
+    match &file.from {
         Some(old) => format!("{old} \u{2192} {}", file.path),
         None => file.path.clone(),
     }
@@ -671,8 +842,9 @@ mod tests {
     fn rev_footer_and_send_words_count_comments() {
         assert_eq!(footer(2), "2 comments, sent as one message");
         assert_eq!(footer(1), "1 comment, sent as one message");
-        assert_eq!(send_label(2, "Claude"), "Send 2 Comments to Claude");
-        assert_eq!(send_label(1, "Claude"), "Send 1 Comment to Claude");
+        assert_eq!(send_label(2, "Claude"), "Send 2 comments to Claude");
+        assert_eq!(send_label(1, "Claude"), "Send 1 comment to Claude");
+        assert_eq!(send_short(2), "Send 2 comments");
     }
 
     #[test]
@@ -683,9 +855,27 @@ mod tests {
 
     #[test]
     fn rev_tab_labels_name_the_default_branch() {
-        assert_eq!(tab_label(Tab::ThisTurn, "develop"), "This Turn");
+        assert_eq!(tab_label(Tab::ThisTurn, "develop"), "This turn");
         assert_eq!(tab_label(Tab::Uncommitted, "develop"), "Uncommitted");
         assert_eq!(tab_label(Tab::Against, "develop"), "Against develop");
+    }
+
+    #[test]
+    fn rev_tabs_shorten_their_names_after_dropping_the_counts() {
+        let names = |words| {
+            [Tab::ThisTurn, Tab::Uncommitted, Tab::Against].map(|t| tab_name(t, "develop", words))
+        };
+        let whole = ["This turn", "Uncommitted", "Against develop"];
+        assert_eq!(names(Words::Counted), whole);
+        assert_eq!(names(Words::Named), whole);
+        assert_eq!(names(Words::Short), ["Turn", "Uncommitted", "Branch"]);
+        assert_eq!(names(Words::Shortest), ["Turn", "Local", "Branch"]);
+        // What went is in the tooltip.
+        assert_eq!(
+            tab_tip(Tab::Against, "develop", Some(5)),
+            "Against develop, 5 files"
+        );
+        assert_eq!(tab_tip(Tab::Uncommitted, "develop", None), "Uncommitted");
     }
 
     #[test]
@@ -722,18 +912,10 @@ mod tests {
 
     #[test]
     fn rev_rename_title_reads_old_arrow_new() {
-        let file = |old: Option<&str>| ReviewFile {
-            path: "src/new.rs".into(),
-            old_path: old.map(str::to_string),
-            added: 0,
-            removed: 0,
-            body: Body::Binary,
-        };
-        assert_eq!(
-            title(&file(Some("src/old.rs"))),
-            "src/old.rs \u{2192} src/new.rs"
-        );
-        assert_eq!(title(&file(None)), "src/new.rs");
+        let file = |old: Option<&String>| title(&Row::new("src/new.rs", old, (0, 0)));
+        let old = "src/old.rs".to_string();
+        assert_eq!(file(Some(&old)), "src/old.rs \u{2192} src/new.rs");
+        assert_eq!(file(None), "src/new.rs");
     }
 
     #[test]
@@ -1168,21 +1350,29 @@ index 111..000
         Listing { files, more }
     }
 
-    /// The layout as short words: `H0` header of file 0, `R0.2` row 2 of file 0, `C1` card of
-    /// comment 1, `BOX`, `N:` a notice, `S` the section title, `P:` a missing path.
+    /// The layout as short words: `G1` heading of group 1, `H0` row of its file 0, `R0.2` row 2 of
+    /// the listing's file 0, `C1` card of comment 1, `BOX`, `N:` a notice, `M1` the files past the
+    /// cap of group 1, `S` the section title, `P:` a missing path.
     fn words(items: Vec<Item>) -> Vec<String> {
         items
             .into_iter()
             .map(|item| match item {
-                Item::Header(f) => format!("H{f}"),
+                Item::Group(g) => format!("G{g}"),
+                Item::File { row, .. } => format!("H{row}"),
                 Item::Row { file, row } => format!("R{file}.{row}"),
                 Item::Card(c) => format!("C{c}"),
                 Item::Box => "BOX".into(),
                 Item::Notice(text) => format!("N:{text}"),
+                Item::More(g) => format!("M{g}"),
                 Item::NotInDiff => "S".into(),
                 Item::MissingPath(path) => format!("P:{path}"),
             })
             .collect()
+    }
+
+    /// The words of a tab that lists `l` without groups, every file open.
+    fn laid(l: &Listing, comments: &[ReviewComment], open_box: Option<&OpenBox>) -> Vec<String> {
+        words(layout(&[ungrouped(l)], Ok(l), comments, open_box, |_| true))
     }
 
     const ROWS: [(char, usize); 5] = [(' ', 1), ('-', 2), ('+', 2), ('+', 3), (' ', 4)];
@@ -1197,7 +1387,7 @@ index 111..000
             comment("a.rs", 4, 4),
         ];
         assert_eq!(
-            words(layout(&l, &comments, None)),
+            laid(&l, &comments, None),
             [
                 "H0", "R0.0", "R0.1", "R0.2", "C1", "R0.3", "C0", "R0.4", "C2"
             ]
@@ -1208,7 +1398,7 @@ index 111..000
             end: 1,
         };
         assert_eq!(
-            words(layout(&l, &[], Some(&open))),
+            laid(&l, &[], Some(&open)),
             ["H0", "R0.0", "BOX", "R0.1", "R0.2", "R0.3", "R0.4"]
         );
     }
@@ -1221,7 +1411,7 @@ index 111..000
         );
         // Line 99 is not in a.rs's rows, so the card closes a.rs, before b.rs starts.
         assert_eq!(
-            words(layout(&l, &[comment("a.rs", 99, 99)], None)),
+            laid(&l, &[comment("a.rs", 99, 99)], None),
             [
                 "H0", "R0.0", "R0.1", "R0.2", "R0.3", "R0.4", "C0", "H1", "R1.0"
             ]
@@ -1237,12 +1427,27 @@ index 111..000
             comment("z.rs", 9, 9),
         ];
         assert_eq!(
-            words(layout(&l, &comments, None)),
+            laid(&l, &comments, None),
             ["H0", "R0.0", "S", "P:m.rs", "C1", "P:z.rs", "C0", "C2"]
         );
         assert_eq!(NOT_IN_DIFF, "Not in this diff");
         // With nothing to show there is no section.
-        assert_eq!(words(layout(&l, &[], None)), ["H0", "R0.0"]);
+        assert_eq!(laid(&l, &[], None), ["H0", "R0.0"]);
+        // The comment being written is there too, with those of its file.
+        let writing = |path: &str| OpenBox {
+            path: path.into(),
+            end: 1,
+        };
+        assert_eq!(
+            laid(&l, &comments, Some(&writing("m.rs"))),
+            [
+                "H0", "R0.0", "S", "P:m.rs", "C1", "BOX", "P:z.rs", "C0", "C2"
+            ]
+        );
+        assert_eq!(
+            laid(&l, &[], Some(&writing("gone.rs"))),
+            ["H0", "R0.0", "S", "P:gone.rs", "BOX"]
+        );
     }
 
     #[test]
@@ -1259,13 +1464,13 @@ index 111..000
             0,
         );
         assert_eq!(
-            words(layout(&l, &[], None)),
+            laid(&l, &[], None),
             ["H0", "R0.0", "N:Open file to see all", "H1", "R1.0"]
         );
-        // The unnumbered rows of This Turn say the file changed, and take no card by number.
+        // The unnumbered rows of This turn say the file changed, and take no card by number.
         let l = listing(vec![file("a.rs", &[('+', 1)], Body::Unnumbered)], 0);
         assert_eq!(
-            words(layout(&l, &[comment("a.rs", 1, 1)], None)),
+            laid(&l, &[comment("a.rs", 1, 1)], None),
             ["H0", "R0.0", format!("N:{CHANGED}").as_str(), "C0"]
         );
     }
@@ -1280,7 +1485,7 @@ index 111..000
             body: Body::Binary,
         };
         assert_eq!(
-            words(layout(&listing(vec![binary], 0), &[], None)),
+            laid(&listing(vec![binary], 0), &[], None),
             ["H0", "N:Binary file changed"]
         );
     }
@@ -1288,18 +1493,133 @@ index 111..000
     #[test]
     fn rev_layout_says_more_files_not_shown() {
         let l = listing(vec![file("a.rs", &[(' ', 1)], plain)], 17);
-        assert_eq!(
-            words(layout(&l, &[], None)),
-            ["H0", "R0.0", "N:17 more files not shown"]
+        assert_eq!(laid(&l, &[], None), ["H0", "R0.0", "M0"]);
+        assert_eq!(ungrouped(&l).count, 18);
+        let more = ungrouped(&l).more_label();
+        assert_eq!(more.as_deref(), Some("17 more files not shown"));
+        assert_eq!(laid(&listing(vec![], 0), &[], None), Vec::<String>::new());
+    }
+
+    /// Source control's files with letter M: `title` and the paths of each group.
+    fn grouped(groups: &[(&'static str, &[&str])]) -> Vec<Group> {
+        let row = |path: &&str| Row {
+            letter: Some('M'),
+            ..Row::new(path, None, (1, 0))
+        };
+        (groups.iter())
+            .map(|(title, paths)| Group {
+                kind: GroupKind::Changes,
+                title,
+                count: paths.len(),
+                rows: paths.iter().map(row).collect(),
+                more: 0,
+                empty: None,
+                unstages: false,
+                stages: false,
+            })
+            .collect()
+    }
+
+    /// The files stand in Source control's groups, not in the diff's order, and only an open one
+    /// goes on in its rows.
+    #[test]
+    fn rev_layout_opens_files_under_their_group() {
+        let l = listing(
+            vec![
+                file("a.rs", &[(' ', 1)], plain),
+                file("b.rs", &[('+', 7)], plain),
+            ],
+            0,
         );
-        let l = listing(vec![file("a.rs", &[(' ', 1)], plain)], 1);
+        let groups = grouped(&[("Staged", &["b.rs"]), ("Changes", &["a.rs"])]);
+        let comments = [comment("a.rs", 1, 1), comment("b.rs", 7, 7)];
+        let with = |open: fn(&str) -> bool| words(layout(&groups, Ok(&l), &comments, None, open));
         assert_eq!(
-            words(layout(&l, &[], None)),
-            ["H0", "R0.0", "N:1 more file not shown"]
+            with(|_| true),
+            ["G0", "H0", "R1.0", "C1", "G1", "H0", "R0.0", "C0"]
         );
+        // A folded file has its comments out of sight, not out of the diff.
         assert_eq!(
-            words(layout(&listing(vec![], 0), &[], None)),
-            Vec::<String>::new()
+            with(|p| p == "b.rs"),
+            ["G0", "H0", "R1.0", "C1", "G1", "H0"]
+        );
+        assert_eq!(with(|_| false), ["G0", "H0", "G1", "H0"]);
+    }
+
+    /// The page stays on what it was at when the list changes around it.
+    #[test]
+    fn rev_same_place_follows_the_file() {
+        let l = listing(
+            vec![
+                file("a.rs", &ROWS, plain),
+                file("b.rs", &ROWS, plain),
+                file("c.rs", &[(' ', 1)], plain),
+            ],
+            0,
+        );
+        let page = |groups: &[(&'static str, &[&str])], open: &'static [&'static str]| {
+            let groups = grouped(groups);
+            let items = layout(&groups, Ok(&l), &[], None, |p| open.contains(&p));
+            (groups, items)
+        };
+        let at = |old: &(Vec<Group>, Vec<Item>), new: &(Vec<Group>, Vec<Item>), ix| {
+            same_place((&old.0, &old.1), (&new.0, &new.1), ix)
+        };
+        // G0, a and its 5 rows, b and its 5 rows, c.
+        let all: &[&str] = &["a.rs", "b.rs", "c.rs"];
+        let old = page(&[("Changes", all)], &["a.rs", "b.rs"]);
+        // The third line of b, once a is folded, and once b is staged.
+        assert_eq!(at(&old, &page(&[("Changes", all)], &["b.rs"]), 10), Some(5));
+        let staged = page(&[("Staged", &["b.rs"]), ("Changes", &["a.rs"])], &["b.rs"]);
+        assert_eq!(at(&old, &staged, 10), Some(4));
+        // Folded, only its row is left; gone, the next file has its place.
+        assert_eq!(at(&old, &page(&[("Changes", all)], &[]), 10), Some(2));
+        let gone = page(&[("Changes", &["a.rs", "c.rs"])], &["a.rs"]);
+        assert_eq!(at(&old, &gone, 10), Some(7));
+        let last = page(&[("Changes", &["a.rs"])], &[]);
+        assert_eq!(at(&old, &last, 10), None);
+        // Over the first file is the heading.
+        assert_eq!(at(&old, &gone, 0), Some(0));
+    }
+
+    /// An open file with no rows says why.
+    #[test]
+    fn rev_layout_says_why_a_file_has_no_rows() {
+        let groups = grouped(&[("Changes", &["a.rs"])]);
+        let said = |listing: Result<&Listing, &str>| {
+            let mut words = words(layout(&groups, listing, &[], None, |_| true));
+            assert_eq!(words[..2], ["G0", "H0"]);
+            words.split_off(2)
+        };
+        assert_eq!(said(Err(LOADING)), ["N:Loading changes\u{2026}"]);
+        // Its mode changed, or it is an empty new file: Git lists it with no rows, or not at all.
+        let empty = listing(vec![file("a.rs", &[], plain)], 3);
+        assert_eq!(said(Ok(&empty)), ["N:No lines to show"]);
+        assert_eq!(said(Ok(&listing(vec![], 0))), ["N:No lines to show"]);
+        assert_eq!(said(Ok(&listing(vec![], 3))), ["N:Open file to see all"]);
+        // Only its new name is staged: Source control has two files, the diff one renamed.
+        let moved = ReviewFile {
+            old_path: Some("a.rs".into()),
+            ..file("b.rs", &[('+', 1)], plain)
+        };
+        assert_eq!(said(Ok(&listing(vec![moved], 0))), ["N:Renamed to b.rs"]);
+    }
+
+    /// A rename that changed too much is two files for the diff: the old one's lines stay in sight.
+    #[test]
+    fn rev_layout_shows_both_files_of_a_rename() {
+        let l = listing(
+            vec![
+                file("new.rs", &[('+', 1)], plain),
+                file("old.rs", &[('-', 1), ('-', 2)], plain),
+            ],
+            0,
+        );
+        let mut groups = grouped(&[("Staged", &["new.rs"])]);
+        groups[0].rows[0].from = Some("old.rs".into());
+        assert_eq!(
+            words(layout(&groups, Ok(&l), &[], None, |_| true)),
+            ["G0", "H0", "R0.0", "R1.0", "R1.1"]
         );
     }
 }

@@ -1,24 +1,52 @@
-//! The Source Control section's body: the branch line and the groups of files.
+//! Source control's parts of Review: the commit area, a group's heading and a file's buttons.
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Textarea;
-use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::SourceControl;
-use super::rules::{self, Group, GroupKind, Row};
+use super::rules::{self, Group, GroupKind};
+use crate::agents_view::{GLYPH_GAP, icon_glyph};
 use crate::appearance::fonts;
-use crate::aurora;
+use crate::campo::menu::Menu as _;
+use crate::{aurora, campo};
 
-impl Render for SourceControl {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+/// How wide the split button's chevron half is.
+const CHEVRON: f32 = 32.;
+
+/// A half of the split button: filled, or grey.
+fn half(id: &'static str, filled: bool, cx: &App) -> Button {
+    match filled {
+        true => campo::primary(Button::new(id), cx),
+        false => campo::button(Button::new(id), cx),
+    }
+}
+
+impl SourceControl {
+    /// The commit area: the branch, the message box and the split button, filled when the page has
+    /// no other filled button (`filled`).
+    pub(crate) fn commit_area(
+        &mut self,
+        filled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(status) = &self.status else {
-            return div().id("sc-loading").into_any_element();
+            // No status yet: Review draws the area once a read ends, so that one failed.
+            let why = self.unread();
+            return div()
+                .id("sc-error")
+                .test_support()
+                .aria_label(why.clone().unwrap_or_default())
+                .text_size(fonts::ui(cx, 12.))
+                .text_color(aurora::erro(cx))
+                .children(why)
+                .into_any_element();
         };
         let line = rules::branch_line(status);
         let muted = aurora::nevoa(cx);
@@ -33,43 +61,47 @@ impl Render for SourceControl {
             .id("sc-branch")
             .test_support()
             .aria_label(line.label.clone())
-            .gap_1()
+            .gap(px(GLYPH_GAP))
             .mb_2()
             .items_center()
             .text_size(fonts::ui(cx, 12.))
             .text_color(aurora::tinta(cx))
-            .child(Icon::new(Lucide::GitBranch).size(px(13.)).text_color(muted))
-            .child(div().flex_1().min_w_0().truncate().child(line.label))
+            .child(icon_glyph(Lucide::GitBranch, muted))
+            .child(
+                div()
+                    .id("sc-branch-name")
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .tooltip(campo::tip(&line.label))
+                    .child(line.label),
+            )
             .child(
                 h_flex()
                     .id("sc-sync")
                     .test_support()
                     .aria_label(format!("{} ahead, {} behind", line.ahead, line.behind))
                     .aria_description(tip)
-                    .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                    .tooltip(campo::tip(tip))
                     .flex_none()
                     .gap_2()
                     .text_size(fonts::ui(cx, 11.))
                     .text_color(muted)
-                    .child(count(Lucide::ArrowUp, line.ahead))
-                    .child(count(Lucide::ArrowDown, line.behind)),
+                    .children((line.ahead > 0).then(|| count(Lucide::ArrowUp, line.ahead)))
+                    .children((line.behind > 0).then(|| count(Lucide::ArrowDown, line.behind))),
             );
-        let groups = rules::groups(status)
-            .into_iter()
-            .map(|group| group_view(group, cx))
-            .collect::<Vec<_>>();
         let message = message_view(self, window, cx);
         let facts = self.facts(cx);
         let primary = facts.as_ref().map(rules::primary);
         let menu = facts.as_ref().map(rules::menu).unwrap_or_default();
         let hint = hint_view(self, primary.as_ref(), cx);
-        let split = primary.map(|p| primary_view(p, &menu, self.split_width, cx));
+        let split = primary.map(|p| primary_view(p, &menu, self.split_width, filled, cx));
         v_flex()
             .child(branch)
             .child(message)
             .child(hint)
             .children(split)
-            .children(groups)
             .into_any_element()
     }
 }
@@ -81,6 +113,7 @@ fn message_view(
     cx: &mut Context<SourceControl>,
 ) -> impl IntoElement + use<> {
     let input = sc.message(window, cx);
+    let focused = input.focus_handle(cx).is_focused(window);
     let agent = wai_settings::agent_label(&sc.agent);
     let staged = sc.has_staged();
     let tip = match staged {
@@ -112,6 +145,9 @@ fn message_view(
                 .bg(aurora::noite_2(cx))
                 .border_1()
                 .border_color(aurora::borda(cx))
+                .when(focused, |el| {
+                    el.border_color(cx.theme().ring).shadow(campo::halo(cx))
+                })
                 .text_size(fonts::ui(cx, 12.))
                 .child(
                     Textarea::new(&input)
@@ -123,7 +159,8 @@ fn message_view(
         .child(div().absolute().top(px(4.)).right(px(4.)).child(draft))
 }
 
-/// The line under the box: what the draft is doing, or why it failed.
+/// The line under the box: what the draft is doing, or why it, the last action or the last read
+/// failed.
 fn hint_view(
     sc: &SourceControl,
     primary: Option<&rules::Primary>,
@@ -139,10 +176,13 @@ fn hint_view(
         ),
         (_, Some(e), _) => (e.to_string(), aurora::erro(cx)),
         (_, _, Some(e)) => (e.clone(), aurora::erro(cx)),
-        _ => (
-            primary.map_or(String::new(), |p| p.hint.clone()),
-            aurora::nevoa(cx),
-        ),
+        _ => match sc.unread() {
+            Some(why) => (why, aurora::erro(cx)),
+            None => (
+                primary.map_or(String::new(), |p| p.hint.clone()),
+                aurora::nevoa(cx),
+            ),
+        },
     };
     div()
         .id("sc-hint")
@@ -155,27 +195,36 @@ fn hint_view(
         .child(text)
 }
 
-/// The split button: the primary action, with a spinner and the action's label while it runs.
+/// The split button: the primary action, with a spinner and the action's label while it runs, and
+/// the chevron of the other actions. The two are one capsule: each half is square at the seam.
+/// Grey while the page's filled button is another one.
 fn primary_view(
     primary: rules::Primary,
     groups: &[rules::MenuGroup],
     width: Pixels,
+    filled: bool,
     cx: &mut Context<SourceControl>,
 ) -> impl IntoElement + use<> {
     let action = primary.action;
     let label = primary.label.clone();
     // Off and idle, both halves go grey; the chevron still opens the menu.
-    let lit = primary.enabled || primary.spinner;
-    let button = Button::new("sc-primary");
-    let button = match lit {
-        true => button.primary(),
-        false => button.secondary(),
+    let filled = (primary.enabled || primary.spinner) && filled;
+    let theme = cx.theme();
+    let (fill, on_fill) = match filled {
+        true => (theme.button_primary, theme.button_primary_foreground),
+        false => (theme.button, theme.button_foreground),
     };
     let icon = (!primary.spinner).then(|| primary_icon(&label)).flatten();
-    let button = button
+    let button = half("sc-primary", filled, cx)
+        .rounded_r_none()
+        .flex_1()
+        .min_w_0()
+        // Off, it keeps the fill of the chevron's half: the two are one capsule. While it runs its
+        // words too, as the spinner tells the rest.
+        .when(!primary.enabled, |b| b.bg(fill))
+        .when(primary.spinner, |b| b.text_color(on_fill))
         .accessibility_label(label.clone())
         .disabled(!primary.enabled)
-        .flex_1()
         .on_click(cx.listener(move |this, _, window, cx| this.perform(action, window, cx)))
         .child(
             h_flex()
@@ -187,7 +236,7 @@ fn primary_view(
                             .id("sc-primary-spinner")
                             .test_support()
                             .aria_label("Working")
-                            .child(Spinner::new().xsmall().color(aurora::on_boreal(cx))),
+                            .child(Spinner::new().xsmall().color(on_fill)),
                     )
                 })
                 .children(icon.map(|icon| Icon::new(icon).size(px(13.))))
@@ -216,13 +265,17 @@ fn primary_view(
         .absolute()
         .size_full()
     };
-    let split = DropdownButton::new("sc-split")
-        .button(button)
-        .menu_accessibility_label("More commit and remote actions")
-        .dropdown_menu(move |menu, _, _| {
+    let more = half("popup", filled, cx)
+        .dropdown_caret(true)
+        .accessibility_label("More commit and remote actions")
+        .rounded_l_none()
+        .border_l_0()
+        .w(px(CHEVRON))
+        .px_0()
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let mut menu = match width > px(0.) {
-                true => menu.min_w(width).max_w(width),
-                false => menu,
+                true => menu.dressed().min_w(width).max_w(width),
+                false => menu.dressed(),
             };
             for (ix, group) in groups.iter().enumerate() {
                 if ix > 0 {
@@ -268,17 +321,32 @@ fn primary_view(
                         this.update(cx, |this, cx| this.pick(action, window, cx))
                             .ok();
                     });
-                    menu = menu.item(entry);
+                    menu = menu.row(entry);
                 }
             }
             menu
-        })
-        .w_full();
+        });
+    let seam = div()
+        .absolute()
+        .top(px(7.))
+        .bottom(px(7.))
+        .right(px(CHEVRON))
+        .w(px(1.))
+        .bg(match filled {
+            true => on_fill.opacity(0.25),
+            false => aurora::borda_forte(cx),
+        });
+    let split = h_flex()
+        .id("sc-split")
+        .w_full()
+        .child(button)
+        .child(more)
+        .child(seam);
     div().relative().w_full().mt_2().child(measure).child(split)
 }
 
-/// The primary button's icon, from its label: Commit's check, Stage All's plus, the arrows of
-/// Pull, Push and Publish Branch, Create PR's pull request.
+/// The primary button's icon, from its label: Commit's check, Stage all's plus, the arrows of
+/// Pull, Push and Publish branch, Create PR's pull request.
 fn primary_icon(label: &str) -> Option<Lucide> {
     Some(match label.split(' ').next()? {
         "Commit" => Lucide::Check,
@@ -290,176 +358,128 @@ fn primary_icon(label: &str) -> Option<Lucide> {
     })
 }
 
-fn group_view(group: Group, cx: &mut Context<SourceControl>) -> Stateful<Div> {
+/// A group's heading: its name, how many files it has and what acts on all of them; under it,
+/// what an empty group reads.
+pub(crate) fn heading(
+    group: &Group,
+    sc: &Entity<SourceControl>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let id = format!("sc-group-{}", group.title);
-    let heading = h_flex()
-        .h(px(24.))
-        .items_center()
-        .gap_1()
-        .text_size(fonts::ui(cx, 12.))
-        .child(
-            div()
-                .id(format!("{id}-name"))
-                .test_support()
-                .aria_label(group.title)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(aurora::tinta_2(cx))
-                .child(group.title),
-        )
-        .child(
-            div()
-                .id(format!("{id}-count"))
-                .test_support()
-                .aria_label(group.count.to_string())
-                .text_color(aurora::nevoa(cx))
-                .child(group.count.to_string()),
-        )
-        .child(div().flex_1())
-        .children(heading_actions(&group, &id, cx));
-    let rows: Vec<_> = (group.rows.iter())
-        .map(|row| row_view(&group, row, cx))
-        .collect();
-    let empty = group.empty.filter(|_| group.rows.is_empty()).map(|text| {
+    let said = |part: &str, text: String| {
         div()
-            .id(format!("{id}-empty"))
-            .test_support()
-            .aria_label(text)
-            .py_1()
-            .text_size(fonts::ui(cx, 12.))
-            .text_color(aurora::nevoa(cx))
-            .child(text)
-    });
-    let more = group.more_label().map(|text| {
-        div()
-            .id(format!("{id}-more"))
+            .id(format!("{id}-{part}"))
             .test_support()
             .aria_label(text.clone())
-            .py_1()
-            .text_size(fonts::ui(cx, 12.))
-            .text_color(aurora::nevoa(cx))
             .child(text)
-    });
+    };
+    let row = h_flex()
+        .h(px(campo::H))
+        .gap(px(6.))
+        .child(said("name", group.title.to_string()))
+        // An empty group says so in its line.
+        .children((group.count > 0).then(|| said("count", group.count.to_string())))
+        .child(div().flex_1())
+        .children(heading_actions(group, &id, sc));
+    let empty = group.empty.filter(|_| group.count == 0);
     v_flex()
-        .id(id)
-        .mt_3()
-        .child(heading)
-        .children(rows)
-        .children(empty)
-        .children(more)
-}
-
-fn row_view(group: &Group, row: &Row, cx: &mut Context<SourceControl>) -> impl IntoElement + use<> {
-    let id = format!("sc-row-{}-{}", group.title, row.path);
-    let muted = aurora::nevoa(cx);
-    let letter_ink = match row.letter {
-        'A' | 'U' => aurora::ok(cx),
-        _ => aurora::tinta_2(cx),
-    };
-    let leaf = |suffix: &str, text: String| {
-        div()
-            .id(format!("{id}-{suffix}"))
-            .test_support()
-            .aria_label(text)
-    };
-    let counts = h_flex()
-        .id(format!("{id}-counts"))
-        .test_support()
-        .aria_label(format!("+{} -{}", row.added, row.removed))
-        .flex_none()
-        .gap_1()
-        .text_size(fonts::ui(cx, 11.))
-        .child(
-            div()
-                .text_color(aurora::ok(cx))
-                .child(format!("+{}", row.added)),
-        )
-        .child(
-            div()
-                .text_color(aurora::erro(cx))
-                .child(format!("\u{2212}{}", row.removed)),
-        );
-    let open = row.path.clone();
-    let actions = row_actions(group.kind, &id, row, cx);
-    h_flex()
         .id(id.clone())
         .test_support()
-        .group(ROW_GROUP)
-        .relative()
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, window, cx| {
-            let owner = this.owner.as_ref().and_then(|o| o.upgrade());
-            if let Some(owner) = owner {
-                owner.update(cx, |w, cx| w.open_review_at(&open, window, cx));
-            }
-        }))
-        .min_h(px(26.))
-        .px_1()
-        .mx(px(-4.))
-        .gap_2()
-        .items_center()
-        .rounded(px(8.))
-        .text_size(fonts::ui(cx, 12.))
-        .text_color(aurora::tinta(cx))
-        .hover(|row| row.bg(aurora::vidro(cx)))
-        .child(
-            leaf("icon", format!("Icon of {}", row.name))
-                .flex_none()
-                .child(
-                    Icon::new(Lucide::FileText)
-                        .with_size(px(14.))
-                        .text_color(muted),
-                ),
-        )
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .items_baseline()
-                .child(
-                    // The name keeps its width and the folder gives way; a name longer than
-                    // the row is cut at the row.
-                    leaf("name", row.name.clone())
-                        .flex_shrink_0()
-                        .max_w_full()
-                        .truncate()
-                        .child(row.name.clone()),
-                )
-                .when(!row.folder.is_empty(), |el| {
-                    el.child(
-                        leaf("folder", row.folder.clone())
-                            .ml_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(fonts::ui(cx, 11.))
-                            .text_color(muted)
-                            .child(row.folder.clone()),
-                    )
-                }),
-        )
-        .child(counts)
-        .child(
-            leaf("letter", row.letter.to_string())
-                .w(px(12.))
-                .flex_none()
-                .text_size(fonts::ui(cx, 11.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(letter_ink)
-                .child(row.letter.to_string()),
-        )
-        .child(actions)
+        .text_size(fonts::ui(cx, 12.5))
+        .text_color(aurora::nevoa(cx))
+        .child(row)
+        .children(empty.map(|text| said("empty", text.to_string()).py_1()))
 }
 
-/// The group the rows' hover actions follow.
-const ROW_GROUP: &str = "sc-row";
+/// A heading's buttons: Unstage all, Discard all and Stage all. They act on every file they can,
+/// past the listed ones too.
+fn heading_actions(group: &Group, id: &str, sc: &Entity<SourceControl>) -> Vec<Button> {
+    let button = |suffix: &str, icon: Lucide, tip: &'static str| {
+        Button::new(format!("{id}-{suffix}"))
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .tooltip(tip)
+            .accessibility_label(tip)
+    };
+    let mut out = Vec::new();
+    if group.unstages {
+        let sc = sc.clone();
+        let unstage = button("unstage-all", Lucide::Minus, "Unstage all");
+        out.push(unstage.on_click(move |_, _, cx| {
+            sc.update(cx, |sc, cx| {
+                let paths = sc.paths(|f| f.staged.is_some());
+                sc.unstage(paths, cx);
+            });
+        }));
+    }
+    if group.stages {
+        let (discarding, staging) = (sc.clone(), sc.clone());
+        let discard = button("discard-all", Lucide::Undo2, "Discard all\u{2026}");
+        out.push(discard.on_click(move |_, window, cx| {
+            discarding.update(cx, |sc, cx| {
+                let paths = sc.paths(|f| f.unstaged.is_some());
+                sc.ask_discard(paths, window, cx);
+            });
+        }));
+        let stage = button("stage-all", Lucide::Plus, "Stage all");
+        out.push(stage.on_click(move |_, _, cx| {
+            staging.update(cx, |sc, cx| {
+                let paths = sc.paths(|f| f.unstaged.is_some());
+                sc.stage(paths, cx);
+            });
+        }));
+    }
+    out
+}
 
-/// A row's hover actions: at its right end, shown while the row is hovered or one has focus.
-fn row_actions(
+/// What a file's button does.
+#[derive(Clone, Copy)]
+enum Act {
+    Discard,
+    Unstage,
+    Stage,
+}
+
+fn acts(kind: GroupKind) -> &'static [Act] {
+    match kind {
+        GroupKind::Conflicts => &[Act::Stage],
+        GroupKind::Staged => &[Act::Unstage],
+        GroupKind::Partly => &[Act::Discard, Act::Unstage, Act::Stage],
+        GroupKind::Changes => &[Act::Discard, Act::Stage],
+        GroupKind::Diff => &[],
+    }
+}
+
+/// How wide a file's buttons are, and the gap between two.
+const ACT: f32 = 20.;
+const ACT_GAP: f32 = 2.;
+
+/// The room the buttons of a file in a `kind` group take: its counts and letter keep it.
+pub(crate) fn acts_width(kind: GroupKind) -> Pixels {
+    let n = acts(kind).len() as f32;
+    px(n * ACT + (n - 1.).max(0.) * ACT_GAP)
+}
+
+/// The buttons of the file at `path`, whose row is `id` and the hover group `row`: over its counts
+/// and letter while the row is hovered, and each while it has the keyboard's focus.
+pub(crate) fn file_actions(
     kind: GroupKind,
     id: &str,
-    row: &Row,
-    cx: &mut Context<SourceControl>,
-) -> gpui_kit::AnyElement {
-    let button = |suffix: &str, icon: Lucide, tip: &'static str| {
+    row: &'static str,
+    path: &str,
+    sc: &Entity<SourceControl>,
+    cx: &App,
+) -> Div {
+    // Opaque: with the keyboard the counts stay under it.
+    let fill = aurora::noite(cx).blend(aurora::vidro_forte(cx));
+    let button = |act: Act| {
+        let (suffix, icon, tip) = match act {
+            Act::Discard => ("discard", Lucide::Undo2, "Discard changes\u{2026}"),
+            Act::Unstage => ("unstage", Lucide::Minus, "Unstage"),
+            Act::Stage => ("stage", Lucide::Plus, "Stage"),
+        };
+        let (sc, path) = (sc.clone(), path.to_string());
         Button::new(format!("{id}-{suffix}"))
             .ghost()
             .xsmall()
@@ -467,88 +487,26 @@ fn row_actions(
             .tooltip(tip)
             .accessibility_label(tip)
             .opacity(0.)
-            .group_hover(ROW_GROUP, |style| style.opacity(1.))
-            .focus_visible(|style| style.opacity(1.))
-    };
-    let path = row.path.clone();
-    let stage = button("stage", Lucide::Plus, "Stage").on_click(cx.listener({
-        let path = path.clone();
-        move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.stage(vec![path.clone()], cx);
-        }
-    }));
-    let unstage = button("unstage", Lucide::Minus, "Unstage").on_click(cx.listener({
-        let path = path.clone();
-        move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.unstage(vec![path.clone()], cx);
-        }
-    }));
-    let discard =
-        button("discard", Lucide::Undo2, "Discard changes\u{2026}").on_click(cx.listener({
-            let path = path.clone();
-            move |this, _, window, cx| {
+            .group_hover(row, |style| style.opacity(1.))
+            .focus_visible(move |style| style.opacity(1.).bg(fill))
+            .on_click(move |_, window, cx| {
+                // The row under it folds.
                 cx.stop_propagation();
-                this.ask_discard(vec![path.clone()], window, cx);
-            }
-        }));
-    let fill = aurora::vidro(cx);
+                sc.update(cx, |sc, cx| {
+                    let paths = vec![path.clone()];
+                    match act {
+                        Act::Discard => sc.ask_discard(paths, window, cx),
+                        Act::Unstage => sc.unstage(paths, cx),
+                        Act::Stage => sc.stage(paths, cx),
+                    }
+                });
+            })
+    };
     h_flex()
         .absolute()
-        .top(px(2.))
-        .right(px(4.))
-        .gap(px(2.))
-        .rounded(px(6.))
-        .group_hover(ROW_GROUP, |style| style.bg(fill))
-        .children(match kind {
-            GroupKind::Changes => vec![discard.into_any_element(), stage.into_any_element()],
-            GroupKind::Staged => vec![unstage.into_any_element()],
-            GroupKind::Conflicts => vec![stage.into_any_element()],
-        })
-        .into_any_element()
-}
-
-/// A heading's buttons: Unstage all, or Discard all and Stage all.
-fn heading_actions(
-    group: &Group,
-    id: &str,
-    cx: &mut Context<SourceControl>,
-) -> Vec<gpui_kit::AnyElement> {
-    let button = |suffix: &str, icon: Lucide, tip: &'static str| {
-        Button::new(format!("{id}-{suffix}"))
-            .ghost()
-            .xsmall()
-            .icon(icon)
-            .tooltip(tip)
-            .accessibility_label(tip)
-    };
-    if group.count == 0 {
-        return Vec::new();
-    }
-    match group.kind {
-        GroupKind::Conflicts => Vec::new(),
-        GroupKind::Staged => vec![
-            button("unstage-all", Lucide::Minus, "Unstage all")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let paths = this.paths(|f| f.staged.is_some());
-                    this.unstage(paths, cx);
-                }))
-                .into_any_element(),
-        ],
-        GroupKind::Changes => vec![
-            button("discard-all", Lucide::Undo2, "Discard all\u{2026}")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    let paths = this.paths(|f| f.unstaged.is_some());
-                    this.ask_discard(paths, window, cx);
-                }))
-                .into_any_element(),
-            button("stage-all", Lucide::Plus, "Stage all")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let paths = this.paths(|f| f.unstaged.is_some());
-                    this.stage(paths, cx);
-                }))
-                .into_any_element(),
-        ],
-    }
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .gap(px(ACT_GAP))
+        .children(acts(kind).iter().map(|act| button(*act)))
 }

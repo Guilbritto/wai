@@ -228,7 +228,16 @@ mod tests {
             .iter()
             .map(|t| t.config.name.to_string())
             .collect();
-        assert_eq!(names, ["wai Aurora", "wai Aurora Light", "Good"]);
+        assert_eq!(
+            names,
+            [
+                "wai Titanium",
+                "wai Titanium Light",
+                "wai Aurora",
+                "wai Aurora Light",
+                "Good"
+            ]
+        );
     }
 
     #[test]
@@ -253,12 +262,15 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(catalog.themes.len(), 3);
+        assert_eq!(catalog.themes.len(), 5);
         assert_eq!(
             catalog.names(ThemeMode::Light),
-            ["wai Aurora Light", "Mine"]
+            ["wai Titanium Light", "wai Aurora Light", "Mine"]
         );
-        assert_eq!(catalog.names(ThemeMode::Dark), ["wai Aurora"]);
+        assert_eq!(
+            catalog.names(ThemeMode::Dark),
+            ["wai Titanium", "wai Aurora"]
+        );
     }
 
     #[test]
@@ -304,7 +316,9 @@ mod tests {
             "text.accent":"#ff8800ff","border":null,"editor.line_number":"acb0be30","terminal.ansi.red":"#ff0000ff",
             "players":[{"cursor":"#00ffffff","selection":"#00ffff33"}],
             "syntax":{"keyword":{"color":"#ff00ffff"}}}},
-        {"name":"Zed Light","appearance":"light","style":{"background":"#ffffffff"}}]}"##;
+        {"name":"Zed Light","appearance":"light","style":{
+            "background":"#dcdcddff","editor.background":"#fafafaff"}},
+        {"name":"Zed Bare","appearance":"light","style":{"background":"#ffffffff"}}]}"##;
 
     #[test]
     fn zed_theme_files_load_as_gpui_kit_themes() {
@@ -324,7 +338,15 @@ mod tests {
         assert_eq!(colors["caret"], "#00ffffff");
         assert!(colors.get("border").is_none_or(|b| b.is_null()));
         assert!(json["highlight"].to_string().contains("#ff00ffff"));
-        assert!(catalog.find("Zed Light", ThemeMode::Light).is_some());
+        // The sheet is the editor's ground, also when the window's is opaque; the frame is the
+        // panels', else the window's.
+        let ground = |name: &str| {
+            let theme = catalog.find(name, ThemeMode::Light).unwrap();
+            let json = serde_json::to_value(&*theme.config).unwrap();
+            ["background", "sidebar.background"].map(|k| json["colors"][k].clone())
+        };
+        assert_eq!(ground("Zed Light"), ["#fafafaff", "#dcdcddff"]);
+        assert_eq!(ground("Zed Bare"), ["#ffffffff", "#ffffffff"]);
     }
 
     #[test]

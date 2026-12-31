@@ -15,7 +15,8 @@ use image::{Frame, Rgba, RgbaImage};
 use wai_ext::panel::{Pattern, Scene};
 
 use crate::appearance::fonts;
-use crate::ext_panel::{ExtPanel, PanelKey, tone_color};
+use crate::campo;
+use crate::ext_panel::{ExtPanel, PanelKey};
 use gpui_kit::prelude::FluentBuilder as _;
 
 /// A sprite that changed tile takes this long to arrive.
@@ -366,7 +367,7 @@ pub(crate) fn draw(
                     sprite
                         .badge
                         .as_ref()
-                        .map(|b| tag(b, "scene-badge", tone_color(sprite.tone, cx))),
+                        .map(|b| tag(b, "scene-badge", campo::tone_text(sprite.tone, cx))),
                 )
                 .children(
                     sprite

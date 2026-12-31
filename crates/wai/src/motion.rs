@@ -1,9 +1,4 @@
-//! Motion: how long state transitions take, and whether the user asked for none.
-
-use std::time::Duration;
-
-/// A state change fading in: a selection, a row.
-pub(crate) const FADE: Duration = Duration::from_millis(180);
+//! Motion: whether the user asked for none.
 
 /// macOS "Reduce motion" (System Settings, Accessibility, Display). When it is on, transitions
 /// are skipped; a spinner still turns, it says the app is busy. Other platforms: off.

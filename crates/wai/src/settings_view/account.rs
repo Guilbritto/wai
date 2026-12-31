@@ -9,7 +9,7 @@ use wai_account::delete;
 use wai_account::view::{Action, Tone};
 use wai_ext::panel::Tone as Status;
 
-use super::{SettingsView, card, pill_button};
+use super::{SettingsView, card, grid};
 use crate::account::Account;
 use crate::appearance::fonts;
 use crate::{aurora, campo};
@@ -96,30 +96,26 @@ impl SettingsView {
             };
             let button = Button::new(id).label(action.label());
             let button = match action {
-                Action::SignIn => campo::primary(button, cx).rounded_full(),
-                Action::Delete => campo::danger(button, cx).rounded_full(),
-                _ => pill_button(button, cx),
+                Action::SignIn => campo::primary(button, cx),
+                Action::Delete => campo::danger(button, cx),
+                _ => campo::button(button, cx),
             };
             let account = account.clone();
             button.on_click(cx.listener(move |this, _, window, cx| {
                 this.account_action(&account, action, window, cx)
             }))
         });
-        let row = h_flex()
+        let row = grid(head, h_flex().gap_2().children(buttons))
             .pl_4()
             .pr_3()
             .py_3()
-            .gap(px(24.))
-            .items_center()
-            .child(div().flex_1().min_w_0().child(head))
-            .child(h_flex().flex_none().gap_2().children(buttons))
             .debug_selector(|| "settings-account".into());
         // What an account deletion left to say, with the link it needs.
         let notice = notice.map(|notice| {
             let text = SharedString::from(notice.text);
             let link = notice.link.map(|(label, url)| {
                 let button = Button::new("settings-account-notice-link").label(label);
-                pill_button(button, cx).on_click(move |_, _, cx| cx.open_url(&url))
+                campo::button(button, cx).on_click(move |_, _, cx| cx.open_url(&url))
             });
             h_flex()
                 .px_4()

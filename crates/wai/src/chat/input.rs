@@ -3,28 +3,36 @@
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use base64::Engine as _;
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
     InlineToken, InlineTokenContext, InlineTokenSpan, InputContent, InputToken, MoveDown, MoveUp,
-    Position, Textarea, TextareaState,
+    Position, TextareaState,
 };
-use gpui_kit::component::select::{Select, SelectDelegate, SelectState};
-use gpui_kit::component::{
-    Disableable as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use wai_agent::{AgentCaps, ChoiceKind, ConfigCategory, PromptBlock};
+use wai_agent::{
+    AgentCaps, ChoiceKind, ConfigCategory, ConfigOption, PermissionChoice, PermissionRequest,
+    PromptBlock, QuestionAnswer,
+};
 
-use super::model::{ChatItem, NoticeKind, TurnState, elapsed};
+use super::choices::{self, Choice};
+use super::context::{CONTEXT, SIZES};
+use super::model::{ChatItem, NoticeKind, TurnState, clock};
+use super::permission::CardKeys;
+use super::render::{UNDER_PROMPT, first_line, working_icon};
 use super::view::{ChatEvent, ChatSession};
 use super::{composer, mentions};
 use crate::agents::AgentStatus;
 use crate::app::CancelTurn;
 use crate::appearance::fonts;
+use crate::campo::menu::Menu as _;
+use crate::hover::Part;
+use crate::sidebar::{disc_glyph, glyph_box};
 use crate::workspace::folder_name;
 use crate::{aurora, campo};
 
@@ -32,6 +40,17 @@ const IMAGE_MAX_BYTES: u64 = 5 * 1024 * 1024;
 
 /// A message: the prompt box's text with a token per file in it, each token's id the file's path.
 pub(super) type Message = InputContent;
+
+/// Where a session works and with whom, as its header says it.
+#[derive(Debug, PartialEq)]
+pub(crate) struct SessionFacts {
+    pub folder: String,
+    /// `None` outside a repository.
+    pub branch: Option<String>,
+    /// The folder is a worktree of its repository.
+    pub worktree: bool,
+    pub agent: String,
+}
 
 /// Where pasted images are written.
 fn pasted_dir() -> PathBuf {
@@ -232,18 +251,34 @@ pub(super) fn insert_files(
 ) {
     input.update(cx, |input, cx| {
         for path in paths {
-            // Off the word before it, as a typed mention would be.
-            let before = input.value()[..input.selected_range().start]
-                .chars()
-                .next_back();
-            if before.is_some_and(|c| !c.is_whitespace()) {
-                input.insert(" ", window, cx);
-            }
+            off_the_word(input, window, cx);
             let token = file_token(path, folder, input.tokens());
             if input.replace_with_token(token, window, cx).is_ok() {
                 input.insert(" ", window, cx);
             }
         }
+    });
+}
+
+/// A space at the caret when a word is right before it: a mention starts off it.
+fn off_the_word(input: &mut TextareaState, window: &mut Window, cx: &mut Context<TextareaState>) {
+    let before = &input.value()[..input.selected_range().start];
+    if before.ends_with(|c: char| !c.is_whitespace()) {
+        input.insert(" ", window, cx);
+    }
+}
+
+/// Types `sign` (`@` or `/`) at the caret as the keyboard would: its menu opens.
+pub(super) fn type_sign(
+    input: &Entity<TextareaState>,
+    sign: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    input.update(cx, |input, cx| {
+        input.focus(window, cx);
+        off_the_word(input, window, cx);
+        input.insert(sign, window, cx);
     });
 }
 
@@ -291,45 +326,68 @@ pub(super) fn paste_into(
     false
 }
 
-/// The round send button (`.chat-enviar`); the caller sets its click.
-pub(super) fn send_button(disabled: bool, cx: &App) -> Button {
-    let send = Button::new("send")
-        .icon(IconName::ArrowUp)
-        .tooltip("Send")
-        .accessibility_label("Send")
+/// What the one button at the box's right does now.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Go {
+    Send,
+    /// Into the running turn, of an agent that takes messages in it.
+    Steer,
+    /// After the running turn.
+    Queue,
+    /// `quiet` while a card waits: its own button is the filled one.
+    Stop {
+        quiet: bool,
+    },
+}
+
+/// The box's one button, 32 x 30, filled; the caller sets its click.
+pub(super) fn go_button(go: Go, disabled: bool, cx: &App) -> Button {
+    let (id, icon, label, tip) = match go {
+        Go::Send => ("send", Some(Lucide::ArrowUp), "Send", "Send"),
+        Go::Steer => (
+            "send",
+            Some(Lucide::ArrowUp),
+            "Send",
+            "Send into the running turn",
+        ),
+        Go::Queue => (
+            "send",
+            Some(Lucide::ListPlus),
+            "Queue",
+            "Queue: it goes out when the turn ends",
+        ),
+        Go::Stop { .. } => ("stop", None, "Stop", "Stop"),
+    };
+    let quiet = go == Go::Stop { quiet: true };
+    let button = Button::new(id)
+        .tooltip(tip)
+        .accessibility_label(label)
         .disabled(disabled);
-    match disabled {
+    let ink = aurora::tinta(cx);
+    let button = match (disabled, quiet) {
         // A disabled button replays these over its own disabled colors.
-        true => send.bg(aurora::vidro(cx)).text_color(aurora::nevoa(cx)),
-        false => campo::primary(send, cx),
-    }
-    .size(px(32.))
-    .rounded_full()
+        (true, _) => button.bg(campo::glass(cx)).text_color(aurora::nevoa(cx)),
+        // Grey, not red: nothing failed.
+        (_, true) => aurora::filled(button, aurora::vidro_forte(cx), ink.alpha(0.16), ink, cx),
+        _ => campo::primary(button, cx),
+    };
+    let button = match icon {
+        Some(icon) => button.icon(icon),
+        // Lucide's square is an outline.
+        None => button.child(div().size(px(10.)).rounded(px(2.5)).bg(match quiet {
+            true => ink,
+            false => aurora::on_boreal(cx),
+        })),
+    };
+    button
+        .w(px(32.))
+        .h(px(30.))
+        .p_0()
+        .border_0()
+        .rounded(px(9.))
 }
 
-/// The paperclip; the caller sets its click.
-pub(super) fn attach_button() -> Button {
-    Button::new("attach")
-        .ghost()
-        .icon(IconName::Plus)
-        .tooltip("Attach files (or paste, or drop them here)")
-        .accessibility_label("Attach files")
-        .size(px(32.))
-        .rounded_full()
-}
-
-/// "Continue in terminal"; the caller sets its click.
-pub(super) fn terminal_button() -> Button {
-    Button::new("to-terminal")
-        .ghost()
-        .icon(gpui_kit::assets::IconName::SquareTerminal)
-        .tooltip("Continue in terminal")
-        .accessibility_label("Continue in terminal")
-        .size(px(32.))
-        .rounded_full()
-}
-
-/// What the paperclip opens: the system's file picker, files and folders, several at once.
+/// What "Attach files" opens: the system's file picker, files and folders, several at once.
 pub(super) fn pick_paths(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
     let picked = cx.prompt_for_paths(PathPromptOptions {
         files: true,
@@ -340,9 +398,15 @@ pub(super) fn pick_paths(cx: &mut App) -> impl Future<Output = Option<Vec<PathBu
     async move { picked.await.ok()?.ok()? }
 }
 
+/// The choice Esc answers `request` with.
+fn rejection(request: &PermissionRequest) -> Option<&PermissionChoice> {
+    (request.options.iter()).find(|c| c.kind == ChoiceKind::RejectOnce)
+}
+
 impl ChatSession {
-    /// With the box empty, `1`-`9` answer the top card's n-th choice when it is a
-    /// permission; any other key, or a question on top, goes through to the box.
+    /// With the box empty, `1`-`9` answer the top card's n-th choice when it is a permission and
+    /// Return allows it once; any other key, or a question on top, goes through to the box. Esc
+    /// is `cancel`'s.
     fn answer_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         // Only while the caret is in the prompt: a bar picker's keys are its own.
@@ -355,10 +419,8 @@ impl ChatSession {
         let Some(ChatItem::Permission { request, .. }) = self.model.waiting.first() else {
             return;
         };
-        // Return takes the default (Allow Once), Esc rejects once; digits pick a choice.
         let choice = match key.key.as_str() {
             "enter" => (request.options.iter()).find(|c| c.kind == ChoiceKind::AllowOnce),
-            "escape" => (request.options.iter()).find(|c| c.kind == ChoiceKind::RejectOnce),
             digit => (digit.parse::<usize>().ok())
                 .filter(|n| (1..=9).contains(n))
                 .and_then(|n| request.options.get(n - 1)),
@@ -368,7 +430,10 @@ impl ChatSession {
         };
         let id = request.id;
         cx.stop_propagation();
-        self.answer(id, &choice, cx);
+        // Return still down from sending a message allows nothing.
+        if !event.is_held {
+            self.answer(id, &choice, cx);
+        }
     }
 
     /// Sends the prompt, its files with it: from an idle session as a prompt; during a turn into
@@ -480,6 +545,7 @@ impl ChatSession {
         if self.queued.is_empty() {
             return;
         }
+        self.close_queued(cx);
         let message = joined(std::mem::take(&mut self.queued));
         if send {
             return self.send_message(message, cx);
@@ -500,21 +566,36 @@ impl ChatSession {
             return;
         };
         let content = joined([held, self.input.read(cx).content()]);
-        self.input
-            .update(cx, |input, cx| input.set_value(content, window, cx));
+        let last = content.text().split('\n').count() as u32 - 1;
+        self.input.update(cx, |input, cx| {
+            input.set_value(content, window, cx);
+            // Typing goes on after what was typed since.
+            input.set_cursor_position(Position::new(last, u32::MAX), window, cx);
+        });
         super::composer::set_typing(cx.entity_id(), self.prompt_typed(cx), cx);
     }
 
-    /// The composer's placeholder: a snoozed session says a message wakes it.
+    /// The composer's placeholder: a snoozed session says a message wakes it. It never wraps:
+    /// where it does not fit, its first words only.
     pub(super) fn sync_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = match self.model.lifecycle {
-            crate::lifecycle::Lifecycle::Snoozed { .. } => {
-                "A new message wakes this session".to_string()
-            }
-            _ => format!(
-                "Steer {}, or type / for commands and @ for files",
-                wai_settings::agent_label(&self.agent)
+        let snoozed = matches!(
+            self.model.lifecycle,
+            crate::lifecycle::Lifecycle::Snoozed { .. }
+        );
+        let agent = wai_settings::agent_label(&self.agent);
+        let (long, short) = match snoozed {
+            true => (
+                "A new message wakes this session".to_string(),
+                "Send to wake".to_string(),
             ),
+            false => (
+                format!("Steer {agent}, or type / for commands and @ for files"),
+                format!("Steer {agent}"),
+            ),
+        };
+        let text = match composer::one_line(&long, cx.entity_id(), self.prompt_width, cx) {
+            true => long,
+            false => short,
         };
         if self.placeholder != text {
             self.placeholder = text.clone();
@@ -582,15 +663,69 @@ impl ChatSession {
         self.input.read(cx).value().to_string()
     }
 
-    /// Esc: out of the agent list and its drawer first, keeping the turn; else Stop.
+    /// Esc: out of the agent list and its drawer first, keeping the turn; then it turns down the
+    /// card on top (a permission is rejected once, if it can be; a question cancelled); else Stop.
     pub(super) fn cancel(&mut self, _: &CancelTurn, window: &mut Window, cx: &mut Context<Self>) {
         self.prune_agents();
-        if self.drawer.is_none() && self.agent_cursor.is_none() {
-            return self.stop_turn(cx);
+        if self.agents_have_keys() {
+            (self.drawer, self.agent_cursor) = (None, None);
+            self.focus(window, cx);
+            return cx.notify();
         }
-        (self.drawer, self.agent_cursor) = (None, None);
-        self.focus(window, cx);
-        cx.notify();
+        if self.queue_pinned {
+            self.focus(window, cx);
+            return self.close_queued(cx);
+        }
+        match self.model.waiting.first() {
+            Some(ChatItem::Permission { request, .. })
+                if let Some(no) = rejection(request).cloned() =>
+            {
+                self.answer(request.id, &no, cx);
+            }
+            Some(ChatItem::Question { request, .. }) => {
+                self.answer_question(request.id, QuestionAnswer::Cancel, "Cancelled".into(), cx);
+            }
+            _ => self.stop_turn(cx),
+        }
+    }
+
+    /// Whether the status line says that Esc stops the turn: one runs, or the session is starting,
+    /// and Esc does not answer the card on top. What a subagent asks after the turn has none.
+    fn esc_stops(&self, cx: &App) -> bool {
+        let answers = match self.model.waiting.first() {
+            Some(ChatItem::Permission { request, .. }) => rejection(request).is_some(),
+            Some(ChatItem::Question { .. }) => true,
+            _ => false,
+        };
+        (self.model.in_turn || self.is_starting()) && !answers && self.has_esc(cx)
+    }
+
+    /// The keys the card on top answers to now: with text in the prompt box, only Esc.
+    pub(super) fn card_keys(&self, cx: &App) -> CardKeys {
+        let esc = self.has_esc(cx);
+        CardKeys {
+            esc,
+            digits: esc && self.input.read(cx).value().is_empty(),
+        }
+    }
+
+    /// Whether Esc is this session's, for its card or its turn: another pane, the agent list, a
+    /// drawer, an open menu, a pill's panel, the queued messages' list and the title being renamed
+    /// take it first.
+    fn has_esc(&self, cx: &App) -> bool {
+        self.in_front
+            && !self.agents_have_keys()
+            && self.menu(cx).is_none()
+            && !self.mentions.read(cx).is_open(cx)
+            && !self.queue_pinned
+            && self.header_rename.is_none()
+            && ![&self.mode_panel, &self.model_panel]
+                .map(|p| p.read(cx).is_open())
+                .contains(&true)
+    }
+
+    fn agents_have_keys(&self) -> bool {
+        self.drawer.is_some() || self.agent_cursor.is_some()
     }
 
     fn stop_turn(&mut self, cx: &mut Context<Self>) {
@@ -624,8 +759,11 @@ impl ChatSession {
             let Some(paths) = picked.await else {
                 return;
             };
-            this.update_in(cx, |this, window, cx| this.attach(&paths, window, cx))
-                .ok();
+            this.update_in(cx, |this, window, cx| {
+                this.attach(&paths, window, cx);
+                this.focus(window, cx);
+            })
+            .ok();
         })
         .detach();
     }
@@ -643,39 +781,27 @@ impl ChatSession {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let busy = matches!(self.model.state, TurnState::Working | TurnState::NeedsYou);
-        // Round 32 px buttons (`.chat-enviar`).
-        let stop = busy.then(|| {
-            let stop = Button::new("stop")
-                .icon(IconName::Square)
-                .tooltip("Stop")
-                .accessibility_label("Stop")
-                .on_click(cx.listener(|this, _, _, cx| this.stop_turn(cx)));
-            aurora::filled(
-                stop,
-                aurora::erro(cx).alpha(0.18),
-                aurora::erro(cx).alpha(0.28),
-                aurora::erro(cx),
-                cx,
-            )
-            .size(px(32.))
-            .rounded_full()
-        });
-        // During a turn too: the message goes into the turn, or waits in the queue.
-        let empty = self.input.read(cx).value().trim().is_empty();
-        let disabled = empty
-            || self.is_starting()
-            || !(self.model.in_turn || self.model.state == TurnState::Idle);
-        let send = send_button(disabled, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
-        // R83: the textarea draws no ring of its own, so the box shows the focus, and a press
-        // anywhere on it, its padding included, puts the caret in the textarea.
+        let go = self.go(cx);
+        let nothing = self.input.read(cx).value().trim().is_empty();
+        let ready = self.model.in_turn || self.model.state == TurnState::Idle;
+        let stop = matches!(go, Go::Stop { .. });
+        let button = go_button(go, !stop && (nothing || !ready), cx).on_click(cx.listener(
+            move |this, event: &ClickEvent, window, cx| {
+                match stop {
+                    // The second click of a double click on Send, which Stop took the place of.
+                    true if event.click_count() > 1 => return,
+                    true => this.stop_turn(cx),
+                    false => this.send(window, cx),
+                }
+                // The next button has another id: the keyboard's focus would be lost with this one.
+                this.focus(window, cx);
+            },
+        ));
+        // A press anywhere on the box, its padding included, puts the caret in the textarea.
         let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
         let field = v_flex()
             .id("prompt-box")
-            .font_family(fonts::chat_family(cx))
-            .rounded(px(20.))
-            .border_1()
+            .max_w(px(composer::WIDTH))
             .capture_key_down(
                 cx.listener(|this, event, window, cx| this.answer_key(event, window, cx)),
             )
@@ -683,94 +809,70 @@ impl ChatSession {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.focus(window, cx)),
             );
-        // The mockup's `.composer`: a sheet with a hairline, no ring; focus darkens the rule.
-        let field = field.bg(aurora::noite_2(cx));
-        let field = match focused {
-            true => field.border_color(aurora::borda_forte(cx)),
-            false => field.border_color(aurora::borda(cx)),
-        };
-        // What the agent does, for how long, and how to stop it. The ring turns with the turn
-        // clock's tick (see `tick_period`): no animation runs of its own.
+        let field = composer::frame(field, focused, cx);
+        // What the agent does, for how long, and how to stop it.
         let status = self.model.activity().map(|doing| {
-            let started = self.turn.as_ref().map(|(started, ..)| started.elapsed());
-            let secs = started.map_or(0, |d| d.as_secs());
+            let secs = self.turn_started().map_or(0, |at| at.elapsed().as_secs());
             let waiting = self.model.state == TurnState::NeedsYou;
-            let (ring, text) = match waiting {
-                true => (aurora::brasa(cx), aurora::brasa_text(cx)),
-                false => (aurora::boreal(cx), aurora::nevoa(cx)),
+            let muted = aurora::nevoa(cx);
+            let (mark, text) = match waiting {
+                true => (
+                    disc_glyph(aurora::brasa(cx), Lucide::Hand, cx),
+                    aurora::brasa_text(cx),
+                ),
+                false => (glyph_box().child(working_icon(12., cx)), muted),
             };
-            let mark = match waiting {
-                true => crate::sidebar::disc_glyph(
-                    aurora::brasa(cx),
-                    gpui_kit::assets::IconName::Hand,
-                    cx,
-                )
-                .flex_none()
-                .into_any_element(),
-                false => gpui_kit::component::Icon::new(gpui_kit::assets::IconName::LoaderCircle)
-                    .size(px(12.))
-                    .flex_none()
-                    .text_color(ring)
-                    .rotate(spin_angle(started.unwrap_or_default()))
-                    .into_any_element(),
-            };
-            h_flex()
-                .id("turn-status")
-                .gap(px(10.))
-                .px_3()
-                .text_size(fonts::chat(cx, 12.))
-                .text_color(text)
-                .child(mark)
+            let h = fonts::chat(cx, 20.);
+            let doing = doing.trim_end_matches('…').to_string();
+            let words = campo::filling(h, 120.)
+                .gap(px(8.))
                 .child(
                     div()
+                        .id("turn-status-words")
                         .min_w_0()
                         .truncate()
-                        .child(doing.trim_end_matches('…').to_string()),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(aurora::nevoa(cx))
-                        .child(elapsed(secs)),
-                )
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .id("turn-status-time")
-                        .flex_none()
-                        .text_color(aurora::nevoa(cx))
-                        .child("Esc to stop")
+                        .aria_label(doing.clone())
+                        .child(doing)
                         // Registers the id so tests can find it.
                         .test_support(),
                 )
+                .child(div().flex_none().text_color(muted).child(clock(secs)));
+            let stop = self.esc_stops(cx).then(|| {
+                h_flex()
+                    .id("turn-status-time")
+                    .flex_none()
+                    .h(h)
+                    .pl(px(8.))
+                    .text_color(muted)
+                    .child("Esc to stop")
+                    // Registers the id so tests can find it.
+                    .test_support()
+            });
+            h_flex()
+                .id("turn-status")
+                .gap(px(8.))
+                .text_size(fonts::chat(cx, 12.))
+                .text_color(text)
+                .child(mark)
+                .child(campo::dropping(h).flex_1().child(words).children(stop))
                 // Registers the id so tests can find it.
                 .test_support()
         });
-        let attach = attach_button()
-            .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx)));
-        // Once the conversation has a transcript on disk for `claude --resume` to open.
-        let to_terminal = (self.agent == "claude"
-            && !self.is_starting()
-            && !self.model.items.is_empty())
-        .then(|| {
-            terminal_button()
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(ChatEvent::ContinueInTerminal)))
-        });
         let this = cx.entity().downgrade();
-        let textarea = Textarea::new(&self.input)
-            .appearance(false)
-            .token(|token, _, _| token_pill(token))
-            .on_paste(move |item, window, cx| {
+        let text = composer::text(
+            &self.input,
+            move |item, window, cx| {
                 let paste = |s: &mut Self, cx: &mut Context<Self>| s.paste(item, window, cx);
                 this.update(cx, paste).unwrap_or(false)
-            });
-        let strip = self.render_strip(cx);
-        let bar = self.render_bar(attach, to_terminal, stop, send, window, cx);
+            },
+            cx,
+        );
         let content = v_flex()
-            .gap_2()
             // A taller prompt panel: the text takes the height, the bar stays at the bottom.
-            .child(div().flex_grow(1.).child(textarea))
-            .child(bar);
+            .flex_grow(1.)
+            .gap_2()
+            .child(text)
+            .child(self.render_bar(button, cx));
         let view = cx.entity().downgrade();
         let measured = move |width, cx: &mut App| {
             let set = |this: &mut Self, cx: &mut Context<Self>| {
@@ -781,23 +883,26 @@ impl ChatSession {
             };
             view.update(cx, set).ok();
         };
-        let row = composer::prompt_row(
-            cx.entity_id(),
-            Some(strip.into_any_element()),
-            field,
-            content,
-            self.prompt_width,
-            measured,
-            cx,
-        );
-        let prompt = v_flex().gap_2().p_3().children(status).child(
-            // The menu opens above the strip, not over it.
-            v_flex()
-                .relative()
-                .child(row)
-                .children(self.render_menu(cx))
-                .child(self.mentions.clone()),
-        );
+        let (id, width) = (cx.entity_id(), self.prompt_width);
+        let queued = self.render_queued(cx);
+        let row = composer::prompt_row(id, queued, field, content, width, measured, cx);
+        let column =
+            |child: AnyElement, cx: &App| composer::column(id, width, composer::WIDTH, child, cx);
+        // The menus open above the box, as wide as it.
+        let menus = div()
+            .relative()
+            .children(self.render_menu(cx))
+            .child(self.mentions.clone());
+        let prompt = v_flex()
+            .gap_2()
+            .pt(px(UNDER_PROMPT))
+            .pb_4()
+            .children(status.map(|status| column(status.into_any_element(), cx)))
+            .child(
+                v_flex()
+                    .child(column(menus.into_any_element(), cx))
+                    .child(row),
+            );
         let prompt = prompt
             .capture_action(
                 cx.listener(|this, _: &MoveUp, window, cx| this.recall(true, window, cx)),
@@ -851,142 +956,300 @@ impl ChatSession {
         cx.notify();
     }
 
-    /// The folder, branch and agent, as read-only chips on the box's top edge.
-    fn render_strip(&self, cx: &App) -> impl IntoElement + use<> {
-        let icon = |name| Some(Icon::new(name).with_size(px(12.)).into_any_element());
+    /// What the one button does: Stop while a turn runs and the box is empty, and all the while the
+    /// session starts, which nothing typed can go to yet; else Send.
+    fn go(&self, cx: &App) -> Go {
+        let busy = matches!(self.model.state, TurnState::Working | TurnState::NeedsYou);
+        let empty = self.input.read(cx).value().trim().is_empty();
+        match self.model.in_turn {
+            _ if self.is_starting() || (busy && empty) => Go::Stop {
+                quiet: !self.model.waiting.is_empty(),
+            },
+            true if self.caps(cx).is_some_and(|c| c.steering) => Go::Steer,
+            true => Go::Queue,
+            false => Go::Send,
+        }
+    }
+
+    /// Where it works and with whom.
+    pub(crate) fn session_facts(&self) -> SessionFacts {
         let (folder, head) = match &self.place {
             Some(p) => (folder_name(&p.folder), Some(p)),
             None => (folder_name(&self.cwd), self.head.as_ref()),
         };
-        let branch = head.and_then(|head| {
-            let mark = match head.worktree {
-                true => icon(gpui_kit::assets::IconName::GitFork),
-                false => icon(gpui_kit::assets::IconName::GitBranch),
-            };
-            head.branch
-                .clone()
-                .map(|branch| composer::strip_label("pill-branch", mark, branch, cx))
-        });
-        // Claude's mark, as the mockup's agent chip shows it.
-        let star = (self.agent == "claude").then(|| {
-            div()
-                .text_color(aurora::brasa(cx))
-                .child("✳")
-                .into_any_element()
-        });
-        let tab = composer::strip("composer-strip", cx)
-            .child(composer::strip_label(
-                "pill-folder",
-                icon(gpui_kit::assets::IconName::Folder),
-                folder,
-                cx,
-            ))
-            .children(branch)
-            .child(composer::strip_label(
-                "pill-agent",
-                star,
-                wai_settings::agent_label(&self.agent),
-                cx,
-            ));
-        // Registers the id so tests can find it.
-        composer::strip_row(tab.test_support())
+        SessionFacts {
+            folder,
+            branch: head.and_then(|head| head.branch.clone()),
+            worktree: head.is_some_and(|head| head.worktree),
+            agent: wai_settings::agent_label(&self.agent),
+        }
     }
 
-    /// `.cbar`: attach, the mode, then the model and effort, Stop and Send.
-    fn render_bar(
-        &self,
-        attach: Button,
-        to_terminal: Option<Button>,
-        stop: Option<Button>,
-        send: Button,
-        window: &Window,
-        cx: &App,
-    ) -> impl IntoElement + use<> {
-        let max_h = window.viewport_size().height * 0.5;
-        fn select<D: SelectDelegate + 'static>(
-            state: &Entity<SelectState<D>>,
-            max_h: Pixels,
-        ) -> Select<D> {
-            Select::new(state)
-                .appearance(false)
-                .small()
-                .menu_width(px(230.))
-                .menu_max_h(max_h)
+    /// One line at the top of the prompt box for what waits for the turn to end: its first words, and
+    /// × to take it back. With several, their count too, and the list on hover or click.
+    fn render_queued(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let len = self.queued.len();
+        let first = self.queued.first()?.text();
+        let preview = first_line(first);
+        let row = h_flex().w_full().gap(px(4.)).pr(px(4.)).pb(px(6.));
+        if len == 1 {
+            let words = div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(fonts::ui(cx, 13.))
+                .text_color(aurora::tinta_2(cx))
+                .child(format!("Queued: {preview}"));
+            let bar = row
+                .id("queued-bar")
+                .pl(px(9.))
+                .child(words)
+                .child(self.unqueue_button(("queued-remove", 0usize), 0, cx))
+                .when(first.contains('\n') || first.chars().count() > 60, |el| {
+                    el.tooltip(campo::tip(first))
+                });
+            // Registers the id so tests can find it.
+            return Some(bar.test_support().into_any_element());
         }
-        let is_mode = |id: &str| {
-            (self.model.config.iter()).any(|o| o.id == id && o.category == ConfigCategory::Mode)
-        };
-        // The shield lies over the select's left padding, so a click on it reaches the select.
-        let with_shield = |state: AnyElement| {
-            div()
-                .relative()
-                .child(state)
+        let caption = format!("{len} queued: {preview}");
+        let words = div().min_w_0().flex_1().truncate().text_left();
+        let bar = Button::new("queued-bar")
+            .ghost()
+            .accessibility_label(caption.clone())
+            .h(px(24.))
+            .px(px(6.))
+            .w_full()
+            .justify_start()
+            .rounded(px(campo::RADIUS - 1.))
+            .text_color(aurora::tinta_2(cx))
+            .child(words.text_size(fonts::ui(cx, 13.)).child(caption))
+            .on_click(cx.listener(|this, _, _, cx| {
+                // Open under the pointer already: the click keeps it.
+                this.queue_pinned = !this.queue_pinned;
+                if !this.queue_pinned {
+                    this.queue_hover.update(cx, |h, cx| h.close(cx));
+                }
+                cx.notify();
+            }));
+        let open = self.queue_pinned || self.queue_hover.read(cx).shown().is_some();
+        let hover = self.queue_hover.clone();
+        let bar = div()
+            .id("queued-hover")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .on_hover(move |over, _, cx| {
+                hover.update(cx, |h, cx| h.hovered((), Part::Anchor, *over, cx));
+            })
+            .child(bar)
+            .children(open.then(|| deferred(self.queued_list(cx))));
+        let remove = self.unqueue_button("queued-remove-top", 0, cx);
+        let row = row
+            .pl(px(3.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        Some(row.child(bar).child(remove).into_any_element())
+    }
+
+    /// The queued messages over their line, each with its ×. It never takes the caret: it may open
+    /// while the user types.
+    fn queued_list(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let rows = self.queued.iter().enumerate().map(|(ix, message)| {
+            h_flex()
+                .id(("queued", ix))
+                .flex_none()
+                .items_start()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(6.))
                 .child(
                     div()
-                        .absolute()
-                        .left(px(6.))
-                        .top_0()
-                        .bottom_0()
-                        .flex()
-                        .items_center()
-                        .child(Icon::new(gpui_kit::assets::IconName::Shield).with_size(px(12.))),
+                        .flex_1()
+                        .min_w_0()
+                        .line_clamp(3)
+                        .text_ellipsis()
+                        .child(message.text().to_string()),
                 )
-                .into_any_element()
-        };
-        let bar_chip = |id: String, content: AnyElement| {
-            composer::bar_chip(SharedString::from(id), content, cx)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(self.unqueue_button(("queued-remove", ix), ix, cx))
+                // Registers the id so tests can find it.
                 .test_support()
-        };
-        let mode = match self.pickers.iter().find(|(id, _)| is_mode(id)) {
-            Some((id, state)) => Some(bar_chip(
-                format!("bar-{id}"),
-                with_shield(select(state, max_h).pl(px(24.)).into_any_element()),
-            )),
-            None => self.legacy_mode_picker().map(|state| {
-                bar_chip(
-                    "bar-mode".into(),
-                    with_shield(select(state, max_h).pl(px(24.)).into_any_element()),
-                )
-            }),
-        };
-        let context = self.context_picker.as_ref().map(|state| {
-            let select = select(state, max_h).disabled(self.context_locked());
-            bar_chip("bar-context".into(), select.into_any_element())
         });
-        let rest = (self.pickers.iter())
-            .filter(|(id, _)| !is_mode(id))
-            .map(|(id, state)| {
-                bar_chip(format!("bar-{id}"), select(state, max_h).into_any_element())
-            });
-        h_flex()
-            .gap_2()
-            .items_center()
-            .child(attach)
-            .children(to_terminal)
-            .children(mode)
-            .child(div().flex_1())
-            .children(context)
-            .children(rest)
-            .children(stop)
-            .child(send)
+        let hover = self.queue_hover.clone();
+        aurora::float(cx)
+            .id("queued-list")
+            .absolute()
+            .bottom_full()
+            .left_0()
+            .mb(px(4.))
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .w_full()
+            .max_w(px(360.))
+            .max_h(px(280.))
+            .overflow_y_scroll()
+            .p(px(6.))
+            .rounded(px(13.))
+            .text_size(fonts::ui(cx, 13.))
+            .text_color(aurora::tinta(cx))
+            .on_hover(move |over, _, cx| {
+                hover.update(cx, |h, cx| h.hovered((), Part::Card, *over, cx));
+            })
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                // A press on its line is that button's, which closes it itself.
+                if this.queue_hover.read(cx).part() != Some(Part::Anchor) {
+                    this.close_queued(cx);
+                }
+            }))
+            .children(rows)
+            // Registers the id so tests can find it.
+            .test_support()
     }
-}
 
-/// The status ring's angle: an eighth of a turn per 125 ms tick, a full turn a second.
-fn spin_angle(elapsed: Duration) -> Radians {
-    let tick = (elapsed.as_millis() / 125 % 8) as f32;
-    radians(tick * std::f32::consts::FRAC_PI_4)
+    fn close_queued(&mut self, cx: &mut Context<Self>) {
+        self.queue_pinned = false;
+        self.queue_hover.update(cx, |h, cx| h.close(cx));
+        cx.notify();
+    }
+
+    /// The × of the `ix`-th queued message, which goes back to the prompt box.
+    fn unqueue_button(&self, id: impl Into<ElementId>, ix: usize, cx: &Context<Self>) -> Div {
+        let len = self.queued.len();
+        let button = Button::new(id)
+            .ghost()
+            .icon(Icon::new(Lucide::Close).with_size(px(13.)))
+            .tooltip("Back to the prompt box")
+            .accessibility_label("Back to the prompt box")
+            .size(px(24.))
+            .rounded(px(campo::RADIUS - 1.))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // The queue moved on since this × was drawn.
+                if this.queued.len() != len {
+                    return;
+                }
+                let message = this.queued.remove(ix);
+                if this.queued.len() <= 1 {
+                    this.close_queued(cx);
+                }
+                this.take_back(message);
+                // This × goes away with its message.
+                this.focus(window, cx);
+                cx.notify();
+            }));
+        div().flex_none().child(button)
+    }
+
+    /// What the row under the text's right pill sets: the model, the effort and, for Claude, the
+    /// context size.
+    pub(super) fn model_choices(&self) -> Vec<Choice> {
+        let of = |category| {
+            let options = self.model.config.iter();
+            options.filter(move |o| o.category == category && !o.values.is_empty())
+        };
+        (of(ConfigCategory::Model).chain(of(ConfigCategory::ThoughtLevel)))
+            .map(Choice::from)
+            .chain(self.context_choice())
+            .collect()
+    }
+
+    pub(super) fn choose(
+        &mut self,
+        id: &str,
+        value: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match id {
+            CONTEXT => self.set_long_context(value == SIZES[1], window, cx),
+            _ => self.set_option(id, value, cx),
+        }
+    }
+
+    fn mode_option(&self) -> Option<&ConfigOption> {
+        let mut options = self.model.config.iter();
+        options.find(|o| o.category == ConfigCategory::Mode && !o.values.is_empty())
+    }
+
+    /// The permission mode, for the pill with the shield: an option of the agent's, else one of
+    /// its modes. Empty for an agent with neither.
+    pub(super) fn mode_choice(&self) -> Vec<Choice> {
+        if let Some(option) = self.mode_option() {
+            return vec![Choice::from(option)];
+        }
+        let modes = &self.model.modes;
+        let current = self.model.current_mode.clone();
+        let choice = Choice::mode(modes.iter().map(|m| (&m.id, &m.name)), current);
+        choice.into_iter().collect()
+    }
+
+    pub(super) fn choose_mode(&mut self, value: String, cx: &mut Context<Self>) {
+        match self.mode_option().map(|o| o.id.clone()) {
+            Some(option) => self.set_option(&option, value, cx),
+            None => self.set_mode(value, cx),
+        }
+    }
+
+    /// Whether Claude Code can go on with this session in a terminal: once it has a transcript on
+    /// disk for `claude --resume` to open. A loaded session with nothing said has none.
+    pub(crate) fn resumes_in_terminal(&self) -> bool {
+        let fresh = !self.unloaded
+            && self.model.items.is_empty()
+            && matches!(self.model.state, TurnState::Idle | TurnState::Working);
+        self.agent == "claude" && !self.is_starting() && !self.in_terminal() && !fresh
+    }
+
+    /// What the "+" opens: files, a mention, a command.
+    fn plus_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let session = cx.weak_entity();
+        let build = move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+            let Some(this) = session.upgrade() else {
+                return menu;
+            };
+            type Act = fn(&mut ChatSession, &mut Window, &mut Context<ChatSession>);
+            let item = |item: PopupMenuItem, act: Act| {
+                let session = session.clone();
+                item.on_click(move |_, window, cx| {
+                    session.update(cx, |this, cx| act(this, window, cx)).ok();
+                })
+            };
+            let this = this.read(cx);
+            // A command is the whole message: `/` opens its menu at the start only.
+            let empty = !this.prompt_typed(cx);
+            let command = composer::plus_item(
+                "plus-command",
+                Lucide::Slash,
+                "Commands",
+                if empty { "/" } else { "In an empty box" },
+                cx,
+            );
+            menu.row(item(composer::attach_item(cx), Self::pick_files))
+                .row(item(composer::mention_item(cx), |this, window, cx| {
+                    type_sign(&this.input, "@", window, cx)
+                }))
+                .row(item(command.disabled(!empty), |this, window, cx| {
+                    type_sign(&this.input, "/", window, cx)
+                }))
+        };
+        composer::plus_menu(build, cx)
+    }
+
+    /// The row under the text: "+", the permission mode, then the model and the one button.
+    fn render_bar(&self, go: Button, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let narrow = self.narrow();
+        let mode = choices::pill(&self.mode_panel, &self.mode_choice(), narrow, cx);
+        let model = choices::pill(&self.model_panel, &self.model_choices(), narrow, cx);
+        let tiny = composer::tiny(self.prompt_width);
+        composer::bar(self.plus_menu(cx), mode, model, go, tiny)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::time::Duration;
 
     use super::{
         IMAGE_MAX_BYTES, Message, file_token, joined, next_image, prompt_blocks, save_pasted,
-        spin_angle, trimmed, with_tokens,
+        trimmed, with_tokens,
     };
     use base64::Engine as _;
     use gpui_kit::component::input::InlineToken;
@@ -1026,12 +1289,6 @@ mod tests {
         let message = message("@Bolota oi", &[("@Bolota", "wai-mention:wai-bichinho:pet")]);
         let blocks = prompt_blocks(&message, false);
         assert!(matches!(&blocks[..], [PromptBlock::Text(t)] if t == "@Bolota oi"));
-    }
-
-    #[test]
-    fn ring_turns_an_eighth_per_tick() {
-        let deg = |ms| spin_angle(Duration::from_millis(ms)).0.to_degrees().round();
-        assert_eq!([0, 125, 250, 1000, 1125].map(deg), [0., 45., 90., 0., 45.]);
     }
 
     /// A pasted PNG is kept as it is, in a file of its own, and goes as an image.

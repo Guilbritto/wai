@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use cef::*;
 use gpui_kit::{
-    App, Bounds, Context, CursorStyle, EventEmitter, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    ParentElement, Pixels, Point, Render, RenderImage, ScrollEvent, Size, Styled, StyledImage,
-    Window, canvas, div, img, point, px, size,
+    App, BorderStyle, Bounds, Context, Corners, CursorStyle, DevicePixels, EventEmitter,
+    FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels, Point, Render, RenderImage,
+    ScrollEvent, Size, Styled, StyledImage, Window, canvas, div, img, outline, point, px, size,
 };
 use image::{Frame as ImageFrame, RgbaImage};
 
@@ -22,6 +22,8 @@ pub static PAINTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 pub enum BrowserEvent {
     /// The main frame's URL changed.
     Address(String),
+    /// Its title changed. Chromium names a page without one by its address.
+    Title(String),
     Nav {
         loading: bool,
         back: bool,
@@ -103,6 +105,24 @@ impl Slot {
 }
 
 impl Shared {
+    fn new(scale: f32, wake: async_channel::Sender<()>) -> Self {
+        Self {
+            bounds: Cell::new(Bounds::default()),
+            scale: Cell::new(scale),
+            frame: Slot::default(),
+            stale: RefCell::new(Vec::new()),
+            cursor: Cell::new(CursorStyle::Arrow),
+            popup_rect: RefCell::new(None),
+            popup_frame: Slot::default(),
+            events: RefCell::new(Vec::new()),
+            target: RefCell::new(None),
+            dialog: RefCell::new(None),
+            wake,
+            shown: Cell::new(true),
+            missed: Cell::new(false),
+        }
+    }
+
     fn push(&self, event: BrowserEvent) {
         self.events.borrow_mut().push(event);
         let _ = self.wake.try_send(());
@@ -119,6 +139,34 @@ impl Shared {
         self.push(BrowserEvent::Dialog(Some(dialog)));
         1
     }
+
+    /// Frees the replaced frames from the window's atlas.
+    fn sweep(&self, window: &mut Window) {
+        for old in self.stale.borrow_mut().drain(..) {
+            let _ = window.drop_image(old);
+        }
+    }
+
+    /// See `BrowserView::still`.
+    fn still(self: &Rc<Self>, radius: Pixels, edge: Hsla) -> Option<impl IntoElement + use<>> {
+        let (frame, shared) = (self.frame.draw()?, self.clone());
+        let picture = canvas(
+            move |_, window, _| shared.sweep(window),
+            move |area, _, window, _| {
+                let whole = to_width(frame.size(0), area);
+                let line = outline(area.intersect(&whole), edge, BorderStyle::Solid);
+                let _ = window.paint_image(area, whole, Corners::all(radius), frame, 0, false);
+                window.paint_quad(line.corner_radii(radius));
+            },
+        );
+        Some(picture.size_full())
+    }
+}
+
+/// Where a frame goes in `area`: as wide as it, from its top, and as tall as that makes it.
+fn to_width(frame: Size<DevicePixels>, area: Bounds<Pixels>) -> Bounds<Pixels> {
+    let height = area.size.width * (frame.height.0 as f32 / frame.width.0 as f32);
+    Bounds::new(area.origin, size(area.size.width, height))
 }
 
 // CEF's own dialog on macOS is an NSAlert sheet whose delegate CEF frees when CDP answers
@@ -265,6 +313,10 @@ wrap_display_handler! {
             if frame.is_some_and(|f| f.is_main() == 1) {
                 self.shared.push(BrowserEvent::Address(url.map(|u| u.to_string()).unwrap_or_default()));
             }
+        }
+
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            self.shared.push(BrowserEvent::Title(title.map(|t| t.to_string()).unwrap_or_default()));
         }
     }
 }
@@ -472,21 +524,7 @@ pub struct BrowserView {
 impl BrowserView {
     pub fn new(browsers: Browsers, url: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (wake, woken) = async_channel::bounded(1);
-        let shared = Rc::new(Shared {
-            bounds: Cell::new(Bounds::default()),
-            scale: Cell::new(window.scale_factor()),
-            frame: Slot::default(),
-            stale: RefCell::new(Vec::new()),
-            cursor: Cell::new(CursorStyle::Arrow),
-            popup_rect: RefCell::new(None),
-            popup_frame: Slot::default(),
-            events: RefCell::new(Vec::new()),
-            target: RefCell::new(None),
-            dialog: RefCell::new(None),
-            wake,
-            shown: Cell::new(true),
-            missed: Cell::new(false),
-        });
+        let shared = Rc::new(Shared::new(window.scale_factor(), wake));
         let mut client = ViewClient::new(
             Paint::new(shared.clone()),
             Life::new(browsers.0.clone()),
@@ -590,7 +628,6 @@ impl BrowserView {
         }
     }
 
-    /// Still open: not closed by CEF, and CEF not shut down.
     /// Whether a pane draws the page; see `Shared::shown`.
     pub fn set_shown(&self, shown: bool) {
         if self.shared.shown.replace(shown) != shown
@@ -602,6 +639,14 @@ impl BrowserView {
         }
     }
 
+    /// The page's last frame for looking only: as wide as its box, from the top, `radius` corners
+    /// and a line of `edge` round what shows. `None` before the first one. The page keeps its
+    /// size and gets no input, and a hidden one (`set_shown`) stays hidden.
+    pub fn still(&self, radius: Pixels, edge: Hsla) -> Option<impl IntoElement + use<>> {
+        self.shared.still(radius, edge)
+    }
+
+    /// Still open: not closed by CEF, and CEF not shut down.
     fn is_open(&self) -> bool {
         let id = self.browser.identifier();
         self.browsers
@@ -644,9 +689,7 @@ fn left_held(pressed: Option<MouseButton>) -> u32 {
 
 impl Render for BrowserView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        for old in self.shared.stale.borrow_mut().drain(..) {
-            let _ = window.drop_image(old);
-        }
+        self.shared.sweep(window);
         let scale = window.scale_factor();
         if scale != self.shared.scale.replace(scale)
             && let Some(host) = self.host()
@@ -776,7 +819,7 @@ impl BrowserView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{CursorStyle, bounds, point, size};
+    use gpui_kit::{CursorStyle, TestAppContext, VisualTestContext, bounds, point, size};
 
     #[test]
     fn target_id_from_result() {
@@ -786,13 +829,13 @@ mod tests {
         assert_eq!(target_of(b"not json"), None);
     }
 
+    fn frame() -> Option<Arc<RenderImage>> {
+        let image = ImageFrame::new(RgbaImage::new(1, 1));
+        Some(Arc::new(RenderImage::new(vec![image])))
+    }
+
     #[test]
     fn only_drawn_frames_wait_for_the_window() {
-        let frame = || {
-            Some(Arc::new(RenderImage::new(vec![ImageFrame::new(
-                RgbaImage::new(1, 1),
-            )])))
-        };
         let slot = Slot::default();
         assert!(slot.set(frame()).is_none());
         assert!(
@@ -802,6 +845,53 @@ mod tests {
         slot.draw();
         assert!(slot.set(frame()).is_some(), "a drawn frame is in the atlas");
         assert!(slot.set(None).is_none());
+    }
+
+    /// A page's still in the box of a peek.
+    struct Peek(Rc<Shared>);
+
+    impl Render for Peek {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let still = self.0.still(px(8.), Hsla::default());
+            div().w(px(400.)).h(px(300.)).children(still)
+        }
+    }
+
+    /// It draws each new frame and gives the atlas the one before back, though the page's own
+    /// view is not on screen; the page keeps its size and stays hidden.
+    #[gpui_kit::test]
+    fn a_still_shows_the_last_frame_and_leaves_the_page_alone(cx: &mut TestAppContext) {
+        let shared = Rc::new(Shared::new(2., async_channel::bounded(1).0));
+        let laid_out = bounds(point(px(700.), px(40.)), size(px(1200.), px(800.)));
+        shared.bounds.set(laid_out);
+        shared.shown.set(false);
+        assert!(shared.still(px(8.), Hsla::default()).is_none(), "no frame");
+
+        let (peek, cx) = cx.add_window_view(|_, _| Peek(shared.clone()));
+        let held = |frame: &Option<Arc<RenderImage>>, cx: &mut VisualTestContext| {
+            cx.update(|window, _| (frame.iter()).any(|f| window.has_image_atlas_entry(f)))
+        };
+        let mut last = None;
+        for _ in 0..3 {
+            let next = frame();
+            (shared.stale.borrow_mut()).extend(shared.frame.set(next.clone()));
+            peek.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            assert!(held(&next, cx), "the new frame is drawn");
+            assert!(!held(&last, cx), "the one before is freed");
+            last = next;
+        }
+        assert_eq!(shared.bounds.get(), laid_out);
+        assert!(!shared.shown.get());
+    }
+
+    #[test]
+    fn a_still_is_as_wide_as_its_box() {
+        let area = bounds(point(px(12.), px(60.)), size(px(376.), px(100.)));
+        // 1280 x 800 on a 2x screen: it runs out of the box at the bottom.
+        let page = size(DevicePixels(2560), DevicePixels(1600));
+        let whole = bounds(area.origin, size(px(376.), px(235.)));
+        assert_eq!(to_width(page, area), whole);
     }
 
     #[test]

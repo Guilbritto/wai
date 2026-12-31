@@ -1,21 +1,20 @@
 //! The question card: an agent's form (an ACP elicitation, e.g. Claude's AskUserQuestion), one
-//! control per field, then Submit, Decline and Cancel.
+//! control per field, then Cancel, Decline and Submit.
 
 use std::collections::HashMap;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, NumberInput};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
-};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value};
 use wai_agent::{Choice, FieldKind, QuestionAnswer, QuestionField, QuestionRequest};
 
+use super::permission;
 use super::view::ChatSession;
 use crate::appearance::fonts;
 use crate::campo;
@@ -146,18 +145,17 @@ fn edit<E: ?Sized + 'static>(
     })
 }
 
-/// A waiting question: the message, the form and its buttons.
+/// A waiting question: the message, the form and its buttons. `esc`: Esc cancels it now.
 pub fn card(
     request: &QuestionRequest,
     forms: &mut HashMap<u64, QuestionForm>,
+    esc: bool,
+    room: &permission::Room,
     window: &mut Window,
     cx: &mut Context<ChatSession>,
 ) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let id = request.id;
-    let card =
-        super::permission::frame(request.message.clone(), None, Icon::new(IconName::Bell), cx)
-            .id(("waiting-question", id));
     let form = forms
         .entry(id)
         .or_insert_with(|| QuestionForm::new(&request.fields, window, cx));
@@ -167,7 +165,8 @@ pub fn card(
         .iter()
         .zip(&form.fields)
         .enumerate()
-        .map(|(i, (field, state))| render_field(id, i, field, state, muted, cx));
+        .map(|(i, (field, state))| render_field(id, i, field, state, muted, cx).into_any_element())
+        .collect();
 
     let submit = cx.listener(move |this: &mut ChatSession, _, _, cx| {
         let (Some(request), Some(form)) =
@@ -192,30 +191,33 @@ pub fn card(
             this.answer_question(id, answer.clone(), summary.into(), cx);
         })
     };
-    let buttons = h_flex()
-        .gap_2()
+    let buttons = permission::actions()
         .child(
-            Button::new("question-submit")
-                .small()
-                .primary()
-                .label("Submit")
-                .disabled(!can_submit)
-                .on_click(submit),
+            campo::button(Button::new("question-cancel"), cx)
+                .label("Cancel")
+                .when(esc, |b| {
+                    b.child(permission::key_mark("question-key".into(), "Esc", cx))
+                })
+                .tooltip("Close the question and stop the step that asked it")
+                .on_click(close(QuestionAnswer::Cancel, "Cancelled")),
         )
         .child(
-            Button::new("question-decline")
-                .small()
+            campo::button(Button::new("question-decline"), cx)
                 .label("Decline")
+                .tooltip("Skip the question: the agent goes on without an answer")
                 .on_click(close(QuestionAnswer::Decline, "Declined")),
         )
         .child(
-            Button::new("question-cancel")
-                .small()
-                .ghost()
-                .label("Cancel")
-                .on_click(close(QuestionAnswer::Cancel, "Cancelled")),
+            campo::primary(Button::new("question-submit"), cx)
+                .label("Submit")
+                .disabled(!can_submit)
+                .on_click(submit),
         );
-    card.children(fields).child(buttons).into_any_element()
+    let id = ("waiting-question", id);
+    permission::frame(id, &request.message, None, fields, Some(buttons), room, cx)
+        // Registers the id so tests can find it.
+        .test_support()
+        .into_any_element()
 }
 
 /// An option's secondary text, under its label.
@@ -223,7 +225,7 @@ fn option_description(choice: &Choice, muted: Hsla, cx: &App) -> Option<Div> {
     let description = choice.description.clone()?;
     Some(
         div()
-            .text_size(fonts::chat(cx, 14.))
+            .text_size(fonts::chat(cx, 12.))
             .text_color(muted)
             .child(description),
     )
@@ -250,13 +252,15 @@ fn render_field(
                 .children(choices.iter().enumerate().map(|(ix, c)| {
                     let on = *selected == Some(ix);
                     Radio::new(c.value.clone())
+                        .small()
+                        .text_size(fonts::chat(cx, 13.))
                         .label(c.label.clone())
                         .children(option_description(c, muted, cx))
                         // With a description, the option is a loose row: all of it clicks.
                         .when(c.description.is_some(), |r| {
                             r.w_full()
                                 .p_2()
-                                .rounded(px(9.))
+                                .rounded(px(8.))
                                 .border_1()
                                 .border_color(if on { chosen_border } else { line })
                                 .bg(if on { chosen_bg } else { glass })
@@ -274,6 +278,8 @@ fn render_field(
             .gap_2()
             .children(choices.iter().zip(picked).enumerate().map(|(n, (c, on))| {
                 Checkbox::new(n)
+                    .small()
+                    .text_size(fonts::chat(cx, 13.))
                     .label(c.label.clone())
                     .children(option_description(c, muted, cx))
                     .checked(*on)
@@ -299,10 +305,18 @@ fn render_field(
     };
     v_flex()
         .gap_1()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .text_size(fonts::chat(cx, 13.))
+        .child(
+            div()
+                .id(("field-title", i))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title)
+                // Registers the id so tests can find it.
+                .test_support(),
+        )
         .children(field.description.clone().map(|d| {
             div()
-                .text_size(fonts::chat(cx, 14.))
+                .text_size(fonts::chat(cx, 12.))
                 .text_color(muted)
                 .child(d)
         }))

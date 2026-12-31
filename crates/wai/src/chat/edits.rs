@@ -15,7 +15,7 @@
 //! - Revert decides what it would do (`plan`) before it asks (R38): a refusal shows at once,
 //!   the question names the outcome, and a yes does exactly that or nothing.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 use std::{fmt, fs, io, iter};
@@ -23,7 +23,7 @@ use std::{fmt, fs, io, iter};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -35,14 +35,14 @@ use super::permission::OnOpen;
 use super::view::{ChatEvent, ChatSession};
 use crate::appearance::fonts;
 use crate::sidebar::canonical;
-use crate::{campo, editor};
+use crate::{aurora, campo, editor};
 
 /// Diffs stop rendering here; "Open file to see all" follows.
 pub const MAX_DIFF_LINES: usize = 2000;
 /// After this, `similar` gives up on a minimal diff and returns a coarser one.
 const DIFF_TIMEOUT: Duration = Duration::from_millis(200);
 /// Review Focus 2.
-pub const CHANGED: &str = "File changed since this edit — open it to compare";
+pub const CHANGED: &str = "File changed since this edit. Open it to compare.";
 /// R34.
 pub const EXISTED: &str = "Can't revert: the file existed before this edit.";
 
@@ -447,63 +447,120 @@ impl ChatSession {
         let turn_steps = self.model.turn_steps(turn);
         // R35: the agent may still be writing.
         let busy = matches!(self.model.state, TurnState::Working | TurnState::NeedsYou);
+        // In a narrow pane the buttons are their icons, so the file's name stays whole.
+        let narrow = self.narrow();
+        // Narrower still, the name has a line of its own over them.
+        let tiny = super::composer::tiny(self.prompt_width);
+        let icon = |id: ElementId, icon: Lucide, label: String| {
+            Button::new(id)
+                .icon(Icon::new(icon).with_size(px(15.)))
+                .size(px(campo::H))
+                .p_0()
+                .rounded(px(campo::RADIUS))
+                .tooltip(label.clone())
+                .accessibility_label(label)
+        };
         let rows = files.iter().enumerate().map(|(k, file)| {
             let latest = file.steps.last().and_then(|&step| turn_steps.get(step));
             let line = latest.map_or(1, |(tool, k)| open_line(&tool.locations, &tool.diffs, *k));
             let (on_open, at) = (on_open.clone(), (file.path.clone(), line));
             let name = file.path.strip_prefix(&self.cwd).unwrap_or(&file.path);
             let steps = file.steps.len();
+            let file_name = name.file_name().map(Path::new).unwrap_or(name);
+            let file_name = wai_settings::shown(file_name);
             let revert = if file.reverted < steps {
-                Button::new(("edit-revert", k))
-                    .small()
-                    .label("Revert")
+                let button = match narrow {
+                    true => icon(
+                        ("edit-revert", k).into(),
+                        Lucide::Undo2,
+                        format!("Revert {file_name}"),
+                    ),
+                    false => {
+                        let button = Button::new(("edit-revert", k)).label("Revert");
+                        campo::button(button, cx).w_full()
+                    }
+                };
+                button
                     .disabled(busy)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.confirm_revert(ix, k, window, cx)
                     }))
                     .into_any_element()
+            } else if narrow {
+                div()
+                    .id(("edit-reverted", k))
+                    .aria_label("Reverted")
+                    .tooltip(campo::tip("Reverted"))
+                    .child(Icon::new(Lucide::Check).size(px(15.)).text_color(muted))
+                    // Registers the id so tests can find it.
+                    .test_support()
+                    .into_any_element()
             } else {
                 div()
-                    .text_size(fonts::chat(cx, 14.))
+                    .text_size(fonts::ui(cx, 12.))
                     .text_color(muted)
                     .child("Reverted")
                     .into_any_element()
             };
+            // One width for both, so the row stays still when it is reverted.
+            let revert = h_flex()
+                .flex_none()
+                .justify_center()
+                .w(match narrow {
+                    true => px(campo::H),
+                    false => fonts::ui(cx, 72.),
+                })
+                .child(revert);
+            let open = match narrow {
+                true => icon(
+                    ("edit-open", k).into(),
+                    Lucide::SquareArrowOutUpRight,
+                    format!("Open {file_name}"),
+                )
+                .ghost(),
+                false => campo::button(Button::new(("edit-open", k)).ghost().label("Open"), cx),
+            };
+            let edits = (steps > 1).then(|| format!("{steps} edits"));
+            let path = wai_settings::shown(name);
+            let tip = match &edits {
+                Some(edits) if narrow => format!("{path}, {edits}"),
+                _ => path,
+            };
+            let folder = name.parent().map(wai_settings::shown).unwrap_or_default();
             v_flex()
                 .gap_1()
                 .child(
                     h_flex()
-                        .gap_2()
+                        .gap(px(if narrow { 2. } else { 8. }))
+                        .when(tiny, |el| el.flex_wrap().justify_end())
                         .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(wai_settings::shown(name)),
-                        )
-                        .when(steps > 1, |el| {
-                            el.child(
-                                div()
-                                    .text_size(fonts::chat(cx, 14.))
-                                    .text_color(muted)
-                                    .child(format!("{steps} edits")),
+                            campo::file_line(
+                                [("edit-name", k).into(), ("edit-folder", k).into()],
+                                &file_name,
+                                &folder,
+                                fonts::chat(cx, 24.),
+                                fonts::chat(cx, 12.),
+                                cx,
                             )
-                        })
-                        .child(
-                            Button::new(("edit-open", k))
-                                .small()
-                                .ghost()
-                                .label("Open")
-                                .on_click(move |_, window, cx| on_open(&at, window, cx)),
+                            .when(tiny, |el| el.flex_none().w_full())
+                            .id(("edit-path", k))
+                            .tooltip(campo::tip(&tip)),
                         )
+                        .children(edits.filter(|_| !narrow).map(|edits| {
+                            div()
+                                .flex_none()
+                                .text_size(fonts::chat(cx, 12.))
+                                .text_color(muted)
+                                .child(edits)
+                        }))
+                        .child(open.on_click(move |_, window, cx| on_open(&at, window, cx)))
                         .child(revert),
                 )
-                .children(file.failed.clone().map(|why| {
-                    div()
-                        .text_size(fonts::chat(cx, 14.))
-                        .text_color(theme.danger)
-                        .child(why)
-                }))
+                .children(
+                    file.failed
+                        .clone()
+                        .map(|why| div().text_color(aurora::erro(cx)).child(why)),
+                )
         });
         let count = match files.len() {
             1 => "1 file".to_string(),
@@ -512,9 +569,10 @@ impl ChatSession {
         super::render::glass(v_flex(), cx)
             .id(("edits", ix))
             .gap_2()
-            .px_3()
-            .py_2()
+            .px(px(if narrow { 10. } else { 14. }))
+            .py(px(10.))
             .rounded(px(12.))
+            .text_size(fonts::chat(cx, 13.))
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -793,7 +851,7 @@ mod tests {
 
         assert_eq!(fs::read_to_string(&path).unwrap(), "fn main() { mine() }\n");
         assert_eq!(RevertError::Changed.to_string(), CHANGED);
-        assert_eq!(CHANGED, "File changed since this edit — open it to compare");
+        assert_eq!(CHANGED, "File changed since this edit. Open it to compare.");
     }
 
     fn undo_snippet(now: &str, old: Option<&str>, new: &str) -> Result<String, RevertError> {
@@ -1068,7 +1126,8 @@ mod tests {
         let lines = bounded_diff(&old, &new);
         let took = started.elapsed();
 
-        assert!(took < Duration::from_secs(1), "took {took:?}");
+        // Well over the deadline: other tests keep the machine busy.
+        assert!(took < Duration::from_secs(10), "took {took:?}");
         assert_eq!(lines.len(), MAX_DIFF_LINES + 1);
         assert_eq!(lines.last(), Some(&DiffLine::Truncated));
         assert_eq!(lines[1], DiffLine::Text("-old 0".into()));

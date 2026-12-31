@@ -18,8 +18,8 @@ use self::catalog::{CatalogTheme, ThemeCatalog};
 use self::colors::Palette;
 
 const BUNDLED: &str = include_str!("../../assets/theme/aurora.json");
-pub(crate) const BUNDLED_DARK: &str = "wai Aurora";
-pub(crate) const BUNDLED_LIGHT: &str = "wai Aurora Light";
+pub(crate) const BUNDLED_DARK: &str = "wai Titanium";
+pub(crate) const BUNDLED_LIGHT: &str = "wai Titanium Light";
 
 /// The family and size each area draws in, as the settings resolved them.
 #[derive(Debug, Clone)]
@@ -150,6 +150,14 @@ fn apply_with(
     let (fonts, found) = wai_settings::fonts::resolve(settings, &defaults, installed);
     notices.extend(found);
     Theme::update(cx, |theme| {
+        // The component library draws its own lines and hovers, on the same surfaces.
+        let on = palette.surfaces();
+        theme.border = colors::seen(theme.border, palette.borda, &on);
+        theme.list_hover = colors::seen(theme.list_hover, palette.vidro, &on);
+        // A red button's words read on its fill, whatever a theme tints it with.
+        let under = on.map(|surface| surface.blend(theme.button_danger));
+        theme.button_danger_foreground =
+            colors::readable(theme.button_danger_foreground, theme.foreground, &under);
         theme.font_family = SharedString::from(fonts.ui.family.clone());
         theme.font_size = px(fonts.ui.size * REM_SCALE);
         theme.mono_font_family = SharedString::from(fonts.editor.family.clone());
@@ -173,6 +181,8 @@ pub(crate) const REM_SCALE: f32 = 13. / 14.;
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use gpui_kit::{Hsla, TestAppContext, rgb};
     use wai_settings::{FontArea, ThemeSettings};
 
@@ -236,14 +246,17 @@ mod tests {
 
     /// A hex color or `hsla(..)` that is not pure white or black (a hue the theme should own).
     fn has_hue_literal(line: &str) -> bool {
-        let hex = Regex::new(r"0x([0-9a-fA-F_]{6,})\b").unwrap();
-        let hsla = Regex::new(r"\bhsla\(\s*([^,]*),\s*([^,]*),\s*([^,]*),").unwrap();
+        // Built once: this runs on every line of the crate.
+        static HEX: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"0x([0-9a-fA-F_]{6,})\b").unwrap());
+        static HSLA: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\bhsla\(\s*([^,]*),\s*([^,]*),\s*([^,]*),").unwrap());
         let hue_hex = !line.contains("CREATE_NO_WINDOW")
-            && hex.captures_iter(line).any(|c| {
+            && HEX.captures_iter(line).any(|c| {
                 let digits = c[1].replace('_', "");
                 !matches!(&digits[..6], "ffffff" | "000000")
             });
-        let hue_hsla = hsla.captures_iter(line).any(|c| {
+        let hue_hsla = HSLA.captures_iter(line).any(|c| {
             let num = |i: usize| c[i].trim().parse::<f32>().ok();
             !(num(2) == Some(0.) && matches!(num(3), Some(l) if l == 0. || l == 1.))
         });
@@ -252,15 +265,41 @@ mod tests {
 
     #[test]
     fn views_paint_from_the_theme() {
-        let calls = Regex::new(r"aurora::(noite|noite_2|boreal|ceu|brasa|ambar|erro|tinta|tinta_2|nevoa|nevoa_2|ok|vidro|vidro_forte|borda|borda_forte|card_fill)\(\)").unwrap();
         let found = offenders(
-            |f| f == "aurora.rs" || f.starts_with("appearance/") || f == "terminal_view.rs",
-            |l| calls.is_match(l) || has_hue_literal(l),
+            |f| f == "aurora.rs" || f.starts_with("appearance/"),
+            has_hue_literal,
         );
         assert!(
             found.is_empty(),
             "fixed colors in views:\n{}",
             found.join("\n")
+        );
+    }
+
+    /// `nevoa_2` is for the marks beside words: a theme may make it too weak to read (Catppuccin's
+    /// is 2.1:1 on a selected row).
+    #[test]
+    fn faint_colour_is_for_marks() {
+        let mark = Regex::new(r"Icon(Name)?::").unwrap();
+        // Where the colour is defined, and the terminal's bright black, which has its own rule.
+        let skip =
+            |f: &str| f == "aurora.rs" || f == "terminal_view.rs" || f.starts_with("appearance/");
+        let mut words = Vec::new();
+        for (file, text) in sources().into_iter().filter(|(f, _)| !skip(f)) {
+            let lines: Vec<&str> = text.lines().collect();
+            for n in (0..lines.len()).filter(|&n| lines[n].contains("nevoa_2")) {
+                if !lines[n.saturating_sub(7)..=n]
+                    .iter()
+                    .any(|l| mark.is_match(l))
+                {
+                    words.push(format!("{file}:{}: {}", n + 1, lines[n].trim()));
+                }
+            }
+        }
+        assert!(
+            words.is_empty(),
+            "words in the faint colour:\n{}",
+            words.join("\n")
         );
     }
 
@@ -367,6 +406,76 @@ mod tests {
         }
     }
 
+    /// Chips, lines and hovers show on the sheet, a card and the frame, and a red button's words read
+    /// on it, in every theme wai ships and in an imported one. Catppuccin's cards have the very grey
+    /// of its chips and lines, which give way; the bundled themes keep their own.
+    #[gpui_kit::test]
+    fn fills_lines_and_red_words_show_in_every_theme(cx: &mut TestAppContext) {
+        const ZED: &str = r##"{"name":"Z","themes":[{"name":"Zed","appearance":"dark","style":{
+            "editor.background":"#282c33ff","panel.background":"#2f343eff",
+            "elevated_surface.background":"#2f343eff","border":"#464b57ff","text":"#dce0e5ff",
+            "error":"#d07277ff"}}]}"##;
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join("themes");
+        std::fs::create_dir(&themes).unwrap();
+        let ext = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../extensions/wai-catppuccin/themes/catppuccin.json");
+        std::fs::copy(ext, themes.join("catppuccin.json")).unwrap();
+        std::fs::write(themes.join("zed.json"), ZED).unwrap();
+        for (name, mode) in [
+            ("wai Titanium", ThemeMode::Dark),
+            ("wai Titanium Light", ThemeMode::Light),
+            ("wai Aurora", ThemeMode::Dark),
+            ("wai Aurora Light", ThemeMode::Light),
+            ("Catppuccin Latte", ThemeMode::Light),
+            ("Catppuccin Frappé", ThemeMode::Dark),
+            ("Catppuccin Macchiato", ThemeMode::Dark),
+            ("Catppuccin Mocha", ThemeMode::Dark),
+            ("Zed", ThemeMode::Dark),
+        ] {
+            let mut settings = Settings::default();
+            let named = Some(name.to_string());
+            match mode {
+                ThemeMode::Dark => {
+                    (settings.theme.mode, settings.theme.dark) = (ThemeChoice::Dark, named);
+                }
+                ThemeMode::Light => {
+                    (settings.theme.mode, settings.theme.light) = (ThemeChoice::Light, named);
+                }
+            }
+            let notices = run(cx, &settings, Some(dir.path()), &[]);
+            assert!(notices.is_empty(), "{name}: {notices:?}");
+            cx.update(|cx| {
+                let p = Palette::global(cx);
+                let drawn = [
+                    ("vidro", p.vidro),
+                    ("vidro_forte", p.vidro_forte),
+                    ("borda", p.borda),
+                    ("borda_forte", p.borda_forte),
+                    ("border", cx.theme().border),
+                    ("list.hover", cx.theme().list_hover),
+                ];
+                for (key, color) in drawn {
+                    for on in p.surfaces() {
+                        let ratio = colors::contrast(on.blend(color), on);
+                        assert!(ratio >= 1.05, "{name}, {key} on {on:?}: {ratio}");
+                    }
+                }
+                let (words, fill) = (
+                    cx.theme().button_danger_foreground,
+                    cx.theme().button_danger,
+                );
+                for on in p.surfaces() {
+                    let ratio = colors::contrast(words, on.blend(fill));
+                    assert!(ratio >= colors::READABLE, "{name}, red words: {ratio}");
+                }
+                let own = &ThemeCatalog::global(cx).find(name, mode).unwrap().wai;
+                let kept = own.get("vidro").map(colors::parse) == Some(Ok(p.vidro));
+                assert_eq!(kept, name.starts_with("wai "), "{name}");
+            });
+        }
+    }
+
     #[gpui_kit::test]
     fn interface_family_sets_theme_font(cx: &mut TestAppContext) {
         let settings = Settings {
@@ -465,7 +574,7 @@ mod tests {
             &[],
         );
         run(cx, &Settings::default(), None, &[]);
-        cx.update(|cx| assert_eq!(cx.theme().primary, Hsla::from(rgb(0x0070ea))));
+        cx.update(|cx| assert_eq!(cx.theme().primary, Hsla::from(rgb(0xcfdff2))));
     }
 
     #[test]
@@ -495,10 +604,10 @@ mod tests {
             ..Default::default()
         };
         for (os, name, dark) in [
-            (WindowAppearance::Dark, "wai Aurora", true),
-            (WindowAppearance::Light, "wai Aurora Light", false),
-            (WindowAppearance::VibrantDark, "wai Aurora", true),
-            (WindowAppearance::Dark, "wai Aurora", true),
+            (WindowAppearance::Dark, "wai Titanium", true),
+            (WindowAppearance::Light, "wai Titanium Light", false),
+            (WindowAppearance::VibrantDark, "wai Titanium", true),
+            (WindowAppearance::Dark, "wai Titanium", true),
         ] {
             cx.update(|cx| {
                 if !cx.has_global::<Theme>() {
@@ -541,9 +650,9 @@ mod tests {
         let notices = run(cx, &settings, None, &[]);
         assert_eq!(
             notices,
-            ["Theme \"Nope\" is not installed; using wai Aurora."]
+            ["Theme \"Nope\" is not installed; using wai Titanium."]
         );
-        cx.update(|cx| assert_eq!(cx.theme().theme_name(), "wai Aurora"));
+        cx.update(|cx| assert_eq!(cx.theme().theme_name(), "wai Titanium"));
         assert_eq!(settings.theme.dark.as_deref(), Some("Nope"));
     }
 

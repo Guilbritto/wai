@@ -1,8 +1,9 @@
 //! Source Control: a session's repository status, and the actions on it.
 pub(crate) mod rules;
-mod view;
+pub(crate) mod view;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -12,7 +13,7 @@ use crate::git;
 use rules::Status;
 
 /// Quiet time after a trigger before Git runs, so a burst of file events is one run.
-const SETTLE: Duration = Duration::from_millis(300);
+pub(crate) const SETTLE: Duration = Duration::from_millis(300);
 
 /// A draft is stopped after this long.
 const DRAFT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -24,14 +25,18 @@ const MESSAGE_ROWS: usize = 8;
 /// as Review's do: one at a time, one more queued behind it.
 pub(crate) struct SourceControl {
     pub(crate) root: PathBuf,
-    pub(crate) status: Option<Status>,
+    /// The same one until a read finds another: Review lists its files again only then.
+    pub(crate) status: Option<Rc<Status>>,
     /// The repository's default branch, read with the status.
     pub(crate) default_branch: String,
     /// The label of the action in flight, which the primary button shows.
     pub(crate) doing: Option<String>,
     /// The first line of what the last failed Git command said, until the next action.
     pub(crate) error: Option<String>,
-    /// The workspace that holds the session: a row opens Review through it.
+    /// The first line of what the last read of the repository said when it failed, until one ends
+    /// well.
+    read_error: Option<String>,
+    /// The workspace that holds the session: it asks before a discard and runs the draft's agent.
     pub(crate) owner: Option<WeakEntity<crate::workspace::Workspace>>,
     /// The `gh` that creates the pull request; none when it is not installed.
     pub(crate) gh: Option<PathBuf>,
@@ -67,6 +72,7 @@ impl SourceControl {
             default_branch: String::new(),
             doing: None,
             error: None,
+            read_error: None,
             owner: None,
             gh: None,
             agent: String::new(),
@@ -102,10 +108,24 @@ impl SourceControl {
             || self.creating_pr
     }
 
-    /// Reads the repository again once the changes settle.
+    /// Whether a read of the repository ended, well or not: until then there is nothing to show.
+    pub(crate) fn loaded(&self) -> bool {
+        self.status.is_some() || self.read_error.is_some()
+    }
+
+    /// Why the last read failed, in the section's words.
+    pub(crate) fn unread(&self) -> Option<String> {
+        let why = self.read_error.as_ref()?;
+        Some(format!("Could not read the changes: {why}"))
+    }
+
+    /// Reads the repository again once the changes settle. The first read runs at once: it has no
+    /// burst to wait for, and the section shows nothing before it.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.running {
             self.pending = true;
+        } else if self.runs == 0 {
+            self.run(cx);
         } else if self.settling.is_none() {
             self.settling = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SETTLE).await;
@@ -135,10 +155,13 @@ impl SourceControl {
                 this.running = false;
                 match found {
                     Ok((status, base)) => {
-                        this.status = Some(status);
+                        if this.status.as_deref() != Some(&status) {
+                            this.status = Some(Rc::new(status));
+                        }
                         this.default_branch = base;
+                        this.read_error = None;
                     }
-                    Err(e) => this.error = Some(first_line(&e)),
+                    Err(e) => this.read_error = Some(first_line(&e)),
                 }
                 cx.notify();
                 if std::mem::take(&mut this.pending) {
@@ -639,7 +662,8 @@ pub(crate) mod tests {
     use crate::workspace::Workspace;
     use crate::workspace::tests::{fake_live, start_now, wait_until};
 
-    /// A session whose folder is the repository `repo`, with its Source Control loaded.
+    /// A session whose folder is the repository `repo`, with its Source Control loaded, and Review
+    /// open on it beside the inspector.
     pub(crate) fn in_repo<'a>(
         repo: &std::path::Path,
         cx: &'a mut TestAppContext,
@@ -681,17 +705,23 @@ pub(crate) mod tests {
         cx.executor().allow_parking(); // the fake agent is a real process
         let (workspace, cx, dir) = fake_live(cx, flag);
         std::mem::forget(dir); // the settings file outlives the test, as the window does
-        workspace.update(cx, |w, _| w.gh = gh);
-        workspace.update(cx, |w, _| w.agents_right = true); // the inspector is open
-        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
+        workspace.update(cx, |w, _| {
+            w.gh = gh;
+            w.beside.insert("wai.review-toggle".into(), true); // the panel would cover Summary
+        });
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1800.), gpui_kit::px(1800.)));
         let repo = repo.to_path_buf();
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.set_project(repo, window, cx)));
         let session = start_now(&workspace, cx);
-        wait_until(cx, "Source Control", |cx| {
+        crate::workspace::tests::summary_beside(&workspace, cx);
+        let review =
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_review(window, cx)));
+        wait_until(cx, "Source control", |cx| {
             session
                 .read_with(cx, |s, _| s.source_control.clone())
                 .is_some_and(|sc| sc.read_with(cx, |sc, _| sc.status.is_some() && !sc.busy()))
         });
+        wait_until(cx, "Review", |cx| !review.read_with(cx, |r, _| r.busy()));
         let sc = session.read_with(cx, |s, _| s.source_control.clone().unwrap());
         (workspace, session, sc, cx)
     }
@@ -959,6 +989,35 @@ pub(crate) mod tests {
         assert!(other.read_with(cx, |s, _| s.source_control.is_none()));
     }
 
+    /// The project is a linked worktree, whose `HEAD` the watcher cannot see: a branch this section
+    /// reads is the message box's too. An older read does not undo what the end of a turn found.
+    #[gpui_kit::test]
+    fn cpr_the_message_box_names_the_same_branch(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_with(&tmp.path().join("repo"), &[]);
+        let tree = tmp.path().join("tree");
+        git(
+            &repo,
+            &["worktree", "add", "-b", "one", tree.to_str().unwrap()],
+        );
+        let (_w, session, sc, cx) = in_repo(&tree, cx);
+        settle(600, &sc, cx);
+        let branch = |cx: &mut VisualTestContext| {
+            session.read_with(cx, |s, _| s.head.as_ref().and_then(|h| h.branch.clone()))
+        };
+        assert_eq!(branch(cx).as_deref(), Some("one"));
+        git(&tree, &["checkout", "-b", "two"]);
+        sc.update(cx, |sc, cx| sc.refresh(cx));
+        settle(600, &sc, cx);
+        assert_eq!(branch(cx).as_deref(), Some("two"));
+        session.update(cx, |s, _| {
+            s.head.as_mut().unwrap().branch = Some("three".into())
+        });
+        sc.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(branch(cx).as_deref(), Some("three"));
+    }
+
     #[gpui_kit::test]
     fn cpr_refreshes_coalesce_into_one_run(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
@@ -982,6 +1041,91 @@ pub(crate) mod tests {
         );
     }
 
+    /// The session in focus is read with no panel open, for its header. What is not on screen is
+    /// not: under Settings, or a session with no pane; both are read when they come back. A session
+    /// with no pane that Review still shows is on screen.
+    #[gpui_kit::test]
+    fn cpr_only_what_is_on_screen_is_read(cx: &mut TestAppContext) {
+        use crate::workspace::tests::toggle_review_pane;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = repo_with(&tmp.path().join("repo"), &[]);
+        let (workspace, session, sc, cx) = in_repo(&repo, cx);
+        toggle_review_pane(&workspace, cx);
+        settle(600, &sc, cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.close_tool(crate::tools::Tool::Summary, window, cx)
+            })
+        });
+        let file = repo.join("a.txt");
+        // How many reads `what` starts.
+        let reads = |cx: &mut VisualTestContext, what: &mut dyn FnMut(&mut VisualTestContext)| {
+            let before = sc.read_with(cx, |sc, _| sc.runs());
+            what(cx);
+            settle(600, &sc, cx);
+            sc.read_with(cx, |sc, _| sc.runs()) - before
+        };
+        let written = |cx: &mut VisualTestContext| {
+            let batch = [wai_project::FsChange::Changed(vec![file.clone()])];
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.disk_changed(&batch, window, cx)))
+        };
+        let turn_ends = |cx: &mut VisualTestContext| {
+            session.update(cx, |_, cx| {
+                cx.emit(ChatEvent::TurnEnded(wai_agent::StopReason::EndTurn))
+            })
+        };
+        assert_eq!(reads(cx, &mut |cx| written(cx)), 1, "no panel shows it");
+
+        let settings = crate::settings_view::Section::Conversation;
+        let mut open = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                workspace.update(cx, |w, cx| w.open_settings(settings, None, window, cx))
+            })
+        };
+        reads(cx, &mut open);
+        assert_eq!(reads(cx, &mut |cx| written(cx)), 0, "under Settings");
+        let mut close = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.close_settings(window, cx)))
+        };
+        assert_eq!(reads(cx, &mut close), 1, "back from Settings");
+
+        let other = start_now(&workspace, cx);
+        assert!(workspace.read_with(cx, |w, _| {
+            w.panes.len() == 1 && w.panes[0].session() == Some(&other)
+        }));
+        settle(600, &sc, cx);
+        assert_eq!(reads(cx, &mut |cx| turn_ends(cx)), 0, "in no pane");
+        let mut show = |cx: &mut VisualTestContext| {
+            let session = session.clone();
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.show(session, false, window, cx)))
+        };
+        assert_eq!(reads(cx, &mut show), 1, "back in its pane");
+        assert_eq!(reads(cx, &mut |cx| turn_ends(cx)), 1, "its turn ended");
+
+        // Its pane takes a new session's draft; Review stays on it.
+        toggle_review_pane(&workspace, cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.new_session(&crate::app::NewSession, window, cx)
+            })
+        });
+        settle(600, &sc, cx);
+        workspace.read_with(cx, |w, cx| {
+            assert!(!w.panes.iter().any(|p| p.session() == Some(&session)));
+            let review = w.review().expect("Review is open").read(cx);
+            assert!(review.session() == Some(&session));
+        });
+        assert_eq!(reads(cx, &mut |cx| written(cx)), 1, "in Review alone");
+        assert_eq!(
+            reads(cx, &mut |cx| turn_ends(cx)),
+            1,
+            "its turn ended there"
+        );
+        reads(cx, &mut open);
+        assert_eq!(reads(cx, &mut |cx| written(cx)), 0, "under Settings again");
+        assert_eq!(reads(cx, &mut close), 1, "and back in Review");
+    }
+
     #[gpui_kit::test]
     fn cpr_refresh_triggers_show_the_new_state_within_2s(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
@@ -1002,7 +1146,7 @@ pub(crate) mod tests {
         for _ in 0..2 {
             cx.update(|window, cx| {
                 workspace.update(cx, |w, cx| {
-                    w.toggle_agents(&crate::app::ToggleAgents, window, cx)
+                    w.toggle_summary(&crate::app::ToggleAgents, window, cx)
                 })
             });
         }
@@ -1026,6 +1170,22 @@ pub(crate) mod tests {
             })
         });
         shows("disk.txt", &sc, cx);
+        // The same with the focus on a file beside the session, whose inspector still shows.
+        let open = repo.join("open.txt");
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_file(open, None, window, cx)));
+        wait_until(cx, "the file", |cx| {
+            workspace.read_with(cx, |w, _| {
+                matches!(w.panes[w.focused_pane], crate::workspace::Pane::Editor(_))
+            })
+        });
+        let path = repo.join("beside.txt");
+        std::fs::write(&path, "x").unwrap();
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.disk_changed(&[wai_project::FsChange::Changed(vec![path])], window, cx)
+            })
+        });
+        shows("beside.txt", &sc, cx);
         // `git add` from outside moves only `.git/index`.
         git(&repo, &["add", "disk.txt"]);
         let index = repo.join(".git/index");

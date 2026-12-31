@@ -1,33 +1,39 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dialog::DialogFooter;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::{Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use wai_ext::panel::Tone;
 use wai_settings::{SeenModel, SeenModes, agent_label, builtin, canonical, shown};
 
+use super::choices::{self, Choice, Choices, Kind};
 use super::composer;
 use super::input::{
-    Message, attach_button, insert_files, joined, paste_into, pick_paths, send_button, token_pill,
-    trimmed,
+    Go, Message, go_button, insert_files, joined, paste_into, pick_paths, trimmed, type_sign,
 };
 use super::mentions::{self, Mentions};
+use super::render::pane_title;
 use super::view::ChatSession;
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::campo;
+use crate::campo::menu::Menu as _;
+use crate::faces::{self, Mood};
 use crate::git::{self, Repo};
-use crate::workspace::{Dragged, DraggedSession, START_KEY};
+use crate::workspace::{Dragged, DraggedSession, folder_name};
 
 pub enum DraftEvent {
     Send,
     Changed,
+    Choices(bool),
 }
 
 /// What the workspace tells a draft for its menus; `Workspace::draft_data` builds it.
@@ -35,6 +41,8 @@ pub enum DraftEvent {
 pub struct DraftData {
     /// The project, the open sessions' folders and History's, without duplicates.
     pub known: Vec<PathBuf>,
+    /// The open projects', in their tabs' order.
+    pub(crate) open: Vec<PathBuf>,
     /// Agent ids in the menu's order.
     pub agents: Vec<String>,
     /// Agent id -> its command, for the installed check.
@@ -78,8 +86,8 @@ const WORKTREE: &str = "worktree";
 enum Lead {
     None,
     Folder,
-    Glyph(&'static str, Hsla),
-    Icon(gpui_kit::assets::IconName),
+    Glyph(&'static str),
+    Icon(Lucide),
 }
 
 /// A row of any of the three menus.
@@ -88,33 +96,28 @@ struct Pick {
     value: String,
     title: SharedString,
     detail: Option<SharedString>,
+    /// Its row's mark; the closed chip has its own.
     lead: Lead,
     tag: Option<&'static str>,
     /// What the closed chip reads, when it differs from the row's title.
     chip: Option<SharedString>,
-    /// An `ambar` pill beside the chip's text.
-    count: Option<usize>,
     disabled: bool,
     tones: Tones,
 }
 
 /// The palette colors a row draws with; a menu has no `cx` when it draws its closed chip.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Tones {
-    ambar: Hsla,
     nevoa: Hsla,
-    /// The chat's 12 px and 11.5 px text.
+    /// The chat's 12 px text.
     small: Pixels,
-    count: Pixels,
 }
 
 impl Tones {
     fn of(cx: &App) -> Self {
         Self {
-            ambar: aurora::ambar(cx),
             nevoa: aurora::nevoa(cx),
             small: fonts::chat(cx, 12.),
-            count: fonts::chat(cx, 12.),
         }
     }
 
@@ -135,13 +138,10 @@ impl Pick {
             lead: Lead::None,
             tag: None,
             chip: None,
-            count: None,
             disabled: false,
             tones: Tones {
-                ambar: gpui_kit::transparent_black(),
                 nevoa: gpui_kit::transparent_black(),
                 small: px(0.),
-                count: px(0.),
             },
         }
     }
@@ -171,49 +171,33 @@ impl Pick {
         }
     }
 
-    fn row(&self, full: bool) -> Div {
+    fn row(&self) -> Div {
         let row = h_flex().gap_2().items_center().min_w_0();
         let row = match self.lead {
             Lead::Folder => row.child(Icon::new(IconName::Folder).with_size(px(12.))),
-            Lead::Glyph(glyph, color) => row.child(div().text_color(color).child(glyph)),
+            Lead::Glyph(glyph) => row.child(glyph),
             Lead::Icon(icon) => row.child(Icon::new(icon).with_size(px(12.))),
             Lead::None => row,
         };
-        let title = match (full, &self.chip) {
-            (false, Some(chip)) => chip.clone(),
-            _ => self.title.clone(),
-        };
-        let row = row.child(div().truncate().child(title));
-        if !full {
-            return row.when_some(self.count, |el, count| {
-                let pill = div()
-                    .px(px(6.))
-                    .rounded_full()
-                    .text_size(self.tones.count)
-                    .text_color(self.tones.ambar)
-                    .bg(self.tones.ambar.opacity(0.12))
-                    .child(count.to_string());
-                el.child(pill)
-            });
-        }
-        row.when(self.disabled, |el| {
-            el.text_size(self.tones.small).text_color(self.tones.nevoa)
-        })
-        .when_some(self.detail.clone(), |el, detail| {
-            let text = div()
-                .truncate()
-                .text_size(self.tones.small)
-                .text_color(self.tones.nevoa);
-            el.child(text.child(detail))
-        })
-        .when_some(self.tag, |el, tag| {
-            el.child(
-                div()
+        row.child(div().truncate().child(self.title.clone()))
+            .when(self.disabled, |el| {
+                el.text_size(self.tones.small).text_color(self.tones.nevoa)
+            })
+            .when_some(self.detail.clone(), |el, detail| {
+                let text = div()
+                    .truncate()
                     .text_size(self.tones.small)
-                    .text_color(self.tones.nevoa)
-                    .child(tag),
-            )
-        })
+                    .text_color(self.tones.nevoa);
+                el.child(text.child(detail))
+            })
+            .when_some(self.tag, |el, tag| {
+                el.child(
+                    div()
+                        .text_size(self.tones.small)
+                        .text_color(self.tones.nevoa)
+                        .child(tag),
+                )
+            })
     }
 }
 
@@ -225,11 +209,12 @@ impl SelectItem for Pick {
     }
 
     fn display_title(&self) -> Option<AnyElement> {
-        Some(self.row(false).into_any_element())
+        let chip = self.chip.as_ref().unwrap_or(&self.title);
+        Some(chip.clone().into_any_element())
     }
 
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.row(true)
+        self.row()
     }
 
     fn value(&self) -> &String {
@@ -252,12 +237,12 @@ type Picks = SearchableVec<Pick>;
 type Menu = Entity<SelectState<Picks>>;
 
 /// The agent's mark, as the mockup draws it; an agent without one shows none.
-fn glyph(agent: &str, cx: &App) -> Lead {
+fn glyph(agent: &str) -> Lead {
     match agent {
-        "claude" => Lead::Glyph("✳", aurora::brasa(cx)),
-        "codex" => Lead::Glyph("◎", aurora::tinta_2(cx)),
-        "copilot" => Lead::Glyph("◉", aurora::ceu(cx)),
-        "antigravity" => Lead::Glyph("▲", aurora::tile_pink(cx)),
+        "claude" => Lead::Glyph("✳"),
+        "codex" => Lead::Glyph("◎"),
+        "copilot" => Lead::Glyph("◉"),
+        "antigravity" => Lead::Glyph("▲"),
         _ => Lead::None,
     }
 }
@@ -284,6 +269,10 @@ pub struct DraftView {
     /// The session that opened this draft with `open_session`: the draft has no pane and answers
     /// it once the session starts.
     pub(crate) by: Option<crate::agent_tools::Opener>,
+    /// Whether the folder, workspace, branch and agent pickers are shown under the summary line.
+    pub(crate) choices_open: bool,
+    /// It is Home's message box: the box alone, with the project it works in in its row.
+    pub(crate) home: bool,
     pub(super) input: Entity<TextareaState>,
     /// The `@` menu over the prompt box.
     mentions: Entity<Mentions>,
@@ -293,17 +282,23 @@ pub struct DraftView {
     /// Agent id -> its program is on PATH; empty until the check ends.
     installed: HashMap<String, bool>,
     show_install: bool,
-    /// The prompt box's row width last frame: whether its prompt panels fit.
+    /// The workspace shows more than one pane: the draft draws its header.
+    pub(crate) in_split: bool,
+    /// Its pane has the focus: in a split the header's title says so.
+    pub(crate) in_front: bool,
+    /// The pane's width last frame: whether its prompt panels fit.
     prompt_width: Pixels,
     folders: Menu,
     agents: Menu,
-    models: Menu,
-    modes: Menu,
+    mode_panel: Entity<Choices>,
+    model_panel: Entity<Choices>,
     places: Menu,
     branches: Menu,
     _read: Option<Task<()>>,
     /// The menus' items and selections are rebuilt at the next frame (it has the window).
     menus_stale: bool,
+    /// What the menus' rows draw with; another theme or text size rebuilds them.
+    tones: Option<Tones>,
     _check: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -325,8 +320,8 @@ impl DraftView {
     ) -> Self {
         let input = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx)
-                .auto_grow(3, 12)
-                .placeholder("Pitch your idea");
+                .auto_grow(2, 7)
+                .placeholder("Describe the task");
             input.set_submit_on_enter(true, cx);
             if let Some(prompt) = prompt {
                 input.set_value(prompt, window, cx);
@@ -338,13 +333,8 @@ impl DraftView {
                 SelectState::new(Picks::from(Vec::new()), None, window, cx).searchable(searchable)
             })
         };
-        let (folders, agents, models) = (
-            menu(true, window, cx),
-            menu(false, window, cx),
-            menu(false, window, cx),
-        );
+        let (folders, agents) = (menu(true, window, cx), menu(false, window, cx));
         let (places, branches) = (menu(false, window, cx), menu(true, window, cx));
-        let modes = menu(false, window, cx);
         let subscriptions = vec![
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
                 match event {
@@ -391,16 +381,6 @@ impl DraftView {
                 let stay = value == CURRENT || (!this.worktree && Some(value) == current);
                 this.set_branch((!stay).then(|| value.clone()), cx);
             }),
-            cx.subscribe(&models, |this, _, event: &SelectEvent<Picks>, cx| {
-                if let SelectEvent::Confirm(Some(model)) = event {
-                    this.set_model(Some(model.clone()), cx);
-                }
-            }),
-            cx.subscribe(&modes, |this, _, event: &SelectEvent<Picks>, cx| {
-                if let SelectEvent::Confirm(Some(mode)) = event {
-                    this.set_mode(Some(mode.clone()), cx);
-                }
-            }),
         ];
         let mut this = Self {
             model: data.start_model(&agent),
@@ -415,21 +395,40 @@ impl DraftView {
             cloning: None,
             starting: None,
             by: None,
+            choices_open: false,
+            home: false,
             mentions: cx.new(|_| Mentions::new(input.clone())),
             input,
             creating: false,
             data,
             installed: HashMap::new(),
             show_install: false,
+            in_split: false,
+            in_front: true,
             prompt_width: px(0.),
             folders,
             agents,
-            models,
-            modes,
+            mode_panel: Choices::new(
+                ("draft-mode", Kind::Mode),
+                Self::mode_choice,
+                |this, _, value, _, cx| this.set_mode(Some(value), cx),
+                Self::focus,
+                window,
+                cx,
+            ),
+            model_panel: Choices::new(
+                ("draft-model", Kind::Model),
+                Self::model_choices,
+                |this, _, value, _, cx| this.set_model(Some(value), cx),
+                Self::focus,
+                window,
+                cx,
+            ),
             places,
             branches,
             _read: None,
             menus_stale: true,
+            tones: None,
             _check: None,
             _subscriptions: subscriptions,
         };
@@ -493,6 +492,14 @@ impl DraftView {
         cx.notify();
     }
 
+    /// The folder's branch was switched outside wai: a draft that starts on it names the new one. A
+    /// branch picked here stays.
+    pub(crate) fn branch_moved(&mut self, cx: &mut Context<Self>) {
+        if self.branch.is_none() && !self.worktree && self.starting.is_none() {
+            self.read_repo(cx);
+        }
+    }
+
     /// Why New worktree is off in this folder.
     pub fn worktree_blocked(&self) -> Option<&'static str> {
         self.repo.as_ref().and_then(git::worktree_blocked)
@@ -508,6 +515,14 @@ impl DraftView {
         self.menus_stale = true;
         cx.emit(DraftEvent::Changed);
         cx.notify();
+    }
+
+    /// `set_worktree` for a draft just opened: while its repository is being read it waits for it.
+    pub(crate) fn start_in_worktree(&mut self, cx: &mut Context<Self>) {
+        match self.reading {
+            true => self.worktree = true,
+            false => self.set_worktree(true, cx),
+        }
     }
 
     pub fn set_branch(&mut self, branch: Option<String>, cx: &mut Context<Self>) {
@@ -592,59 +607,15 @@ impl DraftView {
         .detach();
     }
 
-    /// Asks for the URL, then for the folder to clone into.
     pub(crate) fn clone_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menus_stale = true;
         cx.notify();
-        let form = cx.new(|cx| CloneUrl::new(window, cx));
         let this = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let (form, this) = (form.clone(), this.clone());
-            let choose = {
-                let form = form.clone();
-                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    let text = form.read(cx).input.read(cx).value().trim().to_string();
-                    if text.is_empty() {
-                        // The field says what is missing instead of ignoring the click.
-                        form.update(cx, |form, cx| {
-                            form.invalid = true;
-                            cx.notify();
-                        });
-                        return;
-                    }
-                    window.close_dialog(cx);
-                    let picked = pick_folder(cx);
-                    let this = this.clone();
-                    cx.spawn(async move |cx| {
-                        if let Some(parent) = picked.await {
-                            this.update(cx, |this, cx| this.clone_into(text, parent, cx))
-                                .ok();
-                        }
-                    })
-                    .detach();
-                }
-            };
-            let cancel = campo::button(
-                Button::new("clone-cancel")
-                    .label("Cancel")
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-                cx,
-            );
-            let choose = campo::primary(
-                Button::new("clone-choose")
-                    .label("Choose Folder…")
-                    .on_click(choose),
-                cx,
-            );
-            campo::sheet(
-                dialog,
-                gpui_kit::assets::IconName::GitFork,
-                "Clone repository",
-                cx,
-            )
-            .child(div().id("clone-url").child(form).test_support())
-            .footer(DialogFooter::new().child(cancel).child(choose))
-        });
+        let then = move |url, parent, _: &mut Window, cx: &mut App| {
+            this.update(cx, |this, cx| this.clone_into(url, parent, cx))
+                .ok();
+        };
+        clone_dialog(then, window, cx);
     }
 
     /// Clones `url` into `parent` off the UI thread; the draft then works in the clone.
@@ -675,7 +646,8 @@ impl DraftView {
 
     fn sync_menus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tones = Tones::of(cx);
-        if !std::mem::take(&mut self.menus_stale) {
+        let restyled = self.tones.replace(tones) != Some(tones);
+        if !std::mem::take(&mut self.menus_stale) && !restyled {
             return;
         }
         let mut known = self.data.known.clone();
@@ -693,13 +665,13 @@ impl DraftView {
 
         let mut items: Vec<Pick> = (self.data.agents.iter())
             .map(|id| Pick {
-                lead: glyph(id, cx),
+                lead: glyph(id),
                 tag: (self.installed.get(id) == Some(&false)).then_some("Not installed"),
                 ..Pick::new(id.clone(), agent_label(id))
             })
             .collect();
         items.push(Pick::footer(
-            "Default agent comes from Settings → Agents.".into(),
+            "The default agent is set in Settings, AI.".into(),
         ));
         let current = self.agent.clone();
         self.agents.update(cx, |select, cx| {
@@ -708,39 +680,97 @@ impl DraftView {
         });
 
         self.sync_git_menus(window, cx);
+    }
 
-        let seen = self.data.models.get(&self.agent).into_iter().flatten();
-        let mut items: Vec<Pick> = seen
-            .map(|m| Pick::new(m.id.clone(), m.name.clone()))
+    fn model_choices(&self) -> Vec<Choice> {
+        let Some(seen) = self.data.models.get(&self.agent) else {
+            return Vec::new();
+        };
+        if seen.is_empty() {
+            return Vec::new();
+        }
+        let values = seen
+            .iter()
+            .map(|m| (m.id.clone(), m.name.clone().into()))
             .collect();
-        items.push(Pick::footer(format!(
-            "Last used for {}. The list refreshes when the session starts.",
-            agent_label(&self.agent)
-        )));
-        let current = self.model.clone();
-        self.models.update(cx, |select, cx| {
-            select.set_items(tones.on(items).into(), window, cx);
-            match &current {
-                Some(model) => select.set_selected_value(model, window, cx),
-                None => select.set_selected_index(None, window, cx),
-            }
-        });
+        vec![Choice {
+            id: "model".into(),
+            name: "Model".into(),
+            values,
+            current: self.model.clone(),
+            locked: None,
+            note: Some(
+                format!(
+                    "Last used for {}. The list refreshes when the session starts.",
+                    agent_label(&self.agent)
+                )
+                .into(),
+            ),
+            quiet: false,
+        }]
+    }
 
-        let seen = self.data.modes.get(&self.agent).into_iter();
-        let items: Vec<Pick> = (seen.flat_map(|s| &s.modes))
-            .map(|m| Pick {
-                lead: Lead::Icon(gpui_kit::assets::IconName::Shield),
-                ..Pick::new(m.id.clone(), m.name.clone())
+    fn mode_choice(&self) -> Vec<Choice> {
+        let Some(seen) = self.data.modes.get(&self.agent) else {
+            return Vec::new();
+        };
+        Choice::mode(
+            seen.modes.iter().map(|m| (&m.id, &m.name)),
+            self.mode.clone(),
+        )
+        .into_iter()
+        .collect()
+    }
+
+    fn plus_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let draft = cx.weak_entity();
+        let build = move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+            type Act = fn(&mut DraftView, &mut Window, &mut Context<DraftView>);
+            let item = |item: PopupMenuItem, act: Act| {
+                let draft = draft.clone();
+                item.on_click(move |_, window, cx| {
+                    draft.update(cx, |this, cx| act(this, window, cx)).ok();
+                })
+            };
+            menu.row(item(composer::attach_item(cx), Self::pick_files))
+                .row(item(composer::mention_item(cx), |this, window, cx| {
+                    type_sign(&this.input, "@", window, cx)
+                }))
+        };
+        composer::plus_menu(build, cx)
+    }
+
+    /// Home's: the project the session will work in, and the menu to change it.
+    fn project_pill(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let name: SharedString = folder_name(&self.folder).into();
+        let label = format!("Project: {name}");
+        let (open, folder) = (self.data.open.clone(), self.folder.clone());
+        let draft = cx.weak_entity();
+        composer::pill("home-project-pill", None, vec![name], label, cx)
+            .max_w(px(220.))
+            .dropdown_caret(true)
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, cx| {
+                let menu = open.iter().fold(menu.dressed(), |menu, path| {
+                    let (draft, path) = (draft.clone(), path.clone());
+                    let item = PopupMenuItem::new(folder_name(&path));
+                    let item = match path == folder {
+                        true => item.checked(true),
+                        false => campo::menu::unchecked(item),
+                    };
+                    menu.row(item.on_click(move |_, _, cx| {
+                        let set = |this: &mut Self, cx: &mut Context<Self>| {
+                            this.set_folder(path.clone(), cx)
+                        };
+                        draft.update(cx, set).ok();
+                    }))
+                });
+                let draft = draft.clone();
+                let choose = PopupMenuItem::new("Choose a folder…")
+                    .icon(campo::menu::glyph(Lucide::FolderOpen, cx));
+                menu.separator().row(choose.on_click(move |_, _, cx| {
+                    draft.update(cx, |this, cx| this.open_folder(cx)).ok();
+                }))
             })
-            .collect();
-        let current = self.mode.clone();
-        self.modes.update(cx, |select, cx| {
-            select.set_items(tones.on(items).into(), window, cx);
-            match &current {
-                Some(mode) => select.set_selected_value(mode, window, cx),
-                None => select.set_selected_index(None, window, cx),
-            }
-        });
     }
 
     /// The branch menu's rows for `repo`.
@@ -758,12 +788,10 @@ impl DraftView {
                 .unwrap_or_else(|| "Detached HEAD".into());
             let detail = match repo.dirty {
                 0 => "Current".to_string(),
-                1 => "Current, 1 uncommitted file".to_string(),
-                n => format!("Current, {n} uncommitted files"),
+                n => format!("Current, {}", uncommitted(n)),
             };
             items.push(Pick {
                 detail: Some(detail.into()),
-                count: (repo.dirty > 0).then_some(repo.dirty),
                 ..Pick::new(CURRENT, title)
             });
         }
@@ -801,7 +829,7 @@ impl DraftView {
         };
         let local = place(
             LOCAL,
-            gpui_kit::assets::IconName::Monitor,
+            Lucide::Monitor,
             "Local",
             "Works in the folder already on this computer",
         );
@@ -809,7 +837,7 @@ impl DraftView {
             disabled: blocked.is_some(),
             ..place(
                 WORKTREE,
-                gpui_kit::assets::IconName::GitFork,
+                Lucide::GitFork,
                 "New worktree",
                 blocked.unwrap_or("Creates a separate copy for this session, on send"),
             )
@@ -899,12 +927,35 @@ impl DraftView {
         insert_files(&self.input, paths, &self.folder, window, cx);
     }
 
+    fn summary(&self) -> String {
+        let folder = folder_name(&self.folder);
+        let agent = agent_label(&self.agent);
+        match &self.repo {
+            Some(repo) if self.worktree => {
+                let base = self.branch.as_deref().unwrap_or(&repo.default);
+                format!("{folder} in a new worktree from {base}, with {agent}")
+            }
+            Some(repo) => {
+                let branch = self
+                    .branch
+                    .as_deref()
+                    .or(repo.current.as_deref())
+                    .unwrap_or("detached HEAD");
+                format!("{folder} on {branch}, with {agent}")
+            }
+            None => format!("{folder}, with {agent}"),
+        }
+    }
+
     fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picked = pick_paths(cx);
         cx.spawn_in(window, async move |this, cx| {
             if let Some(paths) = picked.await {
-                this.update_in(cx, |this, window, cx| this.attach(&paths, window, cx))
-                    .ok();
+                this.update_in(cx, |this, window, cx| {
+                    this.attach(&paths, window, cx);
+                    this.focus(window, cx);
+                })
+                .ok();
             }
         })
         .detach();
@@ -920,8 +971,9 @@ struct CloneUrl {
 
 impl CloneUrl {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx
-            .new(|cx| InputState::new(window, cx).placeholder("https://github.com/owner/repo.git"));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("e.g. https://github.com/owner/repo.git")
+        });
         let typing = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) && this.invalid {
                 this.invalid = false;
@@ -941,15 +993,9 @@ impl Render for CloneUrl {
         let focused = self.input.focus_handle(cx).contains_focused(window, cx);
         let field = campo::field(h_flex(), focused, cx)
             .px_3()
-            .gap_2()
             .items_center()
             .when(self.invalid, |el| el.border_color(aurora::erro(cx)))
-            .child(
-                Icon::new(gpui_kit::assets::IconName::GitFork)
-                    .with_size(px(14.))
-                    .text_color(aurora::nevoa(cx)),
-            )
-            .child(Input::new(&self.input).appearance(false).flex_1());
+            .child(Input::new(&self.input).appearance(false).px_0().flex_1());
         v_flex().gap_1().child(field).when(self.invalid, |el| {
             el.child(
                 div()
@@ -961,6 +1007,65 @@ impl Render for CloneUrl {
             )
         })
     }
+}
+
+fn uncommitted(files: usize) -> String {
+    match files {
+        1 => "1 uncommitted file".into(),
+        n => format!("{n} uncommitted files"),
+    }
+}
+
+/// Asks for a repository's URL, then for the folder to clone into, and gives both to `then`.
+pub(crate) fn clone_dialog(
+    then: impl Fn(String, PathBuf, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let form = cx.new(|cx| CloneUrl::new(window, cx));
+    let then = Rc::new(then);
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let (form, then) = (form.clone(), then.clone());
+        let choose = {
+            let form = form.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let text = form.read(cx).input.read(cx).value().trim().to_string();
+                if text.is_empty() {
+                    // The field says what is missing instead of ignoring the click.
+                    form.update(cx, |form, cx| {
+                        form.invalid = true;
+                        cx.notify();
+                    });
+                    return;
+                }
+                window.close_dialog(cx);
+                let picked = pick_folder(cx);
+                let then = then.clone();
+                window
+                    .spawn(cx, async move |cx| {
+                        if let Some(parent) = picked.await {
+                            cx.update(|window, cx| then(text, parent, window, cx)).ok();
+                        }
+                    })
+                    .detach();
+            }
+        };
+        let cancel = campo::button(
+            Button::new("clone-cancel")
+                .label("Cancel")
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+            cx,
+        );
+        let choose = campo::primary(
+            Button::new("clone-choose")
+                .label("Choose folder…")
+                .on_click(choose),
+            cx,
+        );
+        campo::sheet(dialog, Lucide::GitFork, "Clone repository", cx)
+            .child(div().id("clone-url").child(form).test_support())
+            .footer(DialogFooter::new().child(cancel).child(choose))
+    });
 }
 
 fn pick_folder(cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
@@ -979,31 +1084,31 @@ impl Render for DraftView {
         if let Some(chat) = &self.starting {
             return chat.clone().into_any_element();
         }
-        let theme = cx.theme();
-        let muted = aurora::nevoa_2(cx);
+        let muted = aurora::nevoa(cx);
         let dragged = DraggedSession {
             title: "New session".into(),
             source: Dragged::Draft(cx.entity()),
         };
-        let header = h_flex().flex_none().gap_3().px_3().py_2().child(
-            div()
-                .id("draft-title")
-                .flex_shrink(1.)
-                .min_w_0()
-                .truncate()
-                .text_size(fonts::ui(cx, 14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .cursor_grab()
-                .child("New session")
-                .on_drag(dragged, DraggedSession::preview)
-                // Registers the id so tests can find and drag it.
-                .test_support(),
-        );
+        // A split's panes are told apart by their headers; alone, the page says what it is.
+        let header = self.in_split.then(|| {
+            h_flex().flex_none().h(px(40.)).px_3().child(
+                pane_title("draft-title", "New session".into(), self.in_front, cx)
+                    .on_drag(dragged, DraggedSession::preview)
+                    // Registers the id so tests can find and drag it.
+                    .test_support(),
+            )
+        });
         let missing = (self.installed() == Some(false)).then(|| {
             let label = agent_label(&self.agent);
             let command = self.data.commands.get(&self.agent);
             let program = command.and_then(|command| wai_agent::program_name(command));
-            let program = program.map(|p| p.display().to_string()).unwrap_or_default();
+            let (why, code) = missing_program(&label, program.as_deref());
+            let why = campo::code_text(
+                why,
+                code.into_iter().collect(),
+                fonts::chat_code_family(cx),
+                HighlightStyle::color(aurora::tinta(cx)),
+            );
             let install = builtin(&self.agent).map(|agent| agent.install);
             v_flex()
                 .id("draft-notice")
@@ -1012,17 +1117,15 @@ impl Render for DraftView {
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.danger)
+                        .text_color(aurora::erro(cx))
                         .child(format!("{label} is not installed")),
                 )
-                .child(div().text_color(muted).child(format!(
-                    "wai runs {label} through its CLI and could not find {program} on your PATH."
-                )))
+                .child(div().text_color(muted).child(why))
                 .when_some(install, |el, text| {
                     let button = Button::new("draft-install")
                         .ghost()
                         .small()
-                        .label("How to Install")
+                        .label("How to install")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if text.starts_with("https://") {
                                 cx.open_url(text);
@@ -1040,45 +1143,57 @@ impl Render for DraftView {
                 .test_support()
                 .into_any_element()
         });
-        let cloning = self.cloning.as_ref().map(|url| format!("Cloning {url}…"));
+        // A spinner while it clones, a cross when something failed.
+        let cloning = (self.cloning.as_ref()).map(|url| (Tone::Info, format!("Cloning {url}…")));
+        let failed = || Some((Tone::Danger, self.notice.clone()?));
         let notice = missing.or_else(|| {
-            cloning.or_else(|| self.notice.clone()).map(|notice| {
-                div()
+            cloning.or_else(failed).map(|(tone, text)| {
+                campo::status(tone, tone == Tone::Info, text.clone(), cx)
                     .id("draft-notice")
                     .text_size(fonts::chat(cx, 13.))
-                    .text_color(theme.danger)
-                    .child(notice)
+                    .aria_label(text)
                     // Registers the id so tests can find it.
                     .test_support()
                     .into_any_element()
             })
         });
-        let send = send_button(!self.can_send(cx), cx)
+        let send = go_button(Go::Send, !self.can_send(cx), cx)
+            .tooltip("Start with Return, Shift+Return for a new line")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(DraftEvent::Send)));
-        let attach = attach_button()
-            .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx)));
         let max_h = window.viewport_size().height * 0.5;
-        // The mockup's `.popup.is-field`: a labelled capsule above the composer.
+        let margin = composer::margin(self.prompt_width);
+        // In a narrow pane the icon stands for the label.
+        let labelled = !composer::narrow(self.prompt_width);
+        // The narrowest has no room for a value and its tag in one chip: the tag goes after it.
+        let tagged = labelled || self.prompt_width >= px(224.);
+        // The mockup's `.popup.is-field`: a labelled capsule above the composer. A long value is
+        // cut before the chip leaves the pane.
         let chip = |id: &'static str,
-                    icon: Option<gpui_kit::assets::IconName>,
+                    icon: Lucide,
                     label: &'static str,
                     menu: &Menu,
                     width: f32,
                     search: Option<&'static str>,
-                    shrink: f32,
                     tag: Option<AnyElement>| {
+            let (tag, after) = match tagged {
+                true => (tag, None),
+                false => (None, tag),
+            };
             let select = Select::new(menu)
+                .accessibility_label(label)
                 .appearance(false)
                 .small()
+                // The chip's own gap is enough.
+                .pl(px(0.))
+                .text_size(fonts::chat(cx, 13.))
                 .menu_width(px(width + 80.))
                 .menu_max_h(max_h)
                 .when_some(search, |select, text| select.search_placeholder(text));
             let capsule = h_flex()
                 .id(id)
-                .when(shrink == 0., |el| el.flex_none())
-                .when(shrink > 0., |el| {
-                    el.flex_shrink(shrink).min_w(px(48.)).overflow_hidden()
-                })
+                .min_w(px(48.))
+                .max_w_full()
+                .overflow_hidden()
                 .h(px(28.))
                 .pl(px(12.))
                 .pr(px(4.))
@@ -1087,146 +1202,141 @@ impl Render for DraftView {
                 .bg(aurora::vidro(cx))
                 .text_size(fonts::chat(cx, 13.))
                 .text_color(aurora::tinta(cx))
-                .children(icon.map(|icon| {
+                .child(
                     Icon::new(icon)
                         .with_size(px(13.))
-                        .text_color(aurora::nevoa(cx))
-                }))
-                .child(div().flex_none().text_color(aurora::nevoa(cx)).child(label))
-                .child(select)
-                .children(tag);
-            // Registers the id so tests can find it.
-            capsule.test_support()
+                        .flex_none()
+                        .text_color(aurora::nevoa(cx)),
+                )
+                .when(labelled, |el| {
+                    el.child(div().flex_none().text_color(aurora::nevoa(cx)).child(label))
+                })
+                // The select draws its value at the top of its box: one as tall as the value, at
+                // any interface size, keeps it on the label's line.
+                .child(div().h_6().min_w_0().child(select))
+                .children(tag)
+                // Registers the id so tests can find it.
+                .test_support();
+            [Some(capsule.into_any_element()), after]
+                .into_iter()
+                .flatten()
         };
-        use gpui_kit::assets::IconName as Lucide;
-        let not_installed = (self.installed() == Some(false)).then(|| {
-            div()
-                .flex_none()
-                .h(px(18.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .bg(aurora::erro(cx).alpha(0.16))
-                .text_color(aurora::erro(cx))
-                .text_size(fonts::chat(cx, 11.))
-                .child("Not installed")
-                .into_any_element()
-        });
-        let strip = h_flex()
-            .id("draft-strip")
-            .w_full()
-            .justify_center()
-            .flex_wrap()
-            .gap_2()
-            .mb_4()
-            .child(chip(
-                "draft-folder",
-                None, // the menu shows the folder icon itself
-                "Folder",
-                &self.folders,
-                220.,
-                Some("Search projects"),
-                2.,
-                None,
-            ))
-            .when(self.repo.is_some(), |el| {
-                let places = chip(
-                    "draft-workspace",
-                    None,
-                    "Workspace",
-                    &self.places,
-                    150.,
-                    None,
-                    0.,
-                    None,
-                );
-                let branches = chip(
-                    "draft-branch",
-                    Some(Lucide::GitBranch),
-                    "Branch",
-                    &self.branches,
-                    260.,
-                    Some("Filter branches"),
-                    4.,
-                    None,
-                );
-                el.child(places).child(branches)
-            })
-            .child(chip(
-                "draft-agent",
-                Some(Lucide::Bot),
-                "Agent",
-                &self.agents,
-                130.,
-                None,
-                0.,
-                not_installed,
-            ))
-            .test_support();
-        let bar_picker = |id: &'static str, menu: &Menu, width: f32| {
-            let select = Select::new(menu)
-                .appearance(false)
-                .small()
-                .menu_width(px(width + 80.))
-                .menu_max_h(max_h);
-            composer::chip(id, select, true, 0., cx)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        let not_installed = (self.installed() == Some(false))
+            .then(|| campo::tag(None, "Not installed", Tone::Danger, cx).into_any_element());
+        // Beside the branch the folder is on, not one picked to check out or to start from.
+        let dirty = (self.repo.as_ref().map(|r| r.dirty))
+            .filter(|&n| n > 0 && self.branch.is_none() && !self.worktree);
+        let changed = dirty.map(|n| {
+            campo::tag(None, format!("{n} changed"), Tone::Warning, cx)
+                .id("draft-changed")
+                .aria_label(format!("{n} changed"))
+                .tooltip(campo::tip(&uncommitted(n)))
                 // Registers the id so tests can find it.
                 .test_support()
+                .into_any_element()
+        });
+        let (summary_changed, branch_changed) = match self.choices_open {
+            true => (None, changed),
+            false => (changed, None),
         };
-        let model = (!self
-            .data
-            .models
-            .get(&self.agent)
-            .is_none_or(|m| m.is_empty()))
-        .then(|| bar_picker("draft-model", &self.models, 150.));
-        let mode = self
-            .data
-            .modes
-            .contains_key(&self.agent)
-            .then(|| bar_picker("draft-mode", &self.modes, 150.));
+        let strip = self.choices_open.then(|| {
+            h_flex()
+                .id("draft-strip")
+                .w_full()
+                .max_w(px(composer::DRAFT_WIDTH) + margin * 2.)
+                .px(margin)
+                .justify_center()
+                .flex_wrap()
+                .gap_2()
+                .mt(px(12.))
+                .children(chip(
+                    "draft-folder",
+                    Lucide::Folder,
+                    "Folder",
+                    &self.folders,
+                    220.,
+                    Some("Search projects"),
+                    None,
+                ))
+                .when(self.repo.is_some(), |el| {
+                    let place = match self.worktree {
+                        true => Lucide::GitFork,
+                        false => Lucide::Monitor,
+                    };
+                    let places = chip(
+                        "draft-workspace",
+                        place,
+                        "Workspace",
+                        &self.places,
+                        150.,
+                        None,
+                        None,
+                    );
+                    let branches = chip(
+                        "draft-branch",
+                        Lucide::GitBranch,
+                        "Branch",
+                        &self.branches,
+                        260.,
+                        Some("Filter branches"),
+                        branch_changed,
+                    );
+                    el.children(places).children(branches)
+                })
+                .children(chip(
+                    "draft-agent",
+                    Lucide::Bot,
+                    "Agent",
+                    &self.agents,
+                    130.,
+                    None,
+                    not_installed,
+                ))
+                .test_support()
+        });
+        let narrow = composer::narrow(self.prompt_width);
+        let mode = choices::pill(&self.mode_panel, &self.mode_choice(), narrow, cx);
+        let model = choices::pill(&self.model_panel, &self.model_choices(), narrow, cx);
         let this = cx.entity().downgrade();
-        let textarea = Textarea::new(&self.input)
-            .appearance(false)
-            .token(|token, _, _| token_pill(token))
-            .on_paste(move |item, window, cx| {
+        let text = composer::text(
+            &self.input,
+            move |item, window, cx| {
                 let Some((input, folder)) = (this.upgrade())
                     .map(|this| (this.read(cx).input.clone(), this.read(cx).folder.clone()))
                 else {
                     return false;
                 };
                 paste_into(&input, &folder, item, window, cx)
-            });
+            },
+            cx,
+        );
         let focused = self.input.read(cx).focus_handle(cx).is_focused(window);
+        let plus = h_flex()
+            .gap(px(2.))
+            .child(self.plus_menu(cx))
+            .children(self.home.then(|| self.project_pill(cx)));
         let prompt = v_flex()
             .id("draft-composer")
-            .rounded(px(20.))
-            .border_1()
+            .max_w(px(composer::DRAFT_WIDTH))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.focus(window, cx)),
             );
-        let prompt = prompt.bg(aurora::noite_2(cx));
-        let prompt = match focused {
-            true => prompt.border_color(aurora::borda_forte(cx)),
-            false => prompt.border_color(aurora::borda(cx)),
-        };
+        let prompt = composer::frame(prompt, focused, cx);
         let content = v_flex()
-            .gap_2()
-            .children(notice)
             // A taller prompt panel: the text takes the height, the bar stays at the bottom.
-            .child(div().flex_grow(1.).child(textarea))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(attach)
-                    .children(mode)
-                    .child(div().flex_1())
-                    .children(model)
-                    .child(send),
-            );
+            .flex_grow(1.)
+            .gap_2()
+            // On the text's left edge.
+            .children(notice.map(|notice| div().px(px(9.)).child(notice)))
+            .child(text)
+            .child(composer::bar(
+                plus,
+                mode,
+                model,
+                send,
+                composer::tiny(self.prompt_width),
+            ));
         let view = cx.entity().downgrade();
         let measured = move |width, cx: &mut App| {
             let set = |this: &mut Self, cx: &mut Context<Self>| {
@@ -1246,72 +1356,147 @@ impl Render for DraftView {
             measured,
             cx,
         );
-        // `.hints`: plain text, centred.
-        let hints = h_flex()
-            .justify_center()
-            .flex_wrap()
-            .gap_x_4()
-            .pt(px(10.))
-            .text_size(fonts::chat(cx, 12.))
+        let menus = composer::column(
+            cx.entity_id(),
+            self.prompt_width,
+            composer::DRAFT_WIDTH,
+            div().relative().child(self.mentions.clone()),
+            cx,
+        );
+        let attach = cx.listener(|this, paths: &ExternalPaths, window, cx| {
+            this.attach(paths.paths(), window, cx)
+        });
+        let prompt = mentions::keys(
+            v_flex()
+                .w_full()
+                .font_family(fonts::chat_family(cx))
+                .child(menus)
+                .child(row),
+            &self.mentions,
+        );
+        if self.home {
+            return v_flex()
+                .key_context("DraftView")
+                .on_drop(attach)
+                .w_full()
+                .child(prompt)
+                .into_any_element();
+        }
+        let choose_label = match self.choices_open {
+            true => "Hide choices",
+            false => "Choose it myself",
+        };
+        let choose = Button::new("draft-choose")
+            .ghost()
+            .label(choose_label)
+            .accessibility_label(choose_label)
+            .h(px(30.))
+            .px(px(9.))
+            .rounded(px(campo::RADIUS))
+            .text_size(fonts::ui(cx, 13.))
             .text_color(aurora::nevoa(cx))
-            .child("Drop or paste files to attach, @ to mention")
-            .child("Return start session")
-            .child("⇧Return new line")
-            .child(format!("{START_KEY} another draft"));
-        let body = v_flex()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.choices_open = !this.choices_open;
+                cx.emit(DraftEvent::Choices(this.choices_open));
+                cx.notify();
+            }));
+        let summary_text = self.summary();
+        let summary = h_flex()
+            .id("draft-summary")
             .w_full()
-            .max_w(px(820.))
-            .child(
-                v_flex()
-                    .items_center()
-                    .mb(px(20.))
-                    .child(
-                        div()
-                            .text_size(fonts::ui(cx, 26.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .mb(px(4.))
-                            .child("What are we building?"),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .text_center()
-                            .text_size(fonts::chat(cx, 14.))
-                            .text_color(aurora::nevoa(cx))
-                            .child("Pick where and with whom. Nothing starts until you send."),
-                    ),
-            )
-            .child(strip)
-            .child(mentions::keys(
-                v_flex()
-                    .relative()
-                    .font_family(fonts::chat_family(cx))
-                    .child(row)
-                    .child(self.mentions.clone()),
-                &self.mentions,
-            ))
-            .child(hints);
-        v_flex()
-            .key_context("DraftView")
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
-                this.attach(paths.paths(), window, cx)
-            }))
-            .size_full()
-            .child(header)
+            .max_w(px(composer::DRAFT_WIDTH) + margin * 2.)
+            .px(margin)
+            .mt(px(12.))
+            .flex_wrap()
+            .justify_center()
+            .items_center()
+            .gap_x(px(8.))
+            .gap_y(px(4.))
+            .text_size(fonts::ui(cx, 13.))
+            .text_color(aurora::nevoa(cx))
+            .child(div().min_w_0().text_center().child(summary_text))
+            .children(summary_changed)
+            .child(choose)
+            // Registers the id so tests can find it.
+            .test_support();
+        // jade, atlas, violeta (FNV-1a indices 1, 0, 2 in faces::LOOKS).
+        let faces = h_flex()
+            .id("draft-faces")
+            .gap(px(2.))
+            .items_center()
+            .child(faces::face("new-3", Mood::Idle, 40., cx))
+            .child(faces::face("e", Mood::Idle, 52., cx))
+            .child(faces::face("g", Mood::Idle, 40., cx))
+            .test_support();
+        // In the middle of the pane; one too short for it scrolls from its top.
+        let body = v_flex()
+            .flex_none()
+            .w_full()
+            .min_h_full()
+            .justify_center()
+            .items_center()
+            .pt(px(24.))
+            .pb(px(60.))
+            .child(faces)
             .child(
                 div()
+                    .id("draft-heading")
+                    .w_full()
+                    .px(margin)
+                    .text_center()
+                    .text_size(fonts::ui(cx, 26.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .mt(px(14.))
+                    .mb(px(24.))
+                    .child("What are we working on?")
+                    // Registers the id so tests can find it.
+                    .test_support(),
+            )
+            .child(prompt)
+            .child(summary)
+            .children(strip);
+        v_flex()
+            .key_context("DraftView")
+            .on_drop(attach)
+            .size_full()
+            .children(header)
+            .child(
+                div()
+                    .id("draft-body")
                     .flex_1()
                     .min_h_0()
+                    .overflow_y_scroll()
                     .flex()
                     .items_start()
-                    .justify_center()
-                    .px_4()
-                    .pb_4()
-                    .pt(window.viewport_size().height * 0.09)
-                    .child(body),
+                    .child(body)
+                    // Registers the id so tests can find it.
+                    .test_support(),
             )
             .into_any_element()
     }
+}
+
+/// Why agent `label` cannot start, and where in that text the program its command names is. A
+/// name is looked for on PATH. A path is where it says, on a line of its own: it would break at
+/// its first slash.
+pub(crate) fn missing_program(
+    label: &str,
+    program: Option<&Path>,
+) -> (String, Option<std::ops::Range<usize>>) {
+    let Some(program) = program else {
+        return (
+            format!("wai cannot read {label}'s command in Settings."),
+            None,
+        );
+    };
+    let (find, end) = match program.components().count() {
+        1 => ("and could not find ", " on your PATH."),
+        _ => ("and there is no program at\n", ""),
+    };
+    let start = format!("wai runs {label} through its CLI {find}");
+    let program = program.display().to_string();
+    let code = start.len()..start.len() + program.len();
+    (format!("{start}{program}{end}"), Some(code))
 }
 
 #[cfg(test)]
@@ -1320,14 +1505,228 @@ mod tests {
 
     use gpui_kit::component::select::SelectDelegate as _;
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{TestAppContext, VisualTestContext, px, size};
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext, point, px, size};
+    use wai_settings::{SeenModel, SeenModes};
 
-    use super::{DraftView, Pick, Picks};
+    use super::{DraftView, Pick, Picks, missing_program};
     use crate::app::NewSession;
     use crate::git::Repo;
     use crate::workspace::tests::{fake_settings, open};
 
+    /// ⌘N in a new window.
+    fn new_draft(cx: &mut TestAppContext) -> (Entity<DraftView>, &mut VisualTestContext) {
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, fake_settings(""));
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.new_session(&NewSession, window, cx))
+        });
+        let draft = workspace.read_with(cx, |w, _| w.panes[0].draft().cloned());
+        (draft.expect("the draft"), cx)
+    }
+
+    /// Puts the draft's folder in a repository on `branch`, with `dirty` uncommitted files.
+    fn in_repo(draft: &Entity<DraftView>, branch: &str, dirty: usize, cx: &mut VisualTestContext) {
+        draft.update(cx, |d, cx| {
+            d.repo = Some(Repo {
+                root: d.folder.clone(),
+                current: Some(branch.into()),
+                default: "main".into(),
+                branches: vec!["main".into()],
+                dirty,
+                submodules: false,
+                origin: false,
+            });
+            d.menus_stale = true;
+            cx.notify();
+        });
+    }
+
+    /// A name is looked for on PATH, a path where it says.
+    #[test]
+    fn missing_program_says_where_wai_looked() {
+        let said = |program: Option<&str>| {
+            let (text, code) = missing_program("Claude", program.map(Path::new));
+            (code.map(|r| text[r].to_string()), text)
+        };
+        let (code, text) = said(Some("claude"));
+        assert_eq!(code.as_deref(), Some("claude"));
+        assert_eq!(
+            text,
+            "wai runs Claude through its CLI and could not find claude on your PATH."
+        );
+        let (code, text) = said(Some("/opt/claude"));
+        assert_eq!(code.as_deref(), Some("/opt/claude"));
+        assert_eq!(
+            text,
+            "wai runs Claude through its CLI and there is no program at\n/opt/claude"
+        );
+        assert_eq!(said(None).0, None);
+    }
+
+    /// Beside the branch the folder is on, how many of its files changed; not beside the base
+    /// of a new worktree.
+    #[gpui_kit::test]
+    fn branch_chip_counts_the_changed_files(cx: &mut TestAppContext) {
+        let (draft, cx) = new_draft(cx);
+        let changed = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                let tag = window.try_find("draft-changed")?;
+                tag.label().map(str::to_owned)
+            })
+        };
+        in_repo(&draft, "main", 3, cx);
+        // Uncommitted changes show beside the summary line even before opening the choices.
+        assert_eq!(changed(cx).as_deref(), Some("3 changed"));
+        draft.update(cx, |d, cx| {
+            d.choices_open = true;
+            cx.notify();
+        });
+        assert_eq!(changed(cx).as_deref(), Some("3 changed"));
+        // The narrowest pane keeps the branch's name whole: the tag leaves the chip.
+        cx.simulate_resize(size(px(458.), px(640.)));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let strip = window.find("draft-strip").bounds();
+            let chip = window.find("draft-branch").bounds();
+            let value = window.within("draft-branch").find("input").bounds();
+            let tag = window.find("draft-changed").bounds();
+            assert!(value.size.width >= px(40.), "{value:?}");
+            assert!(!chip.contains(&tag.center()), "{tag:?} in {chip:?}");
+            assert!(tag.left() >= strip.left() && tag.right() <= strip.right());
+        });
+        draft.update(cx, |d, cx| {
+            d.worktree = true;
+            cx.notify();
+        });
+        assert_eq!(changed(cx), None);
+        draft.update(cx, |d, _| d.worktree = false);
+        in_repo(&draft, "main", 0, cx);
+        assert_eq!(changed(cx), None);
+    }
+
+    /// The heading is centred in a narrow pane too, and a short one scrolls to the prompt box.
+    #[gpui_kit::test]
+    fn small_panes_centre_and_scroll_the_draft(cx: &mut TestAppContext) {
+        let (_draft, cx) = new_draft(cx);
+        cx.simulate_resize(size(px(1200.), px(900.)));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let body = window.find("draft-body").bounds();
+            let above = window.find("draft-faces").bounds().top() - body.top();
+            let under = body.bottom() - window.find("draft-summary").bounds().bottom();
+            // 24 px over it, 60 under.
+            let off = (under - above - px(36.)).abs();
+            assert!(off <= px(1.), "{above:?} over, {under:?} under");
+        });
+        cx.simulate_resize(size(px(760.), px(320.)));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let (body, heading) = (
+                window.find("draft-body").bounds(),
+                window.find("draft-heading").bounds(),
+            );
+            let off = (heading.center().x - body.center().x).abs();
+            assert!(off <= px(1.), "{heading:?} in {body:?}");
+            let send = window.find("send").bounds();
+            assert!(send.bottom() > body.bottom(), "all of it fits: {send:?}");
+            let delta = gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-2000.)));
+            window.scroll("draft-body", delta, cx);
+            window.render_frame(cx);
+            let send = window.find("send").bounds();
+            assert!(send.bottom() <= body.bottom(), "{send:?} in {body:?}");
+        });
+    }
+
+    /// What is wrong starts on the prompt text's own left edge, whatever it is.
+    #[gpui_kit::test]
+    fn the_notice_starts_where_the_prompt_does(cx: &mut TestAppContext) {
+        let (draft, cx) = new_draft(cx);
+        cx.simulate_input("x");
+        let edges = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let text = draft.read(cx).input.read(cx).range_to_bounds(&(0..1));
+                let notice = window.find("draft-notice").bounds().left();
+                (notice, text.expect("the prompt's text").left())
+            })
+        };
+        draft.update(cx, |d, cx| {
+            d.notice = Some("Could not clone it".into());
+            cx.notify();
+        });
+        let (notice, text) = edges(cx);
+        assert!((notice - text).abs() <= px(0.5), "{notice:?}, {text:?}");
+        draft.update(cx, |d, cx| {
+            d.installed.insert(d.agent.clone(), false);
+            cx.notify();
+        });
+        let (notice, text) = edges(cx);
+        draft.read_with(cx, |d, _| assert_eq!(d.installed(), Some(false)));
+        assert!((notice - text).abs() <= px(0.5), "{notice:?}, {text:?}");
+    }
+
     /// The menus' search box filters their rows.
+    /// Another theme or text size reaches the rows of menus already built.
+    #[gpui_kit::test]
+    fn a_new_text_size_rebuilds_the_menus(cx: &mut TestAppContext) {
+        let (draft, cx) = new_draft(cx);
+        cx.update(|window, cx| window.render_frame(cx));
+        let late = std::path::PathBuf::from("/p/late");
+        let value = late.to_string_lossy().into_owned();
+        draft.update(cx, |d, _| {
+            assert!(!d.menus_stale);
+            d.data.known.push(late);
+        });
+        let listed = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                let folders = draft.read(cx).folders.clone();
+                folders.update(cx, |f, cx| {
+                    f.set_selected_value(&value, window, cx);
+                    f.selected_value() == Some(&value)
+                })
+            })
+        };
+        assert!(!listed(cx), "built once, not each frame");
+        let mut settings = fake_settings("");
+        settings.conversation.font_size = Some(22.);
+        cx.update(|window, cx| {
+            crate::appearance::apply(&settings, None, &[], Some(window), cx);
+        });
+        assert!(listed(cx));
+    }
+
+    /// Files picked from "+" land in the box, and what is typed next goes after them.
+    #[gpui_kit::test]
+    fn picked_files_leave_the_caret_after_them(cx: &mut TestAppContext) {
+        let (draft, cx) = new_draft(cx);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.md");
+        std::fs::write(&file, "x").unwrap();
+        cx.update(|window, cx| {
+            window.blur(cx);
+            window.render_frame(cx);
+            window.click("plus", cx);
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("attach", cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_path_prompt_response(move |_| Some(vec![file]));
+        cx.run_until_parked();
+        cx.simulate_input("sum it up");
+        assert_eq!(
+            draft.read_with(cx, |d, cx| d.text(cx)),
+            "@notes.md sum it up"
+        );
+    }
+
     #[gpui_kit::test]
     fn search_filters_the_menu(cx: &mut TestAppContext) {
         let cx = cx.add_empty_window();
@@ -1337,6 +1736,77 @@ mod tests {
             picks.perform_search("bet", window, cx).detach();
             assert_eq!(picks.items_count(0), 1);
         });
+    }
+
+    /// The toolbar names a lone draft; beside another pane it has its own header, as a session's.
+    #[gpui_kit::test]
+    fn header_shows_only_in_a_split(cx: &mut TestAppContext) {
+        use crate::workspace::tests::{history_settings, load_history};
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let (workspace, cx) = open(cx, history_settings(1));
+        let rows = load_history(&workspace, 1, cx);
+        let shown = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.try_find("draft-title").is_some()
+            })
+        };
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.new_session(&NewSession, window, cx))
+        });
+        assert!(!shown(cx), "a lone draft has no header");
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.resume(&rows[0], true, window, cx)));
+        assert_eq!(workspace.read_with(cx, |w, _| w.panes.len()), 2);
+        assert!(shown(cx), "a split's draft has one");
+    }
+
+    /// A chip's value sits on its label's line, and the bar's chips on Send's, at any interface
+    /// size.
+    #[gpui_kit::test]
+    fn chip_values_are_centred(cx: &mut TestAppContext) {
+        let (draft, cx) = new_draft(cx);
+        in_repo(&draft, "main", 0, cx);
+        draft.update(cx, |d, _| {
+            d.choices_open = true;
+            let seen = vec![SeenModel {
+                id: "plan".into(),
+                name: "Plan".into(),
+            }];
+            let modes = SeenModes {
+                modes: seen.clone(),
+                current: Some("plan".into()),
+            };
+            d.data.models.insert(d.agent.clone(), seen);
+            d.data.modes.insert(d.agent.clone(), modes);
+        });
+        for size in [12., 16., 24.] {
+            let mut settings = fake_settings("");
+            settings.interface.font_size = Some(size);
+            cx.update(|window, cx| {
+                crate::appearance::apply(&settings, None, &[], Some(window), cx);
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let line = window.find("send").bounds().center().y;
+                for (id, bar) in [
+                    ("draft-folder", false),
+                    ("draft-workspace", false),
+                    ("draft-branch", false),
+                    ("draft-agent", false),
+                    ("draft-mode", true),
+                    ("draft-model", true),
+                ] {
+                    let chip = window.find(id).bounds().center().y;
+                    if !bar {
+                        let value = window.within(id).find("input").bounds().center().y;
+                        let off = (value - chip).abs();
+                        assert!(off <= px(0.5), "{size}, {id}: {value:?} in {chip:?}");
+                    } else {
+                        let off = (chip - line).abs();
+                        assert!(off <= px(0.5), "{size}, {id}: {chip:?}, {line:?}");
+                    }
+                }
+            });
+        }
     }
 
     /// In a narrow pane a long branch name shrinks its chip: no chip leaves the composer.
@@ -1375,27 +1845,11 @@ mod tests {
     }
 
     fn narrow_pane(cx: &mut TestAppContext) {
-        cx.executor().allow_parking(); // the fake agent is a real process
-        let (workspace, cx) = open(cx, fake_settings(""));
+        let (draft, cx) = new_draft(cx);
+        draft.update(cx, |d, _| d.choices_open = true);
         cx.simulate_resize(size(px(860.), px(700.)));
-        cx.update(|window, cx| {
-            workspace.update(cx, |w, cx| w.new_session(&NewSession, window, cx))
-        });
-        let draft = workspace.read_with(cx, |w, _| w.panes[0].draft().cloned());
-        let draft = draft.expect("the draft");
-        draft.update(cx, |d, cx| {
-            d.repo = Some(Repo {
-                root: d.folder.clone(),
-                current: Some("chore/ec-9688-energy-dashboard-with-a-very-long-name".into()),
-                default: "main".into(),
-                branches: vec!["main".into()],
-                dirty: 3,
-                submodules: false,
-                origin: false,
-            });
-            d.menus_stale = true;
-            cx.notify();
-        });
+        let branch = "chore/ec-9688-energy-dashboard-with-a-very-long-name";
+        in_repo(&draft, branch, 3, cx);
         let right = |id: &'static str, cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
                 window.render_frame(cx);
@@ -1414,6 +1868,153 @@ mod tests {
                 edge <= composer + px(0.5),
                 "{id} ends at {edge:?} > {composer:?}"
             );
+        }
+    }
+
+    /// The New session page starts folded: three faces, the heading, a box at most 640 px wide
+    /// with text at least 46 px high, the summary line, and "Choose it myself" which saves its
+    /// open state for every new session.
+    #[gpui_kit::test]
+    fn choose_it_myself_persists_across_new_sessions(cx: &mut TestAppContext) {
+        use crate::workspace::tests::{open_at, wait_until};
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
+        // Home's box is there from before.
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.show_place(crate::workspace::Place::Home, window, cx)
+            })
+        });
+        cx.update(|window, cx| window.render_frame(cx));
+        let home = workspace.read_with(cx, |w, _| w.home.clone().expect("Home's box").0);
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.new_session(&NewSession, window, cx))
+        });
+        let draft = workspace.read_with(cx, |w, _| w.panes[0].draft().cloned().unwrap());
+        in_repo(&draft, "main", 2, cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("draft-faces").is_some());
+            assert!(window.try_find("draft-heading").is_some());
+            assert!(window.try_find("draft-summary").is_some());
+            assert!(window.try_find("draft-changed").is_some());
+            assert!(window.try_find("draft-strip").is_none());
+            let composer = window.find("draft-composer").bounds();
+            let input = window.within("draft-composer").find("input-state").bounds();
+            assert!(composer.size.width <= px(640.), "{composer:?}");
+            assert!(input.size.height >= px(46.), "{input:?}");
+        });
+        let folder = crate::workspace::folder_name(&draft.read_with(cx, |d, _| d.folder.clone()));
+        assert_eq!(
+            draft.read_with(cx, |d, _| d.summary()),
+            format!("{folder} on main, with fake")
+        );
+        // Opening the choices saves it and opens them in every new session.
+        cx.update(|window, cx| window.click("draft-choose", cx));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("draft-strip").is_some());
+        });
+        assert!(wai_settings::AppState::load(&path).draft_choices);
+        assert!(
+            home.read_with(cx, |d, _| d.choices_open),
+            "a send from Home that fails shows them too"
+        );
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.new_session(&NewSession, window, cx))
+        });
+        wait_until(cx, "the second draft", |cx| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.try_find("draft-strip").is_some()
+            })
+        });
+        // Folding it again saves false.
+        cx.update(|window, cx| window.click("draft-choose", cx));
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("draft-strip").is_none());
+        });
+        assert!(!wai_settings::AppState::load(&path).draft_choices);
+    }
+
+    /// Open choices are open again after a restart.
+    #[gpui_kit::test]
+    fn open_choices_come_back_after_a_restart(cx: &mut TestAppContext) {
+        use crate::workspace::tests::open_at;
+        cx.executor().allow_parking(); // the fake agent is a real process
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let state = wai_settings::AppState {
+            draft_choices: true,
+            ..Default::default()
+        };
+        state.save(&path).unwrap();
+        let (workspace, cx) = open_at(cx, fake_settings(""), Some(path));
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.restore(window, cx);
+                w.new_session(&NewSession, window, cx)
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("draft-strip").is_some());
+        });
+    }
+
+    /// Even in a 290 px pane, the New session box and its summary and unfolded choices stay
+    /// inside the pane.
+    #[gpui_kit::test]
+    fn draft_fits_in_290_px_pane(cx: &mut TestAppContext) {
+        let (draft, cx) = new_draft(cx);
+        in_repo(
+            &draft,
+            "feature/very-long-branch-name-for-narrow-pane",
+            3,
+            cx,
+        );
+        // Narrow the window until the pane is ~290 px wide (244 list + 10 frame + 290 pane).
+        cx.simulate_resize(size(px(554.), px(700.)));
+        for open in [false, true] {
+            draft.update(cx, |d, cx| {
+                d.choices_open = open;
+                cx.notify();
+            });
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let body = window.find("draft-body").bounds();
+                for id in [
+                    "draft-composer",
+                    "draft-summary",
+                    "draft-choose",
+                    "plus",
+                    "send",
+                ] {
+                    let b = window.find(id).bounds();
+                    assert!(
+                        b.left() >= body.left() - px(0.5) && b.right() <= body.right() + px(0.5),
+                        "open={open} {id}: {b:?} not in {body:?}"
+                    );
+                }
+                if open {
+                    for id in [
+                        "draft-folder",
+                        "draft-workspace",
+                        "draft-branch",
+                        "draft-agent",
+                    ] {
+                        let b = window.find(id).bounds();
+                        assert!(
+                            b.left() >= body.left() - px(0.5)
+                                && b.right() <= body.right() + px(0.5),
+                            "{id}: {b:?} not in {body:?}"
+                        );
+                    }
+                }
+            });
         }
     }
 }

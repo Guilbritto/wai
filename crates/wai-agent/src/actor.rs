@@ -1,7 +1,7 @@
 //! The connection thread: one ACP connection per agent, driven by a command loop.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -513,8 +513,25 @@ impl Broker {
         } else if is_incoming_transport_closed(&error) || is_connection_terminated(&error) {
             AgentError::Exited
         } else {
-            AgentError::Protocol(error.to_string())
+            AgentError::Protocol(words(&error))
         }
+    }
+}
+
+/// An error in words a person reads. The SDK wraps a local failure (`Internal error: "…"`): only
+/// what it wraps says something, and a system error's number says nothing.
+fn words(error: &Error) -> String {
+    let text = match &error.data {
+        Some(serde_json::Value::String(text))
+            if error.code == ErrorCode::INTERNAL_ERROR && error.message == "Internal error" =>
+        {
+            text.clone()
+        }
+        _ => error.to_string(),
+    };
+    match text.split_once(" (os error ") {
+        Some((words, rest)) if rest.trim_end_matches(')').parse::<i32>().is_ok() => words.into(),
+        _ => text,
     }
 }
 
@@ -537,16 +554,22 @@ async fn run(
     let error = match result {
         Ok(true) => None,
         Ok(false) => Some("the agent closed the connection".to_string()),
-        Err(e) => Some(e.to_string()),
+        Err(e) => Some(words(&e)),
     };
     broker.emit(AgentEvent::Exited { error });
 }
 
 fn find(config: &AcpAgentConfig) -> Option<PathBuf> {
-    wai_settings::find_program(config.command())
+    wai_settings::find_program(config.command()).filter(|program| starts(program, cfg!(windows)))
 }
 
-/// The program `connect` would spawn for `command`; `None` when it does not parse or is not on `PATH`.
+/// Whether there is a program at `path`. Windows also starts `x.exe` for a path that says `x`.
+fn starts(path: &Path, windows: bool) -> bool {
+    path.exists() || windows && path.extension().is_none() && path.with_extension("exe").exists()
+}
+
+/// The program `connect` would spawn for `command`; `None` when it does not parse, is not on
+/// `PATH`, or is a path with nothing there.
 pub fn program(command: &str) -> Option<PathBuf> {
     find(&AcpAgent::from_str(command).ok()?.into_config())
 }
@@ -572,7 +595,11 @@ async fn connect(
     // job object), so what an `npx` agent started outlives it until its stdin closes.
     let config = AcpAgent::from_str(&spec.command)?.into_config();
     let Some(found) = find(&config) else {
-        let missing = format!("{} is not on PATH", config.command().display());
+        let program = config.command();
+        let missing = match program.components().count() {
+            1 => format!("{} is not on PATH", program.display()),
+            _ => format!("There is no program at {}", program.display()),
+        };
         return Err(Error::into_internal_error(std::io::Error::other(missing)));
     };
     let agent = AcpAgent::new(
@@ -766,7 +793,7 @@ async fn actor_loop(
                                 AgentError::AuthRequired => {
                                     StopReason::Other("auth_required".into())
                                 }
-                                _ => StopReason::Other(e.to_string()),
+                                _ => StopReason::Other(words(&e)),
                             },
                         };
                         turn.end_turn(session, reason);
@@ -815,4 +842,44 @@ fn request<Req: JsonRpcRequest, T: Send + 'static>(
             let _ = reply.try_send(result.map(map).map_err(|e| broker.agent_error(e)));
             Ok(())
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_failures_read_as_words() {
+        let missing = std::io::Error::from_raw_os_error(2);
+        let wrapped = Error::into_internal_error(missing);
+        assert_eq!(words(&wrapped), "No such file or directory");
+        let text = Error::into_internal_error(std::io::Error::other("codex is not on PATH"));
+        assert_eq!(words(&text), "codex is not on PATH");
+        // An agent's own error keeps its name.
+        assert_eq!(words(&Error::invalid_params()), "Invalid params");
+        let own = Error::new(ErrorCode::INTERNAL_ERROR, "Model overloaded");
+        let own = words(&own.data("request 42"));
+        assert!(own.contains("Model overloaded"), "{own}");
+    }
+
+    /// A path with nothing there is as missing as a name `PATH` does not have.
+    #[test]
+    fn a_path_with_no_program_is_missing() {
+        assert_eq!(program("/nonexistent/agent --flag"), None);
+        assert_eq!(program("wai-no-such-program"), None);
+        let here = std::env::current_exe().unwrap();
+        assert_eq!(program(&quote(&here)), Some(here));
+    }
+
+    /// Windows starts `agent.exe` for `agent`; elsewhere that is another name.
+    #[test]
+    fn a_windows_path_may_leave_out_exe() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("agent.exe"), "").unwrap();
+        let path = dir.path().join("agent");
+        assert!(starts(&path, true));
+        assert!(!starts(&path, false));
+        assert!(!starts(&dir.path().join("other"), true));
+        assert!(!starts(&dir.path().join("agent.cmd"), true));
+    }
 }

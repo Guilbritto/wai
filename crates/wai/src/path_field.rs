@@ -13,7 +13,7 @@ use gpui_kit::*;
 use wai_ext::panel::Pick;
 
 use crate::appearance::fonts;
-use crate::campo;
+use crate::{aurora, campo};
 
 /// The picker segment on the right.
 const SEGMENT: f32 = 30.;
@@ -161,7 +161,7 @@ fn choose(
 impl RenderOnce for PathField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let (danger, ring, muted) = (theme.danger, theme.ring, theme.muted_foreground);
+        let (danger, ring, muted) = (aurora::erro(cx), theme.ring, theme.muted_foreground);
         let mono = fonts::editor_family(cx);
         let (line, violet, dim) = (campo::line(cx), campo::violet(cx), campo::dim(cx));
         let text = self.input.read(cx).value();

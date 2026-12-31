@@ -426,7 +426,7 @@ mod tests {
         workspace.update(cx, |w, _| w.claude_program = Some(bin));
         workspace.update(cx, |w, cx| w.check_mcp(cx));
         wait_until(cx, "the launch check", |cx| {
-            label("bottombar-mcp", cx).as_deref() == Some("MCP 1 · 1 failed")
+            label("bottombar-mcp", cx).as_deref() == Some("MCP 1, 1 failed")
         });
         assert_eq!(runs(&tmp), 1);
         let other = tmp.path().join("other");
@@ -465,7 +465,7 @@ mod tests {
         ));
         workspace.update(cx, |w, cx| w.toggle_hidden("wai.mcp", cx));
         wait_until(cx, "the check on show", |cx| {
-            label("bottombar-mcp", cx).as_deref() == Some("MCP 1 · 1 failed")
+            label("bottombar-mcp", cx).as_deref() == Some("MCP 1, 1 failed")
         });
         assert_eq!(runs(&tmp), 1);
     }
@@ -482,7 +482,7 @@ mod tests {
         open_mcp(&workspace, cx);
         click("mcp-check", cx);
         wait_until(cx, "the newer check", |cx| {
-            label("bottombar-mcp", cx).as_deref() == Some("MCP 1 · 1 failed")
+            label("bottombar-mcp", cx).as_deref() == Some("MCP 1, 1 failed")
         });
         let view = workspace.read_with(cx, |w, _| w.settings_view().unwrap());
         assert_eq!(
@@ -607,19 +607,6 @@ mod tests {
         assert_eq!(disabled, Some(true));
     }
 
-    #[gpui_kit::test]
-    fn coming_soon_controls_are_disabled(cx: &mut TestAppContext) {
-        let (workspace, cx, _tmp) = claude_ws(cx);
-        open_plugins(&workspace, cx);
-        cx.update(|window, cx| window.render_frame(cx));
-        cx.update(|window, _| {
-            assert_eq!(window.find("soon-browse").disabled(), Some(true));
-            assert_eq!(window.find("soon-plugins-menu").disabled(), Some(true));
-            assert_eq!(window.find(("plugin-menu", 0usize)).disabled(), Some(true));
-            assert_eq!(window.find(("soon-add", 0usize)).disabled(), Some(true));
-        });
-    }
-
     #[test]
     fn mcp_rows_carry_no_secret() {
         let tmp = tempfile::tempdir().unwrap();
@@ -688,7 +675,6 @@ mod tests {
         cx.update(|window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find(("mcp-toggle", p)).disabled(), Some(true));
-            assert_eq!(window.find("soon-add-server").disabled(), Some(true));
             window.click(("mcp-toggle", p), cx);
         });
         cx.run_until_parked();
@@ -901,7 +887,8 @@ mod tests {
         let groups = page_groups(&workspace, |d| &d.agents, "agent", cx);
         let titles: Vec<_> = groups.iter().map(|g| g.0.as_str()).collect();
         assert_eq!(titles, ["User", "Project", "alpha"]);
-        assert!(groups[2].1.iter().all(|r| r.1 == "plugin: alpha"));
+        // The heading already names the plugin.
+        assert!(groups[2].1.iter().all(|r| r.1.is_empty()));
         click(ElementId::NamedInteger("open-agent".into(), 0), cx);
         wait_until(cx, "an editor tab", |cx| {
             !editor_tabs(&workspace, cx).is_empty()
@@ -929,7 +916,8 @@ mod tests {
             user,
             [("SessionStart", "1 hook"), ("PreToolUse", "2 hooks")]
         );
-        assert_eq!(groups[1].1[0].1, "plugin: alpha");
+        assert_eq!(groups[1].1[0].0, "alpha");
+        assert_eq!(groups[1].1[0].1, "");
         assert!(!format!("{groups:?}").contains("s3cr3t"));
         click(ElementId::NamedInteger("open-hook".into(), 0), cx);
         wait_until(cx, "an editor tab", |cx| {

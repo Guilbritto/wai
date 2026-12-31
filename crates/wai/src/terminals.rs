@@ -1,3 +1,4 @@
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::{Icon, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 
@@ -6,6 +7,7 @@ use crate::appearance::fonts;
 use crate::aurora;
 use crate::campo;
 use crate::terminal_view::{TerminalChanged, TerminalView};
+use crate::tools::{Form, TERMINAL, Tool};
 use crate::workspace::Workspace;
 
 pub(crate) const MAX_TERMINALS: usize = 8;
@@ -47,35 +49,39 @@ fn tab_label(number: u32, title: Option<&str>) -> String {
 }
 
 impl Workspace {
+    /// The terminals shown for the project on screen.
+    pub(crate) fn terminal_tabs(&self) -> &[TerminalTab] {
+        &self.terminals
+    }
+
     /// The active terminal.
     pub(crate) fn terminal(&self) -> Option<&Entity<TerminalView>> {
-        self.terminals.get(self.active_terminal).map(|t| &t.view)
+        self.terminal_tabs()
+            .get(self.active_terminal)
+            .map(|t| &t.view)
     }
 
     /// The panel's content: the tab strip over the active terminal.
     pub(crate) fn render_terminal_panel(
         &self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
+        form: Form,
+        cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let fg = aurora::tinta_2(cx);
-        let selected = aurora::noite_2(cx);
-        let tabs = self.terminals.iter().enumerate().map(|(ix, tab)| {
+        let list = self.terminal_tabs();
+        let tabs = list.iter().enumerate().map(|(ix, tab)| {
             let label = tab_label(tab.number, tab.view.read(cx).title());
             let active = ix == self.active_terminal;
-            let mut chip = h_flex()
+            // The id is registered so tests can find and click it (a Button does it itself).
+            aurora::capsule_tab(active, cx)
                 .id(("terminal-tab", ix))
                 .role(Role::Tab)
                 .aria_label(label.clone())
-                .h(px(24.))
+                .aria_selected(active)
+                .flex_none()
                 .pl_3()
                 .pr_1()
                 .gap_1()
-                .rounded_full()
-                .text_size(fonts::ui(cx, 12.))
-                .cursor_pointer()
-                .text_color(if active { fg } else { fg.alpha(0.6) })
-                .hover(|el| el.bg(fg.alpha(0.08)))
                 .child(div().whitespace_nowrap().child(label))
                 .child(
                     strip_icon(("terminal-tab-close", ix), IconName::Close, fg)
@@ -87,84 +93,97 @@ impl Workspace {
                 )
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.select_terminal(ix, window, cx)),
-                );
-            if active {
-                chip = chip.bg(selected).border_1().border_color(aurora::borda(cx));
-            }
-            // Registers the id so tests can find and click it (a Button does it itself).
-            chip.test_support()
+                )
+                .test_support()
         });
+        let beside = form == Form::Beside;
         v_flex()
             .size_full()
             .child(
                 h_flex()
-                    .h(px(28.))
+                    .h(px(32.))
+                    .px(px(6.))
                     .flex_none()
                     .gap_1()
                     .items_center()
                     .child(
                         h_flex()
+                            .id("terminal-tabs")
                             .min_w_0()
                             .gap_1()
-                            .overflow_x_hidden()
+                            .overflow_x_scroll()
+                            .track_scroll(&self.terminal_scroll)
                             .children(tabs)
-                            .child(
-                                strip_icon("new-terminal", IconName::Plus, fg)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.open_terminal(window, cx);
-                                    }))
-                                    .test_support(),
-                            ),
+                            .test_support(),
+                    )
+                    .child(
+                        strip_icon("new-terminal", IconName::Plus, fg)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_terminal(window, cx);
+                            }))
+                            .test_support(),
                     )
                     .child(div().flex_1())
-                    .child(
+                    // One terminal says nothing about the limit.
+                    .children((list.len() > 1).then(|| {
                         div()
                             .flex_none()
                             .text_size(fonts::ui(cx, 12.))
-                            .text_color(fg.alpha(0.6))
-                            .child(format!(
-                                "{} of {MAX_TERMINALS} terminals",
-                                self.terminals.len()
-                            )),
-                    )
-                    .child(
+                            .text_color(aurora::nevoa(cx))
+                            .child(format!("{} of {MAX_TERMINALS} terminals", list.len()))
+                    }))
+                    .children(beside.then(|| {
+                        campo::bar_button(
+                            "tool-place",
+                            Lucide::PanelRight,
+                            "Show over the chat",
+                            26.,
+                            false,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.move_tool(Tool::Terminal, Form::Over, window, cx)
+                        }))
+                        .test_support()
+                    }))
+                    .children(beside.then(|| {
                         strip_icon("hide-terminal", IconName::ChevronDown, fg)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.toggle_terminal(&ToggleTerminal, window, cx);
                             }))
-                            .test_support(),
-                    ),
+                            .test_support()
+                    })),
             )
-            .child(div().flex_1().min_h_0().children(self.terminal().cloned()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .debug_selector(|| "shell".into())
+                    .children(self.terminal().cloned()),
+            )
     }
 
-    /// Shows the terminal panel, with a first tab created in the project folder on the first
-    /// toggle (a shell that exited starts again), and focuses it. Hiding it hands the focus back
-    /// to the focused pane.
+    /// Shows the terminal in its form (over the sheet or beside the panes), with a first tab
+    /// created in the project folder on the first toggle, and focuses it. Hiding it hands the
+    /// focus back to the focused pane.
     pub(crate) fn toggle_terminal(
         &mut self,
         _: &ToggleTerminal,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.terminal_visible {
-            self.terminal_visible = false;
-            self.save_state(cx);
-            return self.focus_pane(self.focused_pane, window, cx);
+        let shown = self.tool_shown(Tool::Terminal, cx);
+        if !self.uncover(window, cx) && shown {
+            return self.close_tool(Tool::Terminal, window, cx);
         }
-        if self.terminals.is_empty() {
+        if self.terminal_tabs().is_empty() {
             self.open_terminal(window, cx);
             return;
         }
-        self.terminal_visible = true;
-        // It lives in the main area.
-        self.main_closed = false;
-        self.leave_wide(cx);
-        self.save_state(cx);
-        if let Some(terminal) = self.terminal() {
+        self.open_tool(Tool::Terminal, window, cx);
+        if let Some(terminal) = self.terminal().cloned() {
             terminal.update(cx, |t, cx| t.activate(window, cx));
         }
-        cx.notify();
     }
 
     pub(crate) fn new_terminal(
@@ -173,6 +192,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.uncover(window, cx);
         self.open_terminal(window, cx);
     }
 
@@ -241,9 +261,8 @@ impl Workspace {
         });
         self.next_terminal += 1;
         self.active_terminal = self.terminals.len() - 1;
-        self.terminal_visible = true;
-        self.main_closed = false;
-        self.leave_wide(cx);
+        self.terminal_scroll.scroll_to_item(self.active_terminal);
+        self.show_tool(Tool::Terminal, window, cx);
         self.save_state(cx);
         view.update(cx, |t, cx| t.activate(window, cx));
         cx.notify();
@@ -260,6 +279,7 @@ impl Workspace {
             return;
         }
         self.active_terminal = ix;
+        self.terminal_scroll.scroll_to_item(ix);
         self.terminals[ix]
             .view
             .update(cx, |t, cx| t.activate(window, cx));
@@ -300,6 +320,7 @@ impl Workspace {
         self.terminals.remove(ix);
         if self.terminals.is_empty() {
             self.terminal_visible = false;
+            self.tools.drop_over(TERMINAL);
             self.active_terminal = 0;
             self.save_state(cx);
             self.focus_pane(self.focused_pane, window, cx);
@@ -366,10 +387,10 @@ mod tests {
             })
             .expect("a tab opens");
         assert_eq!(tab.read_with(cx, |t, _| t.cwd.clone()), dir);
-        workspace.read_with(cx, |w, _| {
+        workspace.read_with(cx, |w, cx| {
             assert_eq!(w.terminals.len(), 1);
             assert_eq!(w.active_terminal, 0);
-            assert!(w.terminal_visible);
+            assert!(w.tool_form(crate::tools::Tool::Terminal, cx).is_some());
         });
         let plain = workspace
             .update_in(cx, |w, window, cx| w.open_terminal(window, cx))
@@ -385,10 +406,10 @@ mod tests {
         let (workspace, cx) = open(cx, Settings::default());
         cx.simulate_keystrokes("ctrl-`");
         cx.simulate_keystrokes("secondary-t");
-        workspace.read_with(cx, |w, _| {
+        workspace.read_with(cx, |w, cx| {
             assert_eq!(w.terminals.len(), 2);
             assert_eq!(w.active_terminal, 1);
-            assert!(w.terminal_visible);
+            assert!(w.tool_form(crate::tools::Tool::Terminal, cx).is_some());
         });
         assert_eq!(numbers(&workspace, cx), [1, 2]);
     }
@@ -419,9 +440,9 @@ mod tests {
         let (workspace, cx) = open(cx, Settings::default());
         cx.simulate_keystrokes("ctrl-`");
         cx.update(|window, cx| workspace.update(cx, |w, cx| w.close_terminal(0, window, cx)));
-        workspace.read_with(cx, |w, _| {
+        workspace.read_with(cx, |w, cx| {
             assert!(w.terminals.is_empty());
-            assert!(!w.terminal_visible);
+            assert!(w.tool_form(crate::tools::Tool::Terminal, cx).is_none());
         });
         cx.simulate_keystrokes("ctrl-`");
         assert_eq!(numbers(&workspace, cx), [2]);
@@ -537,6 +558,36 @@ mod tests {
         assert_eq!(workspace.read_with(cx, |w, _| w.active_terminal), 0);
         click(("terminal-tab-close", 0usize), cx);
         assert_eq!(numbers(&workspace, cx), [2]);
+    }
+
+    /// Eight tabs do not fit the panel: they scroll, the active one is in view and "+" stays.
+    #[gpui_kit::test]
+    fn many_tabs_scroll_in_the_panel(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (workspace, cx) = open(cx, Settings::default());
+        cx.simulate_keystrokes("ctrl-`");
+        for _ in 1..MAX_TERMINALS {
+            cx.dispatch_action(NewTerminal);
+        }
+        for ix in [MAX_TERMINALS - 1, 0, 4] {
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.select_terminal(ix, window, cx)));
+            cx.run_until_parked();
+            let (strip, tab, plus, panel) = cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                (
+                    window.find("terminal-tabs").bounds(),
+                    window.find(("terminal-tab", ix)).bounds(),
+                    window.find("new-terminal").bounds(),
+                    window.find("tool-panel").bounds(),
+                )
+            });
+            assert!(
+                tab.left() >= strip.left() && tab.right() <= strip.right(),
+                "{ix}: {tab:?} {strip:?}"
+            );
+            assert!(plus.left() >= strip.right() && plus.right() <= panel.right());
+        }
     }
 
     fn asked(cx: &mut VisualTestContext) -> Option<String> {

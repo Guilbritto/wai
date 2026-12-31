@@ -1,9 +1,8 @@
 //! Per-session context size: a 1M Claude session loads and forks with this `_meta`.
 
-use gpui_kit::component::IndexPath;
-use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 
+use super::choices::Choice;
 use super::model::TurnState;
 use super::view::{ChatEvent, ChatSession};
 
@@ -20,28 +19,27 @@ pub(crate) fn context_meta(long: bool) -> Option<wai_agent::Meta> {
     }
 }
 
-/// The Context chip's values, 200k first: `SIZES[long as usize]`.
-const SIZES: [&str; 2] = ["200k", "1M"];
+/// The context size's id among the box's choices.
+pub(super) const CONTEXT: &str = "context";
+
+/// Its values, 200k first: `SIZES[long as usize]`.
+pub(super) const SIZES: [&str; 2] = ["200k", "1M"];
 
 impl ChatSession {
-    pub(super) fn new_context_picker(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<SelectState<Vec<&'static str>>> {
-        let selected = Some(IndexPath::new(self.long_context as usize));
-        let select = cx.new(|cx| SelectState::new(SIZES.to_vec(), selected, window, cx));
-        let confirm = cx.subscribe_in(
-            &select,
-            window,
-            |this, _, event: &SelectEvent<Vec<&'static str>>, window, cx| {
-                if let SelectEvent::Confirm(Some(size)) = event {
-                    this.set_long_context(*size == SIZES[1], window, cx);
-                }
-            },
-        );
-        self._subscriptions.push(confirm);
-        select
+    /// Claude's context size, one of the box's choices. Not before the agent said the others: they
+    /// come together.
+    pub(super) fn context_choice(&self) -> Option<Choice> {
+        let locked = self.context_locked();
+        let early = locked && self.model.config.is_empty();
+        (self.agent == "claude" && !early).then(|| Choice {
+            id: CONTEXT.into(),
+            name: "Context size".into(),
+            values: SIZES.map(|size| (size.into(), size.into())).into(),
+            current: Some(SIZES[self.long_context as usize].into()),
+            locked: locked.then_some("Not during a turn"),
+            note: None,
+            quiet: true,
+        })
     }
 
     /// Runs this session at 1M (`long`) or 200k: the agent loads it again, history and all, with
@@ -53,7 +51,7 @@ impl ChatSession {
         cx: &mut Context<Self>,
     ) {
         if long == self.long_context || self.context_locked() {
-            return self.sync_context_picker(window, cx);
+            return;
         }
         self.long_context = long;
         self.retake = true;
@@ -64,13 +62,6 @@ impl ChatSession {
     /// A turn or a load is running: the size stays.
     pub(crate) fn context_locked(&self) -> bool {
         matches!(self.model.state, TurnState::Working | TurnState::NeedsYou)
-    }
-
-    pub(super) fn sync_context_picker(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(picker) = &self.context_picker {
-            let size = SIZES[self.long_context as usize];
-            picker.update(cx, |p, cx| p.set_selected_value(&size, window, cx));
-        }
     }
 }
 

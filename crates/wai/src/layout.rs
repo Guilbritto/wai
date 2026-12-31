@@ -19,10 +19,30 @@ pub enum Slot {
 }
 
 /// Whether every zone of the target acts as its center: it is `empty` (R90), or the panes are
-/// full and the session is in none of them, as a sidebar row's (R92). The drop highlight asks
-/// this too, so it lights only the zones that act.
-pub fn only_center(panes: usize, from: Option<usize>, empty: bool) -> bool {
+/// full and the session is in none of them, as a sidebar row's (R92).
+fn only_center(panes: usize, from: Option<usize>, empty: bool) -> bool {
     empty || (panes >= MAX_PANES && from.is_none())
+}
+
+/// The part of pane `target` that a drop on `zone` gives the session, for the drop highlight: all
+/// of it (`Center`), or the half beside which it opens. `None` when `place` changes nothing.
+pub fn landing(
+    panes: usize,
+    from: Option<usize>,
+    target: usize,
+    zone: Zone,
+    empty: bool,
+    locked: bool,
+) -> Option<Zone> {
+    place(panes, from, target, zone, empty, locked)?;
+    let zone = match only_center(panes, from, empty) {
+        true => Zone::Center,
+        false => zone,
+    };
+    Some(match zone {
+        Zone::Center if locked && from.is_none() => Zone::Right,
+        zone => zone,
+    })
 }
 
 /// The `panes` panes, left to right, once a session lands on pane `target`'s `zone`; `None`
@@ -76,7 +96,21 @@ pub fn place(
 mod tests {
     use super::Slot::{Dropped, Old};
     use super::Zone::{Center, Left, Right};
-    use super::{only_center, place};
+    use super::{landing, only_center, place};
+
+    #[test]
+    fn highlight_is_where_the_session_lands() {
+        let one = |zone, locked| landing(1, None, 0, zone, false, locked);
+        for zone in [Left, Center, Right] {
+            assert_eq!(one(zone, false), Some(zone));
+            // Full panes, and an empty one: the whole pane, wherever the pointer is.
+            assert_eq!(landing(4, None, 1, zone, false, false), Some(Center));
+            assert_eq!(landing(1, None, 0, zone, true, false), Some(Center));
+            // Over its own pane.
+            assert_eq!(landing(2, Some(1), 1, zone, false, false), None);
+        }
+        assert_eq!(one(Center, true), Some(Right), "an unsaved file stays");
+    }
 
     #[test]
     fn center_swaps_two_panes() {

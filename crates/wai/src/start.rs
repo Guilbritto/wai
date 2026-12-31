@@ -19,7 +19,8 @@ use crate::workspace::{Pane, Workspace, started_modes};
 use crate::worktrees;
 
 impl Workspace {
-    /// The project, then the open sessions' folders (newest first), then History's.
+    /// The project, then the other open ones, the open sessions' folders (newest first), then
+    /// History's.
     pub(crate) fn known_folders(&self, cx: &App) -> Vec<PathBuf> {
         let open = self
             .sessions
@@ -28,7 +29,8 @@ impl Workspace {
             .map(|s| canonical(&s.read(cx).cwd));
         let history = self.history.iter().map(|(cwd, _)| cwd.clone());
         let mut known = vec![canonical(&self.project)];
-        for folder in open.chain(history) {
+        let tabs = self.tabs.list.iter().map(|tab| tab.folder.clone());
+        for folder in tabs.chain(open).chain(history) {
             if !known.contains(&folder) {
                 known.push(folder);
             }
@@ -42,6 +44,7 @@ impl Workspace {
         let command = |id: &String| Some((id.clone(), registry.command(id)?.to_string()));
         DraftData {
             known: self.known_folders(cx),
+            open: self.open_folders(),
             commands: agents.iter().filter_map(command).collect(),
             agents,
             models: self.models_seen.clone(),
@@ -55,7 +58,8 @@ impl Workspace {
     /// Pushes fresh menu data into every draft.
     pub(crate) fn sync_drafts(&self, cx: &mut Context<Self>) {
         let data = self.draft_data(cx);
-        for draft in &self.drafts {
+        let home = self.home.as_ref().map(|(home, _)| home);
+        for draft in self.drafts.iter().chain(home) {
             draft.update(cx, |d, cx| d.set_data(data.clone(), cx));
         }
     }
@@ -71,24 +75,26 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.need_tab(window, cx);
         let terminal = self.settings.conversation.new_sessions == NewSessions::Terminal;
         if terminal && agent == "claude" && prompt.is_none() && self.open_in_terminal(window, cx) {
             return;
         }
         let ix = self.session_pane();
-        self.open_draft_in(agent, self.project.clone(), prompt, ix, window, cx)
+        self.open_draft_in(agent, self.start_folder(), prompt, ix, window, cx)
     }
 
     /// A new Claude Code conversation in a terminal in the project, in the session pane; `false`
     /// when the agent is not there to hold it.
     fn open_in_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let id = uuid::Uuid::new_v4().to_string();
-        let folder = self.project.clone();
+        let folder = self.start_folder();
         let Some(session) = self.loading_session("claude".into(), id, folder, window, cx) else {
             return false;
         };
         let shell = self.shell.clone();
         session.update(cx, |s, cx| s.open_terminal(shell, false, cx));
+        self.enter_project(cx);
         let ix = self.session_pane();
         self.panes[ix] = Pane::Session(session);
         self.focus_pane(ix, window, cx);
@@ -107,21 +113,52 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let draft = self.new_draft(agent, folder, prompt, window, cx);
+        self.drafts.push(draft.clone());
+        self.enter_project(cx);
+        self.panes[ix] = Pane::Draft(draft);
+        self.focus_pane(ix, window, cx);
+        cx.notify();
+    }
+
+    /// A draft no pane shows yet.
+    pub(crate) fn new_draft(
+        &mut self,
+        agent: String,
+        folder: PathBuf,
+        prompt: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<DraftView> {
         let data = self.draft_data(cx);
+        let choices_open = self.draft_choices;
         let draft = cx.new(|cx| DraftView::new(agent, folder, data, prompt, window, cx));
+        draft.update(cx, |d, _| d.choices_open = choices_open);
         cx.subscribe_in(
             &draft,
             window,
             |this, draft, event, window, cx| match event {
-                DraftEvent::Send => this.send_draft(draft.clone(), window, cx),
+                DraftEvent::Send => match draft.read(cx).home {
+                    true => this.send_from_home(draft.clone(), window, cx),
+                    false => this.send_draft(draft.clone(), window, cx),
+                },
                 DraftEvent::Changed => cx.notify(),
+                DraftEvent::Choices(open) => {
+                    let open = *open;
+                    this.draft_choices = open;
+                    let home = this.home.as_ref().map(|(home, _)| home);
+                    for other in this.drafts.iter().chain(home) {
+                        other.update(cx, |d, cx| {
+                            d.choices_open = open;
+                            cx.notify();
+                        });
+                    }
+                    this.save_state(cx);
+                }
             },
         )
         .detach();
-        self.drafts.push(draft.clone());
-        self.panes[ix] = Pane::Draft(draft);
-        self.focus_pane(ix, window, cx);
-        cx.notify();
+        draft
     }
 
     /// Sends a draft: its chat shows at once, with the steps of the start, and the session
@@ -133,15 +170,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let d = draft.read(cx);
-        let live = cx
-            .try_global::<crate::chat::ExtMentions>()
-            .filter(|_| d.by.is_none());
-        let to = live.and_then(|l| {
-            let (m, rest) = addressed(&d.message(cx), &l.0)?;
-            Some((m.ext.clone(), m.id.clone(), rest))
-        });
-        if let Some((ext, id, text)) = to {
+        if let Some((ext, id, text)) = Self::draft_mention(&draft, cx) {
             if text.is_empty() {
                 return;
             }
@@ -184,6 +213,7 @@ impl Workspace {
             }
             _ => None,
         };
+        self.take_draft_home(&draft, window, cx);
         let mut mcp = self.registry.read(cx).mcp_servers();
         let registry = self.registry.downgrade();
         let chat = cx.new(|cx| {
@@ -378,7 +408,8 @@ impl Workspace {
                         return this.revert_draft(&draft, error, window, cx);
                     }
                     Err(e) => {
-                        let error = Some(format!("Could not start a {agent} session: {e}"));
+                        let name = wai_settings::agent_label(&agent);
+                        let error = Some(format!("{name} could not start a session: {e}"));
                         return this.revert_draft(&draft, error, window, cx);
                     }
                 };
@@ -391,7 +422,7 @@ impl Workspace {
                 );
                 chat.update(cx, |chat, cx| chat.end_step(step, title, false, cx));
                 this.registry.update(cx, |r, cx| r.mark_ready(&agent, cx));
-                chat.update(cx, |chat, cx| chat.started(started, window, cx));
+                chat.update(cx, |chat, cx| chat.started(started, cx));
                 if let Some(model) = &model {
                     this.last_models.insert(agent.clone(), model.clone());
                 }
@@ -430,14 +461,15 @@ impl Workspace {
                     _ => chat.update(cx, |chat, cx| chat.send_first(cx)),
                 }
                 this.drafts.retain(|d| *d != draft);
-                let pane = this.panes.iter().position(|p| p.draft() == Some(&draft));
-                if let Some(ix) = pane {
-                    this.panes[ix] = Pane::Session(chat.clone());
-                    // Only the focused pane takes the caret and the workspace's follow.
-                    if ix == this.focused_pane {
-                        this.focus_pane(ix, window, cx);
-                        this.follow_session(window, cx);
-                    }
+                let pane = this.fill_pane(
+                    |p| p.draft() == Some(&draft),
+                    || Pane::Session(chat.clone()),
+                );
+                this.give_tab(&chat, cx);
+                // Only the focused pane takes the caret and the workspace's follow.
+                if pane == Some(this.focused_pane) {
+                    this.focus_pane(this.focused_pane, window, cx);
+                    this.follow_session(window, cx);
                 }
                 this.save_state(cx);
                 cx.notify();
@@ -445,6 +477,19 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// The extension `draft` speaks to, its mention's id and the words for it.
+    pub(crate) fn draft_mention(
+        draft: &Entity<DraftView>,
+        cx: &App,
+    ) -> Option<(wai_ext::ExtId, String, String)> {
+        let d = draft.read(cx);
+        let live = cx
+            .try_global::<crate::chat::ExtMentions>()
+            .filter(|_| d.by.is_none())?;
+        let (m, rest) = addressed(&d.message(cx), &live.0)?;
+        Some((m.ext.clone(), m.id.clone(), rest))
     }
 
     /// Once the child's agent settled the opener's `mode`, sends its first message and answers
@@ -1232,7 +1277,7 @@ mod tests {
             window.render_frame(cx);
             let row = window.try_find(("open", 0usize)).unwrap();
             assert_eq!(row.label(), Some("build it"));
-            assert_eq!(window.find("topbar-title").label(), Some("build it"));
+            assert_eq!(window.find("session-title").label(), Some("build it"));
         });
     }
 
@@ -1323,6 +1368,7 @@ mod tests {
     fn git_chips_hidden_outside_a_repository(cx: &mut TestAppContext) {
         let (workspace, cx) = open(cx, fake_settings(""));
         let draft = new_draft(&workspace, cx);
+        draft.update(cx, |d, _| d.choices_open = true);
         wait_until(cx, "the read", |cx| draft.read_with(cx, |d, _| !d.reading));
         let shown = cx.update(|window, cx| {
             window.render_frame(cx);
@@ -1340,6 +1386,7 @@ mod tests {
         let root = repo_with(&dir.path().join("r"), &[]);
         let (workspace, cx) = open(cx, fake_settings(""));
         let draft = new_draft(&workspace, cx);
+        draft.update(cx, |d, _| d.choices_open = true);
         draft.update(cx, |d, cx| d.set_folder(root.clone(), cx));
         draft.read_with(cx, |d, _| assert!(d.repo.is_none()));
         wait_until(cx, "the repository", |cx| {
@@ -1528,12 +1575,13 @@ mod tests {
 
     #[gpui_kit::test]
     fn escape_after_the_worktree_keeps_it_for_the_retry(cx: &mut TestAppContext) {
-        cx.executor().allow_parking(); // the fake agent is a real process
         let dir = tempfile::tempdir().unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let root = repo_with(&dir.path().join("r"), &[]);
-        let (settings, gate) = gated("", tmp.path());
-        let (workspace, cx) = open(cx, settings);
+        let gate = tmp.path().join("gate");
+        let flag = format!("--new-session-gate {}", wai_agent::quote(&gate));
+        // The send goes on in the repository's tab, which reads the settings again.
+        let (workspace, cx, _user) = fake_live(cx, &flag);
         let draft = repo_draft(&workspace, cx, &root);
         draft.update(cx, |d, cx| d.set_worktree(true, cx));
         type_and_send(cx, "Fix it");
@@ -1888,7 +1936,7 @@ mod tests {
             "See it",
         );
         cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
-        workspace.update(cx, |w, _| w.agents_right = true);
+        crate::workspace::tests::summary_beside(&workspace, cx);
         wait_card(cx);
         let said =
             |id: &'static str, cx: &mut VisualTestContext| crate::sidebar::tests::label(id, cx);
@@ -1921,7 +1969,7 @@ mod tests {
                 .description()
                 .map(str::to_string)
         });
-        assert_eq!(clock.as_deref(), Some("Clock grey"));
+        assert_eq!(clock.as_deref(), Some("Being prepared"));
         assert_eq!(
             said_at(("inspector-agent-time", 0usize), cx).as_deref(),
             Some("0:00")
@@ -2101,6 +2149,8 @@ mod tests {
             "Stop card",
         );
         wait_card(cx);
+        // Its card has the filled button, so no other view's is.
+        assert!(workspace.read_with(cx, |w, cx| w.card_waits(cx)));
         cx.simulate_keystrokes("escape");
         wait_until(cx, "the record", |cx| {
             workspace.read_with(cx, |w, _| {
@@ -2108,6 +2158,7 @@ mod tests {
                     .is_some_and(|r| r.setup == Some(wai_settings::SetupState::Skipped))
             })
         });
+        assert!(!workspace.read_with(cx, |w, cx| w.card_waits(cx)));
         let wt = root.join(".worktrees/stop-card");
         assert!(wt.exists() && !wt.join("ready").exists());
         assert!(!card_shown(cx));
@@ -2115,19 +2166,20 @@ mod tests {
         leave(&workspace, cx);
     }
 
+    /// Nothing typed can go out yet: the box's one button is Stop.
     #[gpui_kit::test]
-    fn pending_chat_send_is_off_while_starting(cx: &mut TestAppContext) {
+    fn pending_chat_only_stops_while_starting(cx: &mut TestAppContext) {
         cx.executor().allow_parking(); // the fake agent is a real process
         let tmp = tempfile::tempdir().unwrap();
         let (settings, gate) = gated("", tmp.path());
         let (workspace, cx) = open(cx, settings);
         send_text(&workspace, cx);
         cx.simulate_input("more");
-        let disabled = cx.update(|window, cx| {
+        let buttons = cx.update(|window, cx| {
             window.render_frame(cx);
-            window.find("send").disabled()
+            ["send", "stop"].map(|id| window.try_find(id).is_some())
         });
-        assert_eq!(disabled, Some(true));
+        assert_eq!(buttons, [false, true]);
         std::fs::write(&gate, "").unwrap();
         one_session(&workspace, cx);
     }

@@ -226,7 +226,7 @@ impl FileEditor {
         if let Ok(now) = wai_settings::try_canonical(&self.path)
             && Some(&now) != self.real.as_ref()
         {
-            let notice = "File was replaced by a link — reopen it to edit";
+            let notice = "A link replaced this file. Reopen it to edit.";
             window.push_notification(campo::toast::fail(notice, cx), cx);
             return false;
         }
@@ -364,12 +364,14 @@ fn language_name(path: &Path) -> &'static str {
 
 /// A strip under the tabs: the notice of a tab. `warn` is the yellow one (the file changed on
 /// disk); the others are a neutral fill.
+/// What does not fit at its right goes under the words.
 fn banner(warn: bool, cx: &App) -> Div {
     let (fill, text) = match warn {
-        true => (aurora::ambar(cx).opacity(0.16), aurora::ambar_text(cx)),
+        true => (aurora::ambar_fill(cx), aurora::ambar_text(cx)),
         false => (aurora::vidro(cx), aurora::tinta(cx)),
     };
     h_flex()
+        .flex_wrap()
         .mx_3()
         .mb_2()
         .px_3()
@@ -387,7 +389,7 @@ impl FileEditor {
     /// the right.
     fn crumbs(&self, cx: &App) -> impl IntoElement + use<> {
         let name = |c: std::path::Component| c.as_os_str().to_string_lossy().into_owned();
-        let names: Vec<String> = match self.path.strip_prefix(&self.root) {
+        let mut names: Vec<String> = match self.path.strip_prefix(&self.root) {
             Ok(shown) => shown.components().map(name).collect(),
             Err(_) => {
                 let tail = self.path.components().rev().take(4).map(name);
@@ -395,25 +397,28 @@ impl FileEditor {
             }
         };
         let muted = aurora::nevoa(cx);
-        let last = names.len().saturating_sub(1);
-        let mut trail = h_flex().min_w_0().gap_1().overflow_hidden();
-        for (ix, name) in names.into_iter().enumerate() {
-            if ix > 0 {
-                trail = trail.child(
-                    Icon::new(IconName::ChevronRight)
-                        .with_size(px(10.))
-                        .text_color(aurora::nevoa_2(cx)),
-                );
-            }
-            trail = trail.child(match ix == last {
-                true => div()
-                    .flex_none()
+        let file = names.pop().unwrap_or_default();
+        let folders: String = names.iter().map(|n| format!("{n} \u{203a} ")).collect();
+        // The file's name keeps its width and the folders give way.
+        let trail = h_flex()
+            .min_w_0()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_ellipsis_start()
+                    .child(folders),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "editor-crumbs-file".into())
+                    .flex_shrink_0()
+                    .max_w_full()
+                    .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(aurora::tinta(cx))
-                    .child(name),
-                false => div().flex_none().child(name),
-            });
-        }
+                    .child(file),
+            );
         let at = self.editor.read(cx).cursor_position();
         h_flex()
             .debug_selector(|| "editor-crumbs".into())
@@ -470,55 +475,72 @@ impl Render for FileEditor {
                         "was edited outside wai. Reload or keep your version before saving.",
                     ),
                 };
+                let words = StyledText::new(format!("{head} {name} {rest}")).with_highlights([(
+                    0..head.len(),
+                    HighlightStyle {
+                        font_weight: Some(FontWeight::SEMIBOLD),
+                        ..Default::default()
+                    },
+                )]);
                 el.child(
                     banner(true, cx)
                         .debug_selector(|| "disk-banner".into())
                         .child(
-                            Icon::new(Lucide::FileExclamationPoint)
-                                .with_size(px(16.))
-                                .flex_none()
-                                .text_color(aurora::ambar_text(cx)),
+                            h_flex()
+                                .debug_selector(|| "disk-banner-words".into())
+                                .flex_1()
+                                .min_w(px(180.))
+                                .gap_2()
+                                .child(
+                                    Icon::new(Lucide::FileExclamationPoint)
+                                        .with_size(px(16.))
+                                        .flex_none()
+                                        .text_color(aurora::ambar_text(cx)),
+                                )
+                                // Wraps, never clips: the sentence is the whole notice.
+                                .child(div().flex_1().min_w_0().child(words)),
                         )
                         .child(
-                            // Wraps, never clips: the sentence is the whole notice.
-                            div().flex_1().min_w_0().child(
-                                StyledText::new(format!("{head} {name} {rest}")).with_highlights([
-                                    (
-                                        0..head.len(),
-                                        HighlightStyle {
-                                            font_weight: Some(FontWeight::SEMIBOLD),
-                                            ..Default::default()
-                                        },
-                                    ),
-                                ]),
-                            ),
-                        )
-                        .when(!gone, |el| {
-                            el.child(div().debug_selector(|| "reload".into()).child(
-                                campo::button(Button::new("reload").label("Reload"), cx).on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.reload(true, window, cx)
-                                    }),
-                                ),
-                            ))
-                        })
-                        .child(
-                            campo::button(Button::new("banner-close").label("Close"), cx)
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseRequest))),
-                        )
-                        .when(self.dirty, |el| {
-                            el.child(
-                                div().debug_selector(|| "keep-mine".into()).child(
-                                    campo::primary(Button::new("keep-mine").label("Keep Mine"), cx)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            // What is on disk now is what the next Save replaces.
-                                            this.stamp = file::stamp(&this.path);
-                                            this.disk_changed = false;
-                                            cx.notify();
-                                        })),
-                                ),
-                            )
-                        }),
+                            h_flex()
+                                .ml_auto()
+                                .gap_2()
+                                .when(!gone, |el| {
+                                    el.child(
+                                        div().debug_selector(|| "reload".into()).child(
+                                            campo::button(
+                                                Button::new("reload").label("Reload"),
+                                                cx,
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, window, cx| {
+                                                    this.reload(true, window, cx)
+                                                }),
+                                            ),
+                                        ),
+                                    )
+                                })
+                                .child(
+                                    campo::button(
+                                        Button::new("banner-close").label("Close file"),
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseRequest))),
+                                )
+                                .when(self.dirty, |el| {
+                                    let keep = Button::new("keep-mine").label("Keep mine");
+                                    el.child(div().debug_selector(|| "keep-mine".into()).child(
+                                        campo::primary(keep, cx).on_click(cx.listener(
+                                            |this, _, _, cx| {
+                                                // What is on disk now is what the next Save
+                                                // replaces.
+                                                this.stamp = file::stamp(&this.path);
+                                                this.disk_changed = false;
+                                                cx.notify();
+                                            },
+                                        )),
+                                    ))
+                                }),
+                        ),
                 )
             })
             .child(

@@ -149,6 +149,11 @@ impl Account {
         self.notice.as_ref()
     }
 
+    /// Who is signed in.
+    pub(crate) fn login(&self) -> Option<&str> {
+        self.stored.as_ref().map(|stored| stored.login.as_str())
+    }
+
     /// What Settings > Account shows.
     pub fn view(&self) -> AccountView {
         account_view(self.machine.state(), self.report.as_ref(), &local_time)

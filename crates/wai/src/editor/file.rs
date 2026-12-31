@@ -75,11 +75,11 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
 /// The notice for a Save refused over a change on disk; a clean tab has no Keep mine.
 pub fn changed_notice(name: &str, dirty: bool) -> String {
     let ask = if dirty {
-        "Reload or Keep mine"
+        "Choose Reload or Keep mine"
     } else {
-        "Reload"
+        "Reload it"
     };
-    format!("Changed on disk: {name} — {ask} before saving")
+    format!("{name} changed on disk. {ask} before saving.")
 }
 
 pub struct Loaded {
@@ -219,9 +219,9 @@ mod tests {
         let dirty = super::changed_notice("a.rs", true);
         assert_eq!(
             dirty,
-            "Changed on disk: a.rs — Reload or Keep mine before saving"
+            "a.rs changed on disk. Choose Reload or Keep mine before saving."
         );
         let clean = super::changed_notice("a.rs", false);
-        assert_eq!(clean, "Changed on disk: a.rs — Reload before saving");
+        assert_eq!(clean, "a.rs changed on disk. Reload it before saving.");
     }
 }

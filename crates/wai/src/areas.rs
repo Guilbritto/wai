@@ -6,6 +6,7 @@ use wai_settings::WorkArea;
 
 use crate::campo;
 use crate::chat::ChatSession;
+use crate::tools::{Form, Tool};
 use crate::workspace::{MAX_PANES, Pane, Workspace};
 
 /// `area` as the panes now show it: its sessions on screen (`shown`, the panes' session ids
@@ -120,6 +121,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.enter_project(cx);
         let pane = self.lay_out_area(ix, focus, cx);
         self.focus_pane(pane, window, cx);
         self.follow_session(window, cx);
@@ -130,6 +132,7 @@ impl Workspace {
     /// see `replace_panes`); the shown area, if any, hides as its panes left it. Focuses it and
     /// follows its session.
     pub(crate) fn show_alone(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+        self.enter_project(cx);
         self.hide_area(cx);
         self.replace_panes(vec![pane], cx);
         self.focus_pane(0, window, cx);
@@ -138,7 +141,7 @@ impl Workspace {
     }
 
     /// Hides the shown area, storing it as `area_now` gives it.
-    fn hide_area(&mut self, cx: &App) {
+    pub(crate) fn hide_area(&mut self, cx: &App) {
         if let Some(ix) = self.shown_area {
             self.work_areas[ix] = self.area_now(ix, cx);
             self.shown_area = None;
@@ -201,25 +204,37 @@ impl Workspace {
             panes.push(self.panes.swap_remove(editor));
         }
         self.panes = panes;
-        self.with_pages();
+        self.with_pages(cx);
         self.focused_pane = 0;
         cx.notify();
     }
 
-    /// Each session on screen with a page the user did not hide (`browser_hidden`) shows it in a
-    /// pane at its right, as the agent's first use does, or, without the room or the width
-    /// (`browser_fits`), in a tab of its own pane (`stacked`).
-    fn with_pages(&mut self) {
+    /// Each session on screen with a page the user did not hide (`browser_hidden`) and no pane
+    /// shows yet shows it in a pane at its right, as the agent's first use does, or, without the
+    /// room or the width (`browser_fits`), in a tab of its own pane (`stacked`). The focus stays
+    /// on its pane. Where the user has pages over the chat, the tools' panel has them.
+    pub(crate) fn with_pages(&mut self, cx: &App) {
+        if self.form_of(Tool::Browser, cx) == Form::Over {
+            return;
+        }
         let mut ix = 0;
         while ix < self.panes.len() {
             let id = self.panes[ix].session().map(|s| s.entity_id());
+            let shows = |b: &Entity<_>| {
+                self.panes
+                    .iter()
+                    .any(|p| matches!(p, Pane::Browser(p) if p == b))
+            };
             if let Some(id) = id
-                && let Some(browser) = self.browsers.get(&id).cloned()
+                && let Some(browser) = self.browsers.get(&id).filter(|b| !shows(b)).cloned()
                 && !self.stacked.contains_key(&id)
                 && !self.browser_hidden.contains(&id)
             {
                 if self.panes.len() < MAX_PANES && self.browser_fits(ix) {
                     self.panes.insert(ix + 1, Pane::Browser(browser));
+                    if self.focused_pane > ix {
+                        self.focused_pane += 1;
+                    }
                     ix += 1;
                 } else {
                     self.stacked.insert(id, false);

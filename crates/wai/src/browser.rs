@@ -11,10 +11,11 @@ use wai_browser::{BrowserEvent, BrowserView, Browsers, JsDialog, JsDialogKind};
 
 use wai_agent::McpServer;
 
+use crate::appearance::fonts;
 use crate::aurora;
 use crate::chat::ChatSession;
 #[cfg(browser)]
-use crate::{appearance::colors::Palette, appearance::fonts, campo, motion};
+use crate::{appearance::colors::Palette, campo, motion};
 
 /// Whether this build has the browser: ⌘⇧B is bound only then.
 pub(crate) const BUILT: bool = cfg!(browser);
@@ -170,11 +171,11 @@ fn strip(agent: &str, state: AgentState) -> Option<(String, String)> {
         AgentState::Away => None,
         AgentState::Driving => Some((
             format!("{agent} is controlling this page"),
-            "Take Control".into(),
+            "Take control".into(),
         )),
         AgentState::Waiting => Some((
             format!("You have control. {agent} is waiting"),
-            format!("Give Back to {agent}"),
+            format!("Give back to {agent}"),
         )),
     }
 }
@@ -217,6 +218,8 @@ pub(crate) struct BrowserPane {
     nav: (bool, bool, bool),
     /// The page's address; `None` while blank.
     url: Option<String>,
+    /// The page's title, or its address when it has none.
+    title: String,
     /// The page's open JavaScript dialog, drawn over it: only this page waits, as in Chrome.
     #[cfg(browser)]
     dialog: Option<JsDialog>,
@@ -282,6 +285,7 @@ impl BrowserPane {
             blank: true,
             nav: (false, false, false),
             url: None,
+            title: String::new(),
             #[cfg(browser)]
             dialog: None,
             #[cfg(browser)]
@@ -316,6 +320,10 @@ impl BrowserPane {
                     forward,
                 } => {
                     this.nav = (*loading, *back, *forward);
+                    cx.notify();
+                }
+                BrowserEvent::Title(title) => {
+                    this.title = title.clone();
                     cx.notify();
                 }
                 BrowserEvent::Dialog(dialog) => this.on_dialog(dialog.clone(), window, cx),
@@ -544,6 +552,13 @@ impl BrowserPane {
         }
     }
 
+    /// The page as one that could not open, for `why`.
+    #[cfg(test)]
+    pub(crate) fn fail_for_test(&mut self, why: &str, cx: &mut Context<Self>) {
+        self.page = Page::Unavailable(why.to_string().into());
+        cx.notify();
+    }
+
     pub(crate) fn unavailable(&self) -> Option<&SharedString> {
         match &self.page {
             Page::Unavailable(why) => Some(why),
@@ -551,6 +566,73 @@ impl BrowserPane {
             Page::Live(_) => None,
         }
     }
+
+    /// The page for looking only: its last picture, as wide as the box and cut at the bottom,
+    /// under its title and its address. Drawn there, the pane itself would give the page the
+    /// box's size and take the pointer and the keys; this leaves the page and the focus as they
+    /// are.
+    pub(crate) fn still(&self, cx: &App) -> AnyElement {
+        let picture = match &self.page {
+            #[cfg(browser)]
+            Page::Live(view) => (view.read(cx).still(px(campo::RADIUS), cx.theme().border))
+                .filter(|_| self.url.is_some())
+                .map(|picture| div().flex_1().min_h_0().child(picture))
+                .unwrap_or_else(|| note("This page has not loaded yet".into(), cx)),
+            Page::Unavailable(why) => note(why.clone(), cx),
+        };
+        let line = |text: &str, size, color| {
+            div()
+                .truncate()
+                .text_size(fonts::ui(cx, size))
+                .text_color(color)
+                .child(text.to_string())
+        };
+        let url = self.url.as_deref();
+        let title = url.and_then(|url| title_beside(&self.title, url));
+        v_flex()
+            .size_full()
+            .p(px(12.))
+            .text_size(fonts::ui(cx, 13.))
+            .children(title.map(|title| {
+                line(title, 13., aurora::tinta_2(cx)).debug_selector(|| "still-title".into())
+            }))
+            .children(url.map(|url| {
+                line(url, 12., aurora::nevoa(cx))
+                    .mb(px(8.))
+                    .debug_selector(|| "still-address".into())
+            }))
+            .child(picture)
+            .into_any_element()
+    }
+}
+
+/// What stands where a page would be.
+fn note(text: SharedString, cx: &App) -> Div {
+    div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(24.))
+        .text_color(cx.theme().muted_foreground)
+        // It wraps: an error can hold a path wider than the pane.
+        .child(
+            div()
+                .debug_selector(|| "page-note".into())
+                .min_w_0()
+                .text_center()
+                .child(text),
+        )
+}
+
+/// The title to show over the address `url`, unless it only repeats it.
+fn title_beside<'a>(title: &'a str, url: &str) -> Option<&'a str> {
+    let bare = |s: &str| {
+        s.trim_start_matches("http://")
+            .trim_end_matches('/')
+            .to_string()
+    };
+    (!title.is_empty() && bare(title) != bare(url)).then_some(title)
 }
 
 impl Render for BrowserPane {
@@ -586,7 +668,7 @@ impl Render for BrowserPane {
                 button(
                     "browser-external",
                     Lucide::ExternalLink,
-                    "Open in System Browser",
+                    "Open in system browser",
                     self.url.is_some(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -611,13 +693,9 @@ impl Render for BrowserPane {
                         aurora::brasa_text(cx),
                         Lucide::Hand,
                     ),
-                    false => (
-                        aurora::boreal(cx).opacity(0.12),
-                        aurora::boreal(cx),
-                        Lucide::Bot,
-                    ),
+                    false => (aurora::ceu(cx).opacity(0.12), aurora::ceu(cx), Lucide::Bot),
                 };
-                let button = Button::new("browser-control").xsmall().label(label);
+                let button = Button::new("browser-control").label(label);
                 h_flex()
                     .flex_none()
                     .gap(px(6.))
@@ -634,8 +712,8 @@ impl Render for BrowserPane {
                     .child(div().flex_1().min_w_0().truncate().child(text))
                     .child(
                         match user {
-                            true => button.primary(),
-                            false => button.outline(),
+                            true => campo::primary(button, cx),
+                            false => campo::button(button, cx),
                         }
                         .on_click(cx.listener(
                             move |this, _, window, cx| this.take_control(!user, window, cx),
@@ -645,15 +723,14 @@ impl Render for BrowserPane {
         let page = match &self.page {
             #[cfg(browser)]
             Page::Live(view) => {
-                let accent = aurora::boreal(cx);
+                let accent = aurora::ceu(cx);
                 let frame = div().absolute().inset_0().rounded(px(8.));
                 let frame = match self.agent == AgentState::Driving {
                     true => frame.border_2().border_color(accent.opacity(0.55)),
                     false => frame.border_1().border_color(cx.theme().border),
                 };
-                let marks = (self.agent_marks()).map(|(_, ring)| {
-                    agent_overlay(&self.mouse, ring, display_name(&agent), accent, cx)
-                });
+                let marks = (self.agent_marks())
+                    .map(|(_, ring)| agent_overlay(&self.mouse, ring, display_name(&agent), cx));
                 div()
                     .flex_1()
                     .min_h_0()
@@ -671,13 +748,7 @@ impl Render for BrowserPane {
                             .children(self.dialog.as_ref().map(|d| self.dialog_card(d, cx))),
                     )
             }
-            Page::Unavailable(why) => div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(cx.theme().muted_foreground)
-                .child(why.clone()),
+            Page::Unavailable(why) => note(why.clone(), cx),
         };
         #[cfg(browser)]
         let devtools = self.devtools.clone().map(|view| {
@@ -717,7 +788,7 @@ impl BrowserPane {
         let ok = campo::primary(Button::new("page-dialog-ok").label(ok), cx)
             .on_click(cx.listener(|this, _, window, cx| this.answer_dialog(true, window, cx)));
         let cancel = (dialog.kind != JsDialogKind::Alert).then(|| {
-            campo::flat(Button::new("page-dialog-cancel").label("Cancel"), cx)
+            campo::button(Button::new("page-dialog-cancel").label("Cancel"), cx)
                 .on_click(cx.listener(|this, _, window, cx| this.answer_dialog(false, window, cx)))
         });
         let card = v_flex()
@@ -736,9 +807,9 @@ impl BrowserPane {
             .p(px(20.))
             .rounded(px(16.))
             .shadow_lg()
-            .bg(cx.theme().tokens.background)
+            .bg(p.noite_2)
             .border_1()
-            .border_color(cx.theme().border)
+            .border_color(p.borda)
             .child(campo::alert_tile(Lucide::Globe, cx))
             .child(
                 div()
@@ -771,7 +842,7 @@ impl BrowserPane {
                         [Some(ok), cancel]
                             .into_iter()
                             .flatten()
-                            .map(|b| b.w_full().h(px(32.))),
+                            .map(|b| b.w_full().h(px(32.)).border_0()),
                     ),
             );
         div()
@@ -790,32 +861,40 @@ impl BrowserPane {
 #[cfg(browser)]
 const GLIDE: std::time::Duration = std::time::Duration::from_millis(320);
 
-/// The ring around what the agent pressed, and its named cursor gliding to `mouse.at`.
+/// The ring around what the agent pressed, and its named cursor gliding to `mouse.at`: `boreal`
+/// with an `on_boreal` edge, so both show on a page of any colour.
 #[cfg(browser)]
 fn agent_overlay(
     mouse: &Mouse,
     ring: Option<Bounds<Pixels>>,
     name: String,
-    accent: Hsla,
     cx: &Context<BrowserPane>,
 ) -> Vec<AnyElement> {
+    let (accent, edge) = (aurora::boreal(cx), aurora::on_boreal(cx));
     let ring = ring.map(|r| {
         div()
             .absolute()
-            .left(r.origin.x - px(4.))
-            .top(r.origin.y - px(4.))
-            .w(r.size.width + px(8.))
-            .h(r.size.height + px(8.))
-            .rounded(px(11.))
-            .border_2()
-            .border_color(accent)
+            .left(r.origin.x - px(5.))
+            .top(r.origin.y - px(5.))
+            .w(r.size.width + px(10.))
+            .h(r.size.height + px(10.))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(edge)
             .shadow(vec![BoxShadow {
                 color: accent.opacity(0.22),
                 offset: point(px(0.), px(0.)),
                 blur_radius: px(0.),
-                spread_radius: px(4.),
+                spread_radius: px(3.),
                 inset: false,
             }])
+            .child(
+                div()
+                    .size_full()
+                    .rounded(px(11.))
+                    .border_2()
+                    .border_color(accent),
+            )
             .into_any_element()
     });
     let (from, to) = (mouse.from, mouse.at.unwrap_or_default());
@@ -831,7 +910,7 @@ fn agent_overlay(
         .child(
             canvas(
                 |_, _, _| (),
-                move |b, _, window, _| paint_arrow(b, accent, window),
+                move |b, _, window, _| paint_arrow(b, accent, edge, window),
             )
             .size(px(18.))
             .flex_none(),
@@ -843,8 +922,8 @@ fn agent_overlay(
                 .py(px(1.))
                 .rounded(px(6.))
                 .bg(accent)
-                .text_color(white())
-                .text_size(fonts::ui(cx, 10.))
+                .text_color(edge)
+                .text_size(fonts::ui(cx, 11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()
                 .child(name),
@@ -865,9 +944,9 @@ fn agent_overlay(
     ring.into_iter().chain([cursor]).collect()
 }
 
-/// Lucide's mouse-pointer-2 filling `bounds`: accent inside, a white edge, as in the mockup.
+/// Lucide's mouse-pointer-2 filling `bounds`: `accent` inside, an `edge` line around it.
 #[cfg(browser)]
-fn paint_arrow(bounds: Bounds<Pixels>, accent: Hsla, window: &mut Window) {
+fn paint_arrow(bounds: Bounds<Pixels>, accent: Hsla, edge: Hsla, window: &mut Window) {
     const OUTLINE: [(f32, f32); 8] = [
         (4.04, 4.69),
         (4.69, 4.04),
@@ -882,7 +961,7 @@ fn paint_arrow(bounds: Bounds<Pixels>, accent: Hsla, window: &mut Window) {
     let at = |(x, y): (f32, f32)| bounds.origin + point(scale * x, scale * y);
     for (mut path, color) in [
         (PathBuilder::fill(), accent),
-        (PathBuilder::stroke(px(1.1)), white()),
+        (PathBuilder::stroke(px(1.1)), edge),
     ] {
         path.move_to(at(OUTLINE[0]));
         for p in &OUTLINE[1..] {
@@ -897,13 +976,17 @@ fn paint_arrow(bounds: Bounds<Pixels>, accent: Hsla, window: &mut Window) {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::component::v_flex;
     use gpui_kit::{
-        AppContext as _, Bounds, Entity, TestAppContext, VisualTestContext, WeakEntity, point, px,
-        size,
+        AppContext as _, Bounds, Context, Entity, Focusable as _, InteractiveElement as _,
+        IntoElement, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext,
+        VisualTestContext, WeakEntity, Window, div, point, px, size,
     };
     use wai_settings::Settings;
 
-    use super::{AgentMouse, AgentState, BrowserPane, devtools_url, normalize_url, strip};
+    use super::{
+        AgentMouse, AgentState, BrowserPane, devtools_url, normalize_url, strip, title_beside,
+    };
     use crate::app;
 
     #[test]
@@ -919,10 +1002,10 @@ mod tests {
         assert_eq!(strip("claude", AgentState::Away), None);
         let driving = strip("claude", AgentState::Driving).unwrap();
         assert_eq!(driving.0, "Claude is controlling this page");
-        assert_eq!(driving.1, "Take Control");
+        assert_eq!(driving.1, "Take control");
         let waiting = strip("codex", AgentState::Waiting).unwrap();
         assert_eq!(waiting.0, "You have control. Codex is waiting");
-        assert_eq!(waiting.1, "Give Back to Codex");
+        assert_eq!(waiting.1, "Give back to Codex");
         assert_eq!(
             strip("", AgentState::Driving).unwrap().0,
             "The agent is controlling this page"
@@ -1076,6 +1159,79 @@ mod tests {
             p.agent = AgentState::Driving;
         });
         assert_eq!(pane.read_with(cx, |p, _| p.agent_marks()), None);
+    }
+
+    /// What a peek draws: the still in a box 400 px wide, here with the pane itself above it.
+    struct Peek(Entity<BrowserPane>);
+
+    impl Render for Peek {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let still = self.0.read(cx).still(cx);
+            v_flex()
+                .child(div().h(px(200.)).child(self.0.clone()))
+                .child(
+                    div()
+                        .debug_selector(|| "peek".into())
+                        .w(px(400.))
+                        .h(px(240.))
+                        .child(still),
+                )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_still_names_the_page_and_leaves_the_focus(cx: &mut TestAppContext) {
+        cx.update(|cx| app::init(&Settings::default(), cx));
+        let (window, peek) = cx
+            .update(|cx| {
+                gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                    let pane = cx.new(|cx| BrowserPane::new(WeakEntity::new_invalid(), window, cx));
+                    cx.new(|_| Peek(pane))
+                })
+            })
+            .expect("open window");
+        let cx = &mut VisualTestContext::from_window(window, cx);
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("still-title"), None, "a blank page");
+        assert_eq!(cx.debug_bounds("still-address"), None, "a blank page");
+
+        let pane = peek.read_with(cx, |p, _| p.0.clone());
+        cx.update(|window, cx| {
+            pane.update(cx, |p, cx| {
+                p.focus(window, cx);
+                p.title = "Checkout ".repeat(20);
+                p.on_address("https://shop.test/checkout", window, cx);
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        let box_ = cx.debug_bounds("peek").unwrap();
+        let title = cx.debug_bounds("still-title").expect("the title");
+        let address = cx.debug_bounds("still-address").expect("the address");
+        assert!(title.bottom() <= address.top());
+        for line in [title, address] {
+            // Cut where the picture ends.
+            assert_eq!(line.left(), box_.left() + px(12.));
+            assert_eq!(line.right(), box_.right() - px(12.));
+        }
+
+        cx.simulate_click(box_.center(), Modifiers::none());
+        cx.simulate_click(title.center(), Modifiers::none());
+        let address = pane.read_with(cx, |p, cx| p.address.read(cx).focus_handle(cx));
+        cx.update(|window, _| assert!(address.is_focused(window)));
+    }
+
+    #[test]
+    fn a_title_that_repeats_the_address_is_left_out() {
+        for (title, url, shown) in [
+            ("Checkout", "https://shop.test/checkout", true),
+            ("https://shop.test/a", "https://shop.test/a", false),
+            // Chromium leaves `http` and the last bar out of the title it makes up.
+            ("localhost:3000", "http://localhost:3000/", false),
+            ("", "https://shop.test/", false),
+        ] {
+            assert_eq!(title_beside(title, url).is_some(), shown, "{title}");
+        }
     }
 
     #[cfg(browser)]

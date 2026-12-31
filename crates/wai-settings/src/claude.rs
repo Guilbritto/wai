@@ -426,7 +426,7 @@ fn scan(root: &Path, home: &Path, marketplace: &str, name: &str) -> Scan {
         .filter(|(n, ..)| *n > 0)
         .map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many }))
         .collect::<Vec<_>>()
-        .join(" · ");
+        .join(", ");
     if summary.is_empty() {
         let description = m["description"]
             .as_str()
@@ -777,7 +777,7 @@ fn fill_entries(
                 .iter()
                 .map(|e| e.0.as_str())
                 .collect::<Vec<_>>()
-                .join(" · "),
+                .join(", "),
             read_only: true,
         });
     }
@@ -1436,7 +1436,7 @@ l: https://l.test (SSE) - ⊘ Disabled for this project (re-enable via /mcp)\n";
         let d = read_claude(&home, &project);
         assert_eq!(
             d.plugins[0].summary,
-            "2 skills · 2 agents · 1 command · 3 hooks · 1 MCP server"
+            "2 skills, 2 agents, 1 command, 3 hooks, 1 MCP server"
         );
         assert_eq!(d.plugins[1].summary, "1 MCP server");
         assert_eq!(d.plugins[2].summary, "1 language server");
@@ -1559,7 +1559,7 @@ l: https://l.test (SSE) - ⊘ Disabled for this project (re-enable via /mcp)\n";
         let d = read_claude(&home, &project);
         let n = d.skills.iter().filter(|e| e.group == "alpha").count();
         assert_eq!(n, 2);
-        assert!(d.plugins[0].summary.starts_with("2 skills · "));
+        assert!(d.plugins[0].summary.starts_with("2 skills, "));
         assert!(d.plugins[0].summary.contains("3 hooks"));
         assert_eq!(
             d.hooks.iter().filter(|e| e.name == "alpha").count(),
@@ -1583,7 +1583,7 @@ l: https://l.test (SSE) - ⊘ Disabled for this project (re-enable via /mcp)\n";
         );
         assert_eq!(
             read_claude(&home, &project).plugins[0].summary,
-            "3 skills · 1 agent · 1 command · 3 hooks · 2 MCP servers"
+            "3 skills, 1 agent, 1 command, 3 hooks, 2 MCP servers"
         );
     }
 
@@ -1622,7 +1622,7 @@ l: https://l.test (SSE) - ⊘ Disabled for this project (re-enable via /mcp)\n";
         );
         let d = read_claude(&home, &project);
         assert!(d.mcp.iter().all(|s| !s.name.starts_with("plugin:delta:")));
-        assert_eq!(d.plugins[2].summary, "1 MCP server · 1 language server");
+        assert_eq!(d.plugins[2].summary, "1 MCP server, 1 language server");
     }
 
     #[test]
@@ -1840,7 +1840,7 @@ l: https://l.test (SSE) - ⊘ Disabled for this project (re-enable via /mcp)\n";
         let plugins = group(&d.hooks, "From plugins");
         assert_eq!(plugins.len(), 1);
         assert_eq!(plugins[0].name, "alpha");
-        assert_eq!(plugins[0].summary, "SessionStart · Stop");
+        assert_eq!(plugins[0].summary, "SessionStart, Stop");
         assert!(plugins[0].path.ends_with("alpha/1.2.0/hooks/hooks.json"));
         assert!(plugins[0].read_only);
         assert!(!format!("{d:?}").contains("s3cr3t"));

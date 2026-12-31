@@ -22,15 +22,31 @@ pub struct GridSize {
     pub rows: u16,
 }
 
+/// What a run's colour means; the view paints it from the theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rgb(pub u8, pub u8, pub u8);
+pub enum CellColor {
+    /// The default text colour.
+    Text,
+    /// The default background: the terminal's own ground.
+    Ground,
+    /// An ANSI colour: 0 to 7 from black to white, 8 to 15 their bright forms.
+    Ansi(u8),
+    /// The exact colour a program asked for: truecolor, or the 256-colour cube and greys.
+    Rgb(u8, u8, u8),
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellRun {
     pub text: String,
-    pub fg: Rgb,
-    pub bg: Rgb,
+    pub fg: CellColor,
+    pub bg: CellColor,
+    /// `fg` and `bg` show swapped: reverse video or the selection (one over the other cancels).
+    pub inverse: bool,
+    /// In the selection, which `inverse` counts already.
+    pub selected: bool,
     pub bold: bool,
+    /// Fainter than its colour (SGR 2).
+    pub dim: bool,
     pub italic: bool,
     pub underline: bool,
 }
@@ -94,58 +110,32 @@ pub struct TerminalModel {
     child: Mutex<Box<dyn Child + Send + Sync>>,
 }
 
-/// Default text and background colours; a run with `DEFAULT_BG` has no background of its own.
-pub const DEFAULT_FG: Rgb = Rgb(0xee, 0xee, 0xef);
-pub const DEFAULT_BG: Rgb = Rgb(0x1e, 0x1e, 0x1f);
 /// Lines kept above the screen.
 const SCROLLBACK: usize = 10_000;
 
-const ANSI16: [Rgb; 16] = [
-    Rgb(0x1b, 0x21, 0x47),
-    Rgb(0xff, 0x6b, 0x8b),
-    Rgb(0x46, 0xe3, 0x9a),
-    Rgb(0xff, 0xc1, 0x5a),
-    Rgb(0x5b, 0xb8, 0xff),
-    Rgb(0xff, 0x6e, 0xc7),
-    Rgb(0x36, 0xe2, 0xc0),
-    Rgb(0xc4, 0xcb, 0xeb),
-    Rgb(0x62, 0x6c, 0x98),
-    Rgb(0xff, 0x8f, 0xa6),
-    Rgb(0x7a, 0xf0, 0xb8),
-    Rgb(0xff, 0xd3, 0x8a),
-    Rgb(0x8f, 0xd0, 0xff),
-    Rgb(0xff, 0x9a, 0xd9),
-    Rgb(0x7f, 0xf0, 0xd8),
-    Rgb(0xec, 0xef, 0xfe),
-];
-
-fn indexed(i: u8) -> Rgb {
+fn indexed(i: u8) -> CellColor {
     match i {
-        0..=15 => ANSI16[i as usize],
+        0..=15 => CellColor::Ansi(i),
         16..=231 => {
             let n = i - 16;
             let level = |v: u8| if v == 0 { 0 } else { 55 + 40 * v };
-            Rgb(level(n / 36), level(n / 6 % 6), level(n % 6))
+            CellColor::Rgb(level(n / 36), level(n / 6 % 6), level(n % 6))
         }
         232..=255 => {
             let v = 8 + 10 * (i - 232);
-            Rgb(v, v, v)
+            CellColor::Rgb(v, v, v)
         }
     }
 }
 
-fn resolve(color: Color, default: Rgb) -> Rgb {
+fn resolve(color: Color) -> CellColor {
     match color {
-        Color::Spec(c) => Rgb(c.r, c.g, c.b),
+        Color::Spec(c) => CellColor::Rgb(c.r, c.g, c.b),
         Color::Indexed(i) => indexed(i),
+        Color::Named(NamedColor::Background) => CellColor::Ground,
         Color::Named(n) => match n as usize {
-            i @ 0..=15 => ANSI16[i],
-            // Dim variants (261..) map to their normal color.
-            i @ 259..=266 => ANSI16[i - 259],
-            _ => match n {
-                NamedColor::Background => DEFAULT_BG,
-                _ => default,
-            },
+            i @ 0..=15 => CellColor::Ansi(i as u8),
+            _ => CellColor::Text,
         },
     }
 }
@@ -335,20 +325,22 @@ impl TerminalModel {
                 {
                     continue;
                 }
-                let (mut fg, mut bg) = (resolve(cell.fg, DEFAULT_FG), resolve(cell.bg, DEFAULT_BG));
+                let (fg, bg) = (resolve(cell.fg), resolve(cell.bg));
                 // Selected cells show inverted.
                 let selected = selection.is_some_and(|s| s.contains(Point::new(line, Column(c))));
-                if cell.flags.contains(Flags::INVERSE) != selected {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
+                let inverse = cell.flags.contains(Flags::INVERSE) != selected;
                 let bold = cell.flags.contains(Flags::BOLD);
+                let dim = cell.flags.contains(Flags::DIM);
                 let italic = cell.flags.contains(Flags::ITALIC);
                 let underline = cell.flags.intersects(Flags::ALL_UNDERLINES);
                 match runs.last_mut() {
                     Some(l)
                         if l.fg == fg
                             && l.bg == bg
+                            && l.inverse == inverse
+                            && l.selected == selected
                             && l.bold == bold
+                            && l.dim == dim
                             && l.italic == italic
                             && l.underline == underline =>
                     {
@@ -361,7 +353,10 @@ impl TerminalModel {
                             text,
                             fg,
                             bg,
+                            inverse,
+                            selected,
                             bold,
+                            dim,
                             italic,
                             underline,
                         });
@@ -593,7 +588,66 @@ mod tests {
             .unwrap();
         let i = row.iter().position(|c| c.text == "RR").unwrap();
         assert_ne!(row[i].fg, row[i + 1].fg);
-        assert_eq!(row[i].fg, ANSI16[1], "ANSI red");
+        assert_eq!(row[i].fg, CellColor::Ansi(1), "ANSI red");
         assert!(row[i + 1].text.starts_with("xx"));
+    }
+
+    #[test]
+    fn colors_keep_their_meaning() {
+        use CellColor::{Ansi, Ground, Rgb, Text};
+        for (color, want) in [
+            (Color::Named(NamedColor::Foreground), Text),
+            (Color::Named(NamedColor::Background), Ground),
+            (Color::Named(NamedColor::BrightWhite), Ansi(15)),
+            // The 256 colors: the 16, the cube, the greys.
+            (Color::Indexed(15), Ansi(15)),
+            (Color::Indexed(16), Rgb(0, 0, 0)),
+            (Color::Indexed(110), Rgb(0x87, 0xaf, 0xd7)),
+            (Color::Indexed(231), Rgb(0xff, 0xff, 0xff)),
+            (Color::Indexed(232), Rgb(0x08, 0x08, 0x08)),
+            (Color::Indexed(255), Rgb(0xee, 0xee, 0xee)),
+        ] {
+            assert_eq!(resolve(color), want, "{color:?}");
+        }
+    }
+
+    /// Reverse video, dim and the selection only mark a run: its colors stay what the program
+    /// asked for. An exact color is never taken for a default, whatever its value.
+    #[test]
+    fn inverse_and_selection_keep_the_colors() {
+        use CellColor::{Ansi, Ground, Rgb, Text};
+        let (m, rx, _d) = spawn();
+        m.write(b"printf 'pre\\033[7mINV\\033[0;2;31mDIM\\033[0;38;2;238;238;239;48;2;30;30;31mRGB\\033[0m'\r");
+        // The row with the three words, and how each shows.
+        let shown = |s: &GridSnapshot| {
+            s.rows.iter().enumerate().find_map(|(row, runs)| {
+                let [inv, dim, rgb] = ["INV", "DIM", "RGB"].map(|word| {
+                    let run = runs.iter().find(|r| r.text == word)?;
+                    assert_eq!(run.dim, word == "DIM");
+                    Some((run.fg, run.bg, run.inverse, run.selected))
+                });
+                Some((row as u16, [inv?, dim?, rgb?]))
+            })
+        };
+        let (row, plain) = shown(&wait_for(&m, &rx, |s| shown(s).is_some())).unwrap();
+        let (fg, bg) = (Rgb(0xee, 0xee, 0xef), Rgb(0x1e, 0x1e, 0x1f));
+        assert_eq!(
+            plain,
+            [
+                (Text, Ground, true, false),
+                (Ansi(1), Ground, false, false),
+                (fg, bg, false, false)
+            ]
+        );
+
+        // Selected text beside reverse video is a run of its own.
+        m.select(0, row, false);
+        m.select_to(2, row, true);
+        assert_eq!(shown(&m.snapshot()), Some((row, plain)));
+
+        m.select_to(79, row, true);
+        let (_, selected) = shown(&m.snapshot()).unwrap();
+        let inverted = plain.map(|(fg, bg, inverse, _)| (fg, bg, !inverse, true));
+        assert_eq!(selected, inverted);
     }
 }

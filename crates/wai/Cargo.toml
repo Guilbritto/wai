@@ -34,8 +34,8 @@ serde_json.workspace = true
 smol.workspace = true
 similar.workspace = true
 # Cargo.lock already holds it (gpui's, with these codecs); a pasted TIFF, BMP, ICO or PNM goes
-# out as a PNG.
-image = { version = "0.25.10", default-features = false, features = ["png", "tiff", "bmp", "ico", "pnm"] }
+# out as a PNG, and the faces are WebP.
+image = { version = "0.25.10", default-features = false, features = ["png", "tiff", "bmp", "ico", "pnm", "webp"] }
 # Cargo.lock already holds it (gpui's, with its default features); history rows' dates.
 chrono = "0.4.45"
 # Cargo.lock already holds it (gpui's); the approval dialog escapes format characters with it.

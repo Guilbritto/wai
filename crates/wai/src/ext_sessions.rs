@@ -1,5 +1,5 @@
 //! Session content for extensions (API 1.10): the transcript as JSON, pages of it for
-//! `sessions/read`. Pure functions; `workspace.rs` routes the calls and events to them.
+//! `sessions/read`. Pure functions; `workspace/sessions.rs` routes the calls and events to them.
 
 use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;

@@ -157,8 +157,20 @@ impl ChatItem {
         matches!(self, ChatItem::Tool(t) if t.subagent.is_some())
     }
 
-    /// A row drawn inside the agent turn's card: its text, its thinking and its tool calls.
-    pub fn in_card(&self) -> bool {
+    /// A line of the transcript's log: a step, an edit, or a card that was answered.
+    pub fn is_line(&self) -> bool {
+        matches!(
+            self,
+            ChatItem::Thought { .. }
+                | ChatItem::Tool(_)
+                | ChatItem::Permission { .. }
+                | ChatItem::Question { .. }
+                | ChatItem::ScriptAsk(_)
+        )
+    }
+
+    /// A row of the agent's turn: its text, its thinking and its tool calls.
+    pub fn of_agent(&self) -> bool {
         matches!(
             self,
             ChatItem::Agent { .. } | ChatItem::Thought { .. } | ChatItem::Tool(_)
@@ -188,11 +200,20 @@ pub fn doing(kind: &str, title: &str) -> String {
     format!("{doing} {}", what.trim()).trim_end().to_string() + "…"
 }
 
-/// `59s`, `1m 05s`.
+/// How long what is over took: `59s`, `1m 05s`.
 pub fn elapsed(secs: u64) -> String {
     match secs / 60 {
         0 => format!("{secs}s"),
         min => format!("{min}m {:02}s", secs % 60),
+    }
+}
+
+/// The time of what still runs: `0:46`, `12:08`, and `1:02:05` from an hour on.
+pub fn clock(secs: u64) -> String {
+    let (min, sec) = (secs / 60, secs % 60);
+    match min / 60 {
+        0 => format!("{min}:{sec:02}"),
+        hour => format!("{hour}:{:02}:{sec:02}", min % 60),
     }
 }
 
@@ -1052,12 +1073,8 @@ impl ChatModel {
     }
 
     /// The latest tool call still running, of the session's own (a subagent's card is one, as
-    /// the Agent call was); none when idle.
-    fn running_tool(&self) -> Option<&ToolItem> {
-        self.running_tool_where(|_| true)
-    }
-
-    fn running_tool_where(&self, keep: impl Fn(&ToolItem) -> bool) -> Option<&ToolItem> {
+    /// the Agent call was), that `keep` takes; none when idle.
+    fn running_tool(&self, keep: impl Fn(&ToolItem) -> bool) -> Option<&ToolItem> {
         if !matches!(self.state, TurnState::Working | TurnState::NeedsYou) {
             return None;
         }
@@ -1067,17 +1084,42 @@ impl ChatModel {
         })
     }
 
-    /// The title of the latest tool call still running; none when idle.
+    /// The title of the latest tool call still running; none when idle. A live subagent's card is
+    /// not one: the subagent has its own line.
     pub fn current_tool(&self) -> Option<&str> {
-        self.running_tool().map(|t| t.title.as_str())
+        let tool = self.running_tool(|t| t.kind != "subagent" || !self.subagent_is_live(&t.id));
+        tool.map(|t| t.title.as_str())
+    }
+
+    fn subagent_is_live(&self, id: &str) -> bool {
+        self.subagents.iter().any(|s| s.id == id && s.live())
+    }
+
+    /// Whether the call at row `ix` runs: it is not finished, and whoever made it, its own turn or
+    /// a subagent, still works. A subagent whose state is not known yet is starting.
+    pub fn is_live(&self, ix: usize) -> bool {
+        let tool = match self.items.get(ix) {
+            Some(ChatItem::Tool(tool)) if is_running(tool.status) => tool,
+            _ => return false,
+        };
+        let subagent = match tool.kind == "subagent" {
+            true => Some(&tool.id),
+            false => tool.subagent.as_ref(),
+        };
+        match subagent {
+            Some(id) => {
+                (self.subagents.iter()).any(|s| s.id == *id && (s.live() || s.ended.is_none()))
+            }
+            None => {
+                let mut later = self.items[ix..].iter();
+                self.in_turn && !later.any(|i| matches!(i, ChatItem::User { .. }))
+            }
+        }
     }
 
     /// The title of subagent `id`'s latest tool call still running, while it is live.
     pub fn subagent_tool(&self, id: &str) -> Option<&str> {
-        let live = self.subagents.iter().any(|s| {
-            s.id == id && matches!(s.state, SubagentState::Running | SubagentState::NeedsYou)
-        });
-        if !live {
+        if !self.subagent_is_live(id) {
             return None;
         }
         self.items.iter().rev().find_map(|item| match item {
@@ -1096,7 +1138,7 @@ impl ChatModel {
             _ => return None,
         }
         // A subagent's card is its row's, not the session's line.
-        let tool = self.running_tool_where(|t| t.kind != "subagent");
+        let tool = self.running_tool(|t| t.kind != "subagent");
         Some(tool.map_or("Thinking…".into(), |t| doing(&t.kind, &t.title)))
     }
 
@@ -1468,11 +1510,10 @@ mod tests {
     fn subagent_tools_stay_off_the_main_card() {
         let mut m = ChatModel::default();
         m.push_user("go");
-        m.apply(&subagent(
-            "c",
-            Some("Explore"),
-            Some(SubagentState::Running),
-        ));
+        m.apply(&subagent("c", Some("Explore"), None));
+        assert_eq!(m.current_tool(), Some("Explore"), "it has no line yet");
+        m.apply(&subagent("c", None, Some(SubagentState::Running)));
+        assert_eq!(m.current_tool(), None, "its line says it");
         m.apply(&call("1", "Own", ToolStatus::InProgress, None));
         m.apply(&call("2", "Sub", ToolStatus::InProgress, Some("c")));
         assert_eq!(m.current_tool(), Some("Own"));
@@ -1703,6 +1744,15 @@ mod tests {
             m.activity().as_deref(),
             Some("Thinking…"),
             "not \"general-purpose…\""
+        );
+    }
+
+    #[test]
+    fn a_running_clock_has_one_form() {
+        let at = [0, 46, 728, 3_599, 3_725, 36_000].map(clock);
+        assert_eq!(
+            at,
+            ["0:00", "0:46", "12:08", "59:59", "1:02:05", "10:00:00"]
         );
     }
 
@@ -2001,12 +2051,12 @@ mod tests {
         assert_eq!(m.state, TurnState::NeedsYou);
         assert!(matches!(&m.waiting[..], [ChatItem::ScriptAsk(a)] if a.answered.is_none()));
 
-        m.answer_script("Run Once");
+        m.answer_script("Run once");
         assert!(m.waiting.is_empty());
         assert_eq!(m.state, TurnState::Idle);
         assert!(matches!(
             m.items.last(),
-            Some(ChatItem::ScriptAsk(a)) if a.answered.as_deref() == Some("Run Once")
+            Some(ChatItem::ScriptAsk(a)) if a.answered.as_deref() == Some("Run once")
         ));
 
         // A permission card still waiting keeps the session on you; a running turn resumes.
@@ -2016,12 +2066,12 @@ mod tests {
         };
         m.on_permission(perm());
         m.ask_script(ask("make"));
-        m.answer_script("Don't Run");
+        m.answer_script("Don't run");
         assert_eq!(m.state, TurnState::NeedsYou);
         m.on_permission_answered(7, "Yes");
         assert_eq!(m.state, TurnState::Working);
         m.ask_script(ask("make"));
-        m.answer_script("Always Run This Command");
+        m.answer_script("Always run this command");
         assert_eq!(m.state, TurnState::Working);
     }
 

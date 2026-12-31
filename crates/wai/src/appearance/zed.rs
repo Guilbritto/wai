@@ -4,7 +4,8 @@ use serde_json::{Map, Value};
 
 /// gpui-kit `colors` key, then the Zed `style` keys it is read from (first one set wins).
 const COLORS: &[(&str, &[&str])] = &[
-    ("background", &["background", "editor.background"]),
+    // The content's sheet is Zed's editor; the frame around it, its panels.
+    ("background", &["editor.background", "background"]),
     ("foreground", &["text"]),
     ("border", &["border"]),
     ("input.border", &["border"]),
@@ -13,7 +14,7 @@ const COLORS: &[(&str, &[&str])] = &[
     ("accent.background", &["element.hover"]),
     ("accent.foreground", &["text"]),
     ("primary.background", &["text.accent"]),
-    ("primary.foreground", &["background", "editor.background"]),
+    ("primary.foreground", &["editor.background", "background"]),
     ("secondary.background", &["element.background"]),
     ("secondary.foreground", &["text"]),
     ("secondary.hover.background", &["element.hover"]),
@@ -23,7 +24,7 @@ const COLORS: &[(&str, &[&str])] = &[
     ("drop_target.background", &["drop_target.background"]),
     ("popover.background", &["elevated_surface.background"]),
     ("popover.foreground", &["text"]),
-    ("sidebar.background", &["panel.background"]),
+    ("sidebar.background", &["panel.background", "background"]),
     ("sidebar.foreground", &["text"]),
     ("sidebar.border", &["border"]),
     ("sidebar.accent.background", &["element.selected"]),
@@ -112,7 +113,7 @@ pub(super) fn translate(entry: &Value) -> Value {
         let found = sources
             .iter()
             .filter_map(|s| color(style, s))
-            .find(|c| sources[0] != "background" || opaque(c));
+            .find(|c| !matches!(*key, "background" | "primary.foreground") || opaque(c));
         if let Some(c) = found {
             colors.insert((*key).into(), c.into());
         }

@@ -1,6 +1,6 @@
-//! The Extensions page, in the settings modal: a list of the installed and the listed
-//! extensions, and the selected one's page (`page.rs`). Every install goes through the consent
-//! dialog, which lists each permission the extension asks for; nothing installs without it.
+//! The Extensions page, a stage view: a list of the installed and the listed extensions, and the
+//! selected one's page (`page.rs`). Every install goes through the consent dialog, which lists
+//! each permission the extension asks for; nothing installs without it.
 
 mod page;
 
@@ -13,13 +13,15 @@ use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, v_flex,
+};
 use gpui_kit::*;
 // A manifest's text goes through `clamp`: a hostile one cannot push the permissions out of the
 // consent dialog.
 use wai_account::extensions::{Offer, missing};
 use wai_ext::index::{Listing, index_url};
-use wai_ext::panel::clamp;
+use wai_ext::panel::{Tone, clamp};
 use wai_ext::{
     ExtId, ExtStore, Installed, Permission, RequiredPlugin, SettingKind, Source, Staged,
 };
@@ -43,7 +45,7 @@ pub fn permission_text(permission: &Permission) -> String {
         Permission::Mentions => "Be mentioned with @ in the prompt box".into(),
         Permission::Notify => "Show notifications".into(),
         Permission::Panels => "Show panels in the sidebar".into(),
-        Permission::Bar => "Show items in the top and bottom bars".into(),
+        Permission::Bar => "Show items in the bottom bar".into(),
         Permission::Network => "Use the network (not enforced)".into(),
         Permission::Listen => "Listen for connections on a network port".into(),
         Permission::Extensions => {
@@ -90,13 +92,6 @@ impl EventEmitter<InstallPlugin> for ExtensionsView {}
 /// Suggested plugins listed per extension; a manifest may list more.
 const PLUGINS_SHOWN: usize = 20;
 
-fn permissions_text(permissions: &[Permission]) -> Vec<String> {
-    if permissions.is_empty() {
-        return vec!["No permissions".into()];
-    }
-    permissions.iter().map(permission_text).collect()
-}
-
 pub(crate) const NAME_CHARS: usize = 80;
 const DESCRIPTION_CHARS: usize = 500;
 
@@ -138,12 +133,19 @@ pub struct ExtensionsView {
     /// Downloads the listings' icons after they show; a new refresh drops it.
     _icons: Option<Task<()>>,
     search: Entity<InputState>,
-    /// The extension whose page shows; `current` falls back when it is gone.
+    /// Set by `pick`, which has no window: the next draw empties the search, which may hide the
+    /// picked one.
+    clear_search: bool,
+    /// The extension whose page shows while its row does; see `current`.
     selected: Option<ExtId>,
     tab: DetailTab,
-    /// Installed or Available.
-    list: ListTab,
-    /// The rail keys (`<ext>/<panel>`) the workspace hides; see `ToggleRail`.
+    /// The list the user chose; until then, `shown_list` does.
+    list: Option<ListTab>,
+    /// Keeps the list's place while a page shows alone (`page`).
+    list_scroll: ScrollHandle,
+    /// The list stands left of the sheet, which has the page alone: the workspace says so.
+    pub(crate) list_left: bool,
+    /// The right-bar keys (`<ext>/<panel>`) the workspace hides; see `ToggleRail`.
     hidden: BTreeSet<String>,
     /// The wai account: its last download lists the extensions of the user's other computers.
     account: Option<Entity<crate::account::Account>>,
@@ -159,13 +161,13 @@ pub(crate) enum ListTab {
     Available,
 }
 
-/// The user ticked or cleared "Show <name>'s panel in the sidebar bar": the panels' rail keys,
-/// and whether they are shown from now on. The workspace owns what the rail hides.
+/// The user ticked or cleared "Show <name> in the right bar": the panels' keys, and
+/// whether they are shown from now on. The workspace owns what the right bar hides.
 pub struct ToggleRail(pub Vec<String>, pub bool);
 
 impl EventEmitter<ToggleRail> for ExtensionsView {}
 
-/// The tabs of an extension's page; a listing has only Details.
+/// The tabs of an installed extension's page; a listing has only its details, and no tabs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DetailTab {
     Details,
@@ -195,9 +197,12 @@ impl ExtensionsView {
             _icons: None,
             _search_changed: cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             search,
+            clear_search: false,
             selected: None,
             tab: DetailTab::Details,
-            list: ListTab::Installed,
+            list: None,
+            list_scroll: ScrollHandle::new(),
+            list_left: false,
             hidden: BTreeSet::new(),
             account: None,
             _account_changed: None,
@@ -255,15 +260,20 @@ impl ExtensionsView {
         }
     }
 
-    /// The extension whose page shows: the selected one while it is installed or listed, else
-    /// the first installed, else the first listing not installed.
-    fn current(&self, installed: &[Installed], entries: &[Entry]) -> Option<ExtId> {
-        let is_installed = |id: &ExtId| installed.iter().any(|i| i.manifest.id == *id);
-        let known = |id: &ExtId| is_installed(id) || page::listing_for(id, entries).is_some();
-        let mut listed = (entries.iter()).filter(|e| !is_installed(&e.listing.id));
-        (self.selected.clone().filter(known))
-            .or_else(|| installed.first().map(|i| i.manifest.id.clone()))
-            .or_else(|| listed.next().map(|e| e.listing.id.clone()))
+    /// The list on screen: the chosen one, else Available while nothing is installed. The offers
+    /// from the user's other computers are in Installed, so they open that one.
+    fn shown_list(&self, installed: &[Installed], offers: &[Offer]) -> ListTab {
+        match self.list {
+            Some(list) => list,
+            None if installed.is_empty() && offers.is_empty() => ListTab::Available,
+            None => ListTab::Installed,
+        }
+    }
+
+    /// The extension whose page shows: the selected one while the list on screen has it, else
+    /// the first there. `shown`: that list's ids.
+    fn current(&self, shown: Vec<ExtId>) -> Option<ExtId> {
+        (self.selected.clone().filter(|id| shown.contains(id))).or_else(|| shown.into_iter().next())
     }
 
     /// Installed extensions an index lists another version of: the nav's dot.
@@ -353,8 +363,8 @@ impl ExtensionsView {
         cx.notify();
     }
 
-    /// Install or Cancel. The permissions and the v1 limitation come right after the name and
-    /// version, before anything long the manifest says (its description goes last, clamped).
+    /// Install or Cancel. What the extension does comes first, in at most three lines: whatever
+    /// its manifest says, the permissions and the v1 limitation under it stay in view.
     /// `old`: the installed version when this replaces it.
     fn consent(
         &mut self,
@@ -371,9 +381,12 @@ impl ExtensionsView {
             None => version,
         };
         let verb = if updating { "Update" } else { "Install" };
-        let description = (m.description.as_deref()).map(|d| clamp(d, DESCRIPTION_CHARS));
-        let source = format!("From {}", clamp(&staged.source().to_string(), 300));
-        let mut lines = permissions_text(&m.permissions);
+        let description = (m.description.as_deref())
+            .map(|d| SharedString::from(clamp(d, DESCRIPTION_CHARS)))
+            .filter(|d| !d.trim().is_empty());
+        let source = clamp(&staged.source().to_string(), 300);
+        let source = format!("Version {version}, from {source}");
+        let mut lines: Vec<_> = m.permissions.iter().map(permission_text).collect();
         if !m.contributes.items.is_empty() {
             let titles = (m.contributes.items.iter())
                 .map(|i| clamp(&i.title, NAME_CHARS))
@@ -386,6 +399,10 @@ impl ExtensionsView {
                 "Install Claude Code plugin {name} from {marketplace}"
             ));
         }
+        let asks = match lines.is_empty() {
+            true => "It asks for no permissions.",
+            false => "It asks to:",
+        };
         if !m.contributes.settings.is_empty() {
             let keeps = "Keeps the settings you enter, secrets included, and gives them to this \
                 extension";
@@ -404,23 +421,18 @@ impl ExtensionsView {
             let body = v_flex()
                 .gap_2()
                 .text_sm()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(line(name.clone()).font_weight(FontWeight::SEMIBOLD))
-                        .child(line(version.clone()).text_color(muted)),
-                )
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("It asks to:"))
-                .children(lines.iter().map(|text| line(text.clone()).pl_2()))
-                .child(line(LIMITATION.into()).text_color(cx.theme().warning))
-                .child(line(source.clone()).text_xs().text_color(muted))
                 .children(description.clone().map(|d| {
                     div()
+                        .id("consent-description")
                         .debug_selector(|| "consent-description".into())
-                        .pt_1()
-                        .text_color(muted)
-                        .child(d)
-                }));
+                        .line_clamp(3)
+                        .child(d.clone())
+                        .tooltip(campo::tip(&d))
+                }))
+                .child(line(asks.into()).font_weight(FontWeight::SEMIBOLD))
+                .children(lines.iter().map(|text| line(text.clone()).pl_2()))
+                .child(line(LIMITATION.into()).text_color(campo::tone_text(Tone::Warning, cx)))
+                .child(line(source.clone()).text_xs().text_color(muted));
             let (install, this) = (pending.clone(), this.clone());
             let cancel = campo::button(
                 Button::new("consent-cancel")
@@ -441,7 +453,7 @@ impl ExtensionsView {
                     }),
                 cx,
             );
-            campo::sheet(dialog, Lucide::Blocks, format!("{verb} {name}?"), cx)
+            campo::sheet(dialog, Lucide::Blocks, line(format!("{verb} {name}?")), cx)
                 .child(body)
                 .footer(DialogFooter::new().child(cancel).child(go))
         });
@@ -457,10 +469,10 @@ impl ExtensionsView {
         cx: &mut Context<Self>,
     ) {
         let name = clamp(&staged.manifest().name, NAME_CHARS);
+        let id = staged.manifest().id.clone();
         let granted = staged.manifest().permissions.clone();
         let required = staged.manifest().requires.claude_plugins.clone();
         let result = if updating {
-            let id = staged.manifest().id.clone();
             self.host.update(cx, |host, cx| host.stop(&id, cx));
             self.store.update(staged, granted).map(|(_, trash)| {
                 cx.background_spawn(async move { std::fs::remove_dir_all(trash).ok() })
@@ -473,6 +485,10 @@ impl ExtensionsView {
         self.sync_host(cx);
         let notice = match result {
             Ok(()) => {
+                // Its row moved to Installed: follow it, so the page being read stays.
+                if !updating && self.selected.as_ref() == Some(&id) {
+                    self.list = Some(ListTab::Installed);
+                }
                 self.install_required(required, window, cx);
                 let did = if updating { "Updated" } else { "Installed" };
                 campo::toast::done(format!("{did} {name}"), cx)
@@ -569,7 +585,8 @@ impl ExtensionsView {
         let (index, this) = (self.index.clone(), cx.entity().downgrade());
         window.open_dialog(cx, move |dialog, _, cx| {
             let input = index.read(cx).value().to_string();
-            let body = v_flex().gap_2().child(Input::new(&index)).child(
+            let field = campo::field(Input::new(&index).small(), false, cx);
+            let body = v_flex().gap_2().child(field).child(
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
@@ -603,7 +620,8 @@ impl ExtensionsView {
         let (url, this) = (self.url.clone(), cx.entity().downgrade());
         window.open_dialog(cx, move |dialog, _, cx| {
             let empty = url.read(cx).value().trim().is_empty();
-            let body = v_flex().gap_2().child(Input::new(&url)).child(
+            let field = campo::field(Input::new(&url).small(), false, cx);
+            let body = v_flex().gap_2().child(field).child(
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
@@ -697,15 +715,15 @@ impl ExtensionsView {
             "permissions" => DetailTab::Permissions,
             _ => DetailTab::Details,
         };
-        self.list = if available {
-            ListTab::Available
-        } else {
-            ListTab::Installed
-        };
+        self.list = Some(match available {
+            true => ListTab::Available,
+            false => ListTab::Installed,
+        });
+        self.clear_search = true;
         cx.notify();
     }
 
-    /// What the workspace hides from the rail, for the "sidebar bar" checkbox.
+    /// What the workspace hides from the right bar, for its checkbox.
     pub(crate) fn set_hidden(&mut self, hidden: BTreeSet<String>, cx: &mut Context<Self>) {
         if self.hidden != hidden {
             self.hidden = hidden;
@@ -740,8 +758,6 @@ impl ExtensionsView {
         changed
     }
 
-    /// Its process is killed first (Review Focus 3). The folder leaves `extensions/` at once;
-    /// its files are deleted off the main thread.
     /// Asks first: an uninstall deletes the extension's folder.
     pub(crate) fn confirm_uninstall(
         &mut self,
@@ -781,6 +797,8 @@ impl ExtensionsView {
         });
     }
 
+    /// Its process is killed first (Review Focus 3). The folder leaves `extensions/` at once;
+    /// its files are deleted off the main thread.
     fn uninstall(&mut self, id: &ExtId, window: &mut Window, cx: &mut Context<Self>) {
         self.host.update(cx, |host, cx| host.stop(id, cx));
         let installed = self.store.list().into_iter().find(|i| i.manifest.id == *id);
@@ -813,12 +831,19 @@ impl ExtensionsView {
 }
 
 impl Render for ExtensionsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // No request until the user looks at the page.
         if matches!(self.available, Available::NotFetched) {
             self.refresh(cx);
         }
-        self.page(cx)
+        if std::mem::take(&mut self.clear_search) {
+            self.search
+                .update(cx, |search, cx| search.set_value("", window, cx));
+        }
+        let this = cx.entity();
+        container_query(move |size, window, cx| {
+            this.update(cx, |this, cx| this.page(size.width, window, cx))
+        })
     }
 }
 
@@ -916,8 +941,8 @@ pub(crate) mod tests {
         std::fs::read_dir(staging_dir(config)).map_or(0, |d| d.count())
     }
 
-    /// The dialog lists the name, version, each permission in plain words, the v1 limitation,
-    /// the source and the description. Cancel installs nothing; Install records the consent,
+    /// The dialog lists the name, the description, each permission in plain words, the v1
+    /// limitation, the version and the source. Cancel installs nothing; Install records the consent,
     /// enabled.
     #[gpui_kit::test]
     fn consent_dialog_lists_permissions(cx: &mut TestAppContext) {
@@ -932,8 +957,8 @@ pub(crate) mod tests {
         review(&view, &src, cx);
         assert!(consent(cx), "no consent dialog");
         cx.update(|window, cx| window.render_frame(cx));
-        let from = format!("From {}", src.display());
-        let lines = ["Sample", "1.2.0", LIMITATION, from.as_str()];
+        let from = format!("Version 1.2.0, from {}", src.display());
+        let lines = ["Install Sample?", LIMITATION, from.as_str()];
         for line in PERMISSION_LINES.iter().chain(&lines) {
             // `debug_bounds` takes a `&'static str`.
             let says = format!("consent: {line}").leak();
@@ -951,7 +976,7 @@ pub(crate) mod tests {
 
         assert_eq!(
             super::permission_text(&Permission::Bar),
-            "Show items in the top and bottom bars"
+            "Show items in the bottom bar"
         );
         let manifest = format!(
             "{}[[contributes.items]]\nid = \"prs\"\nbar = \"bottom\"\ntitle = \"Pull requests\"\n\
@@ -1002,7 +1027,7 @@ pub(crate) mod tests {
     }
 
     /// Review Focus 2: a long, multi-line name or description cannot push the permissions or
-    /// the limitation out of view; both come before the description, which is clamped.
+    /// the limitation out of view: the description over them takes three lines at most.
     #[gpui_kit::test]
     fn long_description_cannot_hide_permissions(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
@@ -1030,16 +1055,20 @@ pub(crate) mod tests {
         // The TOML `\\n` is a newline in the name.
         let clamped = clamp(&name.replace("\\n", "\n"), 80);
         assert!(clamped.chars().count() <= 81 && !clamped.contains('\n'));
-        for line in PERMISSION_LINES
-            .iter()
-            .chain(&[LIMITATION, clamped.as_str()])
-        {
+        let title = format!("consent: Install {clamped}?").leak();
+        let title = cx.debug_bounds(title).expect("the clamped name");
+        assert!(title.bottom() <= description.top());
+        assert!(
+            description.size.height < gpui_kit::px(80.),
+            "{description:?}"
+        );
+        for line in PERMISSION_LINES.iter().chain(&[LIMITATION]) {
             let says = format!("consent: {line}").leak();
             let bounds = cx.debug_bounds(says);
             let bounds = bounds.unwrap_or_else(|| panic!("the dialog does not say {line:?}"));
             assert!(
-                bounds.bottom() <= description.top(),
-                "{line:?} after the description"
+                bounds.top() >= description.bottom(),
+                "{line:?} before the description"
             );
             assert!(bounds.bottom() <= viewport.height, "{line:?} out of view");
         }
@@ -1300,7 +1329,8 @@ pub(crate) mod tests {
         review(&view, &new, cx);
         assert!(consent(cx), "no update dialog");
         cx.update(|window, cx| window.render_frame(cx));
-        assert!(cx.debug_bounds("consent: 0.1.0 → 0.2.0").is_some());
+        let says = format!("consent: Version 0.1.0 → 0.2.0, from {}", new.display());
+        assert!(cx.debug_bounds(says.leak()).is_some());
         click("consent-cancel", cx);
         assert_eq!(installed(&view, cx)[0].manifest.version, "0.1.0");
         assert_eq!(staged(&config), 0, "Cancel drops the stage");
@@ -1445,11 +1475,11 @@ pub(crate) mod tests {
             "the user's index, and the official one failing"
         );
 
-        click("ext-list-available", cx);
+        // Nothing is installed: it opened on Available, and the first install stays there.
         click(("ext-available", 0usize), cx);
         assert!(consent(cx), "no consent dialog");
         cx.update(|window, cx| window.render_frame(cx));
-        let from = format!("consent: From {url}").leak();
+        let from = format!("consent: Version 1.2.0, from {url}").leak();
         assert!(
             cx.debug_bounds(from).is_some(),
             "the dialog names the package"
@@ -1483,7 +1513,8 @@ pub(crate) mod tests {
         click(("ext-update", 0usize), cx);
         assert!(consent(cx), "no update dialog");
         cx.update(|window, cx| window.render_frame(cx));
-        assert!(cx.debug_bounds("consent: 1.2.0 → 1.3.0").is_some());
+        let says = format!("consent: Version 1.2.0 → 1.3.0, from {url}");
+        assert!(cx.debug_bounds(says.leak()).is_some());
         click("consent-install", cx);
         assert_eq!(installed(&view, cx)[0].manifest.version, "1.3.0");
     }
@@ -1669,7 +1700,7 @@ pub(crate) mod tests {
         assert!(cx.update(|w, _| w.try_find("ext-more").is_some()));
     }
 
-    /// The rail's Extensions item fills the stage with the manager, not Settings.
+    /// The footer's Extensions button fills the stage with the manager, not Settings.
     #[gpui_kit::test]
     fn topbar_extensions_opens_the_page(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
@@ -1698,7 +1729,31 @@ pub(crate) mod tests {
         }
     }
 
-    /// The settings modal on Extensions, after the indexes are read.
+    const THIRD: &str = "id = \"third\"\nname = \"Third\"\nversion = \"3.0.0\"\n\
+        description = \"One more\"\n";
+
+    /// Settings whose index lists each manifest, with its package and repository.
+    fn indexed(config: &Path, tmp: &Path, manifests: &[&str]) {
+        use crate::marketplace::tests::{entry, index};
+        let listed: String = (manifests.iter().enumerate())
+            .map(|(n, manifest)| {
+                let m = wai_ext::parse_manifest(manifest, tmp).unwrap();
+                let (url, sha) = package(tmp, &format!("listed{n}"), manifest);
+                let id = m.id.as_str();
+                let about = format!(
+                    "description = \"{}\"\nrepository = \"https://github.com/acme/{id}/\"\nversion =",
+                    m.description.as_deref().unwrap_or_default()
+                );
+                entry(id, &m.version, &url, &sha).replace("version =", &about)
+            })
+            .collect();
+        let listed = index(tmp, "index.toml", &listed);
+        std::fs::create_dir_all(config).unwrap();
+        let settings = format!("[extensions]\nindexes = ['{listed}']\n");
+        std::fs::write(config.join("settings.toml"), settings).unwrap();
+    }
+
+    /// The Extensions page, after the indexes are read.
     fn shown<'a>(
         config: &Path,
         cx: &'a mut TestAppContext,
@@ -1720,6 +1775,14 @@ pub(crate) mod tests {
         cx.update(|w, cx| {
             w.render_frame(cx);
             w.try_find(id).is_some()
+        })
+    }
+
+    fn label(id: impl Into<ElementId>, cx: &mut VisualTestContext) -> Option<String> {
+        let id = id.into();
+        cx.update(|w, cx| {
+            w.render_frame(cx);
+            w.find(id).label().map(str::to_string)
         })
     }
 
@@ -1752,7 +1815,443 @@ pub(crate) mod tests {
         assert!(list[0].enabled && !list[1].enabled);
     }
 
-    /// Details shows the README when the folder has one, else the description.
+    /// Nothing installed: the page opens on what can be, on its first one. The Installed list,
+    /// chosen, has no row, so the page beside it is of no extension.
+    #[gpui_kit::test]
+    fn opens_on_available_while_nothing_is_installed(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        indexed(&config, tmp.path(), &[PLAIN, OTHER]);
+        let (_, _, cx) = shown(&config, cx);
+        assert!(has(("ext-listing", 0usize), cx));
+        assert!(shows("ext-detail: sample", cx));
+        assert!(!shows("ext-empty-detail", cx));
+        click("ext-list-installed", cx);
+        assert!(!has(("ext-listing", 0usize), cx));
+        assert!(!shows("ext-detail: sample", cx), "not in this list");
+        assert!(shows("ext-empty-detail", cx));
+    }
+
+    /// The page is always of an extension on the left: of its tab, and of what the search leaves.
+    #[gpui_kit::test]
+    fn detail_follows_the_visible_list(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN]);
+        indexed(&config, tmp.path(), &[OTHER, THIRD]);
+        let (_, view, cx) = shown(&config, cx);
+        assert!(shows("ext-detail: sample", cx));
+        click("ext-list-available", cx);
+        assert!(shows("ext-detail: other", cx));
+        click(("ext-listing", 1usize), cx);
+        assert!(shows("ext-detail: third", cx));
+        search(&view, "other", cx);
+        assert!(shows("ext-detail: other", cx), "the one the search left");
+        search(&view, "zzz", cx);
+        assert!(shows("ext-empty-detail", cx));
+        search(&view, "", cx);
+        assert!(shows("ext-detail: third", cx), "still the selected one");
+    }
+
+    /// An install from an extension's page keeps that page, now as an installed one's; an
+    /// install from a row stays in its list.
+    #[gpui_kit::test]
+    fn installing_keeps_what_is_being_read(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        indexed(&config, tmp.path(), &[PLAIN, OTHER, THIRD]);
+        let (_, view, cx) = shown(&config, cx);
+        click("ext-install", cx);
+        click("consent-install", cx);
+        assert_eq!(installed(&view, cx).len(), 1);
+        assert!(shows("ext-detail: sample", cx));
+        assert!(has(("ext-enabled", 0usize), cx) && has(("ext-row", 0usize), cx));
+
+        click("ext-list-available", cx);
+        assert!(shows("ext-detail: other", cx));
+        click(("ext-available", 2usize), cx);
+        click("consent-install", cx);
+        assert_eq!(installed(&view, cx).len(), 2);
+        assert!(has(("ext-listing", 1usize), cx), "still in Available");
+        assert!(shows("ext-detail: other", cx));
+    }
+
+    /// `extensions/show` on one a leftover search would hide: the search goes.
+    #[gpui_kit::test]
+    fn pick_clears_the_search(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN, OTHER]);
+        let (_, view, cx) = shown(&config, cx);
+        search(&view, "sample", cx);
+        assert!(shows("ext-detail: sample", cx));
+        view.update(cx, |v, cx| v.pick("other:permissions", cx));
+        assert!(shows("ext-detail: other", cx));
+        assert!(shows("ext-permission: No permissions", cx));
+        let query = view.read_with(cx, |v, cx| v.search.read(cx).value().to_string());
+        assert_eq!(query, "");
+    }
+
+    /// A listing has only its details: no tabs, a note about the rest, and its addresses as they
+    /// are.
+    #[gpui_kit::test]
+    fn a_listing_shows_its_addresses_and_no_tabs(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        indexed(&config, tmp.path(), &[PLAIN]);
+        let (_, _, cx) = shown(&config, cx);
+        assert!(!has("ext-tab-details", cx), "a switch with one option");
+        assert!(shows("ext-listing-note", cx));
+        let repository = label("ext-link-repository", cx);
+        assert_eq!(repository.as_deref(), Some("github.com/acme/sample"));
+        let releases = label("ext-link-releases", cx);
+        assert_eq!(releases.as_deref(), Some("github.com/acme/sample/releases"));
+
+        click("ext-install", cx);
+        click("consent-install", cx);
+        assert!(has("ext-tab-details", cx) && has("ext-tab-permissions", cx));
+        assert!(!shows("ext-listing-note", cx));
+    }
+
+    /// While a package is fetched the page says so, whichever list it is on, and no row moves.
+    #[gpui_kit::test]
+    fn preparing_moves_no_row(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        indexed(&config, tmp.path(), &[PLAIN]);
+        let (_, view, cx) = shown(&config, cx);
+        let row = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(("ext-listing", 0usize)).bounds()
+            })
+        };
+        let before = row(cx);
+        let source = Source::Folder(sample(&tmp.path().join("src")));
+        cx.update(|window, cx| view.update(cx, |v, cx| v.review(source, None, window, cx)));
+        assert!(shows("ext-preparing", cx));
+        assert_eq!(row(cx), before);
+        cx.run_until_parked();
+        assert!(consent(cx));
+        assert!(!shows("ext-preparing", cx));
+        click("consent-cancel", cx);
+
+        // In a narrow window too, where the page of the one it installs shows alone.
+        fold(cx);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(780.), gpui_kit::px(800.)));
+        click(("ext-listing", 0usize), cx);
+        assert!(has("ext-install", cx) && !shows("ext-preparing", cx));
+        cx.update(|window, cx| window.click("ext-install", cx));
+        assert!(!has(("ext-listing", 0usize), cx) && shows("ext-preparing", cx));
+    }
+
+    /// A listing with no package for this system says so in its row, as on its page.
+    #[gpui_kit::test]
+    fn a_listing_without_a_package_says_so(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let (_, view, cx) = shown(&config, cx);
+        view.update(cx, |v, cx| {
+            let listing = wai_ext::index::Listing {
+                id: wai_ext::ExtId::new("sample").unwrap(),
+                name: "Sample".into(),
+                version: "1.0.0".into(),
+                description: None,
+                repository: None,
+                icon: None,
+                packages: Default::default(),
+            };
+            v.available = super::Available::Loaded(crate::marketplace::Listings {
+                entries: vec![crate::marketplace::Entry {
+                    listing,
+                    from: None,
+                    icon: None,
+                }],
+                errors: vec![],
+            });
+            cx.notify();
+        });
+        assert_eq!(
+            label(("ext-no-package", 0usize), cx).as_deref(),
+            Some("Not available for this platform")
+        );
+        assert!(!has(("ext-available", 0usize), cx));
+    }
+
+    /// The index reads "Loading…" until the indexes are read.
+    #[gpui_kit::test]
+    fn the_index_loads_then_is_named(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN]);
+        let (workspace, cx) = workspace(&config, cx);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.show_extensions(window, cx)));
+        assert_eq!(label("ext-index", cx).as_deref(), Some("Loading…"));
+        cx.run_until_parked();
+        assert_eq!(label("ext-index", cx).as_deref(), Some("Not listed"));
+    }
+
+    /// The buttons of the hero go under its words when the page is narrow.
+    #[gpui_kit::test]
+    fn hero_buttons_go_under_the_words(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN]);
+        let (_, _, cx) = shown(&config, cx);
+        let under = |width: f32, cx: &mut VisualTestContext| {
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.)));
+            assert!(shows("ext-hero-words", cx));
+            let words = cx.debug_bounds("ext-hero-words").unwrap();
+            let button = cx.update(|w, _| w.find(("ext-uninstall", 0usize)).bounds());
+            button.top() >= words.bottom()
+        };
+        assert!(!under(1400., cx));
+        assert!(under(700., cx));
+    }
+
+    /// Update on a row does not pick the row: the page being read stays.
+    #[gpui_kit::test]
+    fn a_rows_update_leaves_the_page(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN, OTHER]);
+        indexed(&config, tmp.path(), &[&OTHER.replace("0.1.0", "0.2.0")]);
+        let (_, _, cx) = shown(&config, cx);
+        assert!(shows("ext-detail: sample", cx));
+        click(("ext-update", 1usize), cx);
+        assert!(consent(cx));
+        click("consent-cancel", cx);
+        assert!(shows("ext-detail: sample", cx) && !shows("ext-detail: other", cx));
+    }
+
+    /// Back from a page that showed alone finds the list where it was.
+    #[gpui_kit::test]
+    fn back_returns_to_the_same_place(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let many: Vec<String> = (10..30)
+            .map(|n| format!("id = \"ext-{n}\"\nname = \"Ext {n}\"\nversion = \"1.0.0\"\n"))
+            .collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        install_all(&config, tmp.path(), &many);
+        let (_, _, cx) = shown(&config, cx);
+        fold(cx);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(780.), gpui_kit::px(600.)));
+        let row = ("ext-row", 8usize);
+        let top = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(row).bounds().top()
+            })
+        };
+        let start = top(cx);
+        let position = cx.update(|window, _| window.find(("ext-row", 2usize)).bounds().center());
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position,
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(-200.),
+            )),
+            ..Default::default()
+        });
+        assert_eq!(top(cx), start - gpui_kit::px(200.));
+        click(row, cx);
+        assert!(!has(row, cx));
+        click("ext-back", cx);
+        assert_eq!(top(cx), start - gpui_kit::px(200.));
+    }
+
+    /// The limitation's mark is centred on its first line.
+    #[gpui_kit::test]
+    fn limitation_mark_sits_on_the_first_line(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN]);
+        let (_, _, cx) = shown(&config, cx);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(800.)));
+        click("ext-tab-permissions", cx);
+        assert!(shows("ext-limitation-mark", cx));
+        let mark = cx.debug_bounds("ext-limitation-mark").unwrap();
+        let line = cx.debug_bounds(format!("ext-permission: {LIMITATION}").leak());
+        let line = line.unwrap();
+        assert!(line.size.height < gpui_kit::px(24.), "one line: {line:?}");
+        let off = (mark.center().y - line.center().y).abs();
+        assert!(off <= gpui_kit::px(1.), "{mark:?} in {line:?}");
+    }
+
+    /// A README picture is at most its pixels on this screen, no taller than 360 px, and keeps its
+    /// shape where the page is narrower.
+    #[gpui_kit::test]
+    fn readme_pictures_fit_the_page(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN]);
+        let dir = config.join("extensions/sample");
+        for (name, w, h) in [("tall", 1000, 2000), ("wide", 3000, 300), ("small", 60, 40)] {
+            (image::RgbaImage::new(w, h).save(dir.join(format!("{name}.png")))).unwrap();
+        }
+        let readme = "# Sample\n\n![Tall](tall.png)\n![Wide](wide.png)\n![Small](small.png)\n";
+        std::fs::write(dir.join("README.md"), readme).unwrap();
+        let (_, _, cx) = shown(&config, cx);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(900.)));
+        let scale = cx.update(|window, _| window.scale_factor());
+        let size = |ix: usize, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(("ext-picture", ix)).bounds().size
+            })
+        };
+        let near = |a: gpui_kit::Pixels, b: f32| (a - gpui_kit::px(b)).abs() <= gpui_kit::px(1.);
+        let tall = size(0, cx);
+        assert!(
+            near(tall.width, 180.) && near(tall.height, 360.),
+            "{tall:?}"
+        );
+        let wide = size(1, cx);
+        assert!(
+            wide.width < gpui_kit::px(3000. / scale),
+            "the page is narrower"
+        );
+        assert!(near(wide.height, f32::from(wide.width) / 10.), "{wide:?}");
+        let small = size(2, cx);
+        assert!(near(small.width, 60. / scale), "{small:?}");
+        assert_eq!(label(("ext-picture", 0usize), cx).as_deref(), Some("Tall"));
+    }
+
+    /// Each paragraph of pictures has ids of its own, a GIF plays, and a picture that is not there
+    /// is its words.
+    #[gpui_kit::test]
+    fn readme_pictures_play_or_say_what_they_are(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN]);
+        let dir = config.join("extensions/sample");
+        // One pixel, two frames of 100 ms.
+        let frame = b"\x21\xf9\x04\0\x0a\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0";
+        let head = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff";
+        std::fs::write(
+            dir.join("two.gif"),
+            [&head[..], frame, frame, b"\x3b"].concat(),
+        )
+        .unwrap();
+        (image::RgbaImage::new(60, 40).save(dir.join("still.png"))).unwrap();
+        let readme = |text: &str| std::fs::write(dir.join("README.md"), text).unwrap();
+        readme("# Sample\n\n![Still](still.png)\n\n![Not there](gone.png)\n");
+        let (_, view, cx) = shown(&config, cx);
+        // An image only plays in the window in front.
+        cx.update(|window, _| window.activate_window());
+        // The frames asked for once what fades in has.
+        let frames = |cx: &mut VisualTestContext| {
+            for _ in 0..3 {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.render_frame(cx);
+                    window.simulate_next_frame(cx)
+                });
+            }
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.simulate_next_frame(cx)
+            })
+        };
+        assert_eq!(frames(cx), 0, "nothing moves");
+        let first = cx.update(|window, _| window.find_all(("ext-picture", 0usize)));
+        let labels: Vec<_> = first.iter().map(|p| p.label().unwrap()).collect();
+        assert_eq!(labels, ["Still", "Not there"]);
+        assert_ne!(first[0].path(), first[1].path());
+        // Words, not an empty frame.
+        let words = first[1].bounds().size;
+        assert!(words.width > gpui_kit::px(20.) && words.height > gpui_kit::px(10.));
+
+        readme("# Sample\n\n![Two](two.gif)\n");
+        view.update(cx, |_, cx| cx.notify());
+        assert!(frames(cx) > 0, "the GIF plays");
+    }
+
+    /// The Manage menu ends with a red Uninstall…, which asks first.
+    #[gpui_kit::test]
+    fn manage_menu_ends_with_a_red_uninstall(cx: &mut TestAppContext) {
+        use crate::settings_view::worktrees::tests::pick;
+        use gpui_kit::test::TestQueryExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN]);
+        let (_, view, cx) = shown(&config, cx);
+        click(("ext-manage", 0usize), cx);
+        let (red, below) = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let red = window.find("danger-item");
+            let items = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            let below =
+                |i: &&gpui_kit::test::ElementSnapshot| i.bounds().top() > red.bounds().top();
+            let below = items.iter().filter(below).count();
+            (red, below)
+        });
+        assert_eq!(red.label(), Some("Uninstall…"));
+        assert_eq!(below, 0, "it is the last");
+        pick("Uninstall…", cx);
+        assert!(has("uninstall-confirm", cx), "it asks first");
+        assert_eq!(installed(&view, cx).len(), 1);
+    }
+
+    /// Every button of the page is as tall as its search field.
+    #[gpui_kit::test]
+    fn controls_are_one_height(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN]);
+        indexed(
+            &config,
+            tmp.path(),
+            &[&PLAIN.replace("1.2.0", "1.3.0"), OTHER],
+        );
+        let (_, _, cx) = shown(&config, cx);
+        let height = |id: ElementId, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find(id).bounds().size.height
+            })
+        };
+        let field = cx.debug_bounds("ext-search").expect("the search field");
+        assert_eq!(field.size.height, gpui_kit::px(crate::campo::H));
+        let installed: [ElementId; 7] = [
+            "ext-refresh".into(),
+            "ext-more".into(),
+            ("ext-update", 0usize).into(),
+            ("ext-manage", 0usize).into(),
+            "ext-update-detail".into(),
+            ("ext-enabled", 0usize).into(),
+            ("ext-uninstall", 0usize).into(),
+        ];
+        for id in installed {
+            assert_eq!(height(id.clone(), cx), field.size.height, "{id:?}");
+        }
+        click("ext-list-available", cx);
+        for id in [("ext-available", 1usize).into(), "ext-install".into()] {
+            let id: ElementId = id;
+            assert_eq!(height(id.clone(), cx), field.size.height, "{id:?}");
+        }
+    }
+
+    /// The consent dialog of an extension that asks for nothing says that, not "It asks to:".
+    #[gpui_kit::test]
+    fn consent_says_when_nothing_is_asked(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = sample_with(&tmp.path().join("plain"), PLAIN);
+        let asks = sample(&tmp.path().join("asks"));
+        let (_, view, cx) = shown(&tmp.path().join("config"), cx);
+        review(&view, &plain, cx);
+        assert!(shows("consent: It asks for no permissions.", cx));
+        assert!(!shows("consent: It asks to:", cx));
+        click("consent-cancel", cx);
+        review(&view, &asks, cx);
+        assert!(shows("consent: It asks to:", cx));
+        assert!(!shows("consent: It asks for no permissions.", cx));
+    }
+
+    /// Details shows the README when the folder has one, else says there is none: the
+    /// description is at the top of the page already.
     #[gpui_kit::test]
     fn details_show_the_readme(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
@@ -1761,9 +2260,145 @@ pub(crate) mod tests {
         let readme = "# Sample\n\nWhat it does\n\n![Panel](docs/panel.png)\n";
         std::fs::write(config.join("extensions/sample/README.md"), readme).unwrap();
         let (_, _, cx) = shown(&config, cx);
-        assert!(shows("ext-readme", cx));
+        assert!(shows("ext-readme", cx) && !shows("ext-no-readme", cx));
         click(("ext-row", 1usize), cx);
-        assert!(!shows("ext-readme", cx), "no README, the description");
+        assert!(!shows("ext-readme", cx) && shows("ext-no-readme", cx));
+    }
+
+    /// Folds the left column, where the list is: the sheet has it then.
+    fn fold(cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes("secondary-b");
+        cx.run_until_parked();
+    }
+
+    /// The list stands left of the sheet, as wide as the sessions', with the page of the current
+    /// one in the sheet; folded, both are in the sheet. Esc leaves the page.
+    #[gpui_kit::test]
+    fn the_list_takes_the_sessions_place(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN, OTHER]);
+        let (workspace, _, cx) = shown(&config, cx);
+        for (width, list) in [(1400., 290.), (760., 244.)] {
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.)));
+            assert!(shows("ext-detail: sample", cx) && !has("ext-back", cx));
+            let row = cx.update(|w, _| w.find(("ext-row", 1usize)).bounds());
+            let page = cx.debug_bounds("extensions-page").unwrap();
+            assert!(row.right() <= page.left() && row.left() >= gpui_kit::px(0.));
+            assert!((page.left() - gpui_kit::px(list)).abs() <= gpui_kit::px(1.));
+        }
+        click(("ext-row", 1usize), cx);
+        assert!(shows("ext-detail: other", cx) && has(("ext-row", 0usize), cx));
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(800.)));
+        click("ext-nav-hide", cx);
+        let row = cx.update(|w, cx| {
+            w.render_frame(cx);
+            w.find(("ext-row", 1usize)).bounds()
+        });
+        let page = cx.debug_bounds("extensions-page").unwrap();
+        assert!(row.left() >= page.left(), "in the sheet now");
+        assert!(has("home-nav-room", cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!workspace.read_with(cx, |w, _| w.extensions_open));
+    }
+
+    /// With no room for both, the list shows alone, then the picked one's page, with a way back.
+    #[gpui_kit::test]
+    fn narrow_page_shows_the_list_or_one_extension(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN, OTHER]);
+        let (_, _, cx) = shown(&config, cx);
+        let height = gpui_kit::px(800.);
+        fold(cx);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), height));
+        assert!(has(("ext-row", 0usize), cx) && shows("ext-detail: sample", cx));
+        assert!(!has("ext-back", cx));
+
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(780.), height));
+        assert!(has(("ext-row", 0usize), cx) && !has("ext-back", cx));
+        assert!(!shows("ext-detail: sample", cx), "nothing is picked yet");
+        click(("ext-row", 1usize), cx);
+        assert!(shows("ext-detail: other", cx) && !has(("ext-row", 1usize), cx));
+        assert_eq!(label("ext-back", cx).as_deref(), Some("All extensions"));
+        click("ext-back", cx);
+        assert!(has(("ext-row", 1usize), cx) && !has("ext-back", cx));
+        assert!(!shows("ext-detail: other", cx));
+    }
+
+    /// A page scrolled down leaves the next one at its own top.
+    #[gpui_kit::test]
+    fn each_page_scrolls_from_its_own_top(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN, OTHER]);
+        for id in ["sample", "other"] {
+            let readme = format!("# {id}\n\n{}", "A paragraph.\n\n".repeat(80));
+            std::fs::write(config.join(format!("extensions/{id}/README.md")), readme).unwrap();
+        }
+        let (_, _, cx) = shown(&config, cx);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1400.), gpui_kit::px(600.)));
+        let top = |cx: &mut VisualTestContext| {
+            assert!(shows("ext-hero-words", cx));
+            cx.debug_bounds("ext-hero-words").unwrap().top()
+        };
+        let start = top(cx);
+        let page = cx.debug_bounds("ext-detail: sample").expect("its page");
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: page.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(-300.),
+            )),
+            ..Default::default()
+        });
+        assert_eq!(top(cx), start - gpui_kit::px(300.));
+        click(("ext-row", 1usize), cx);
+        assert!(shows("ext-detail: other", cx));
+        assert_eq!(top(cx), start);
+    }
+
+    /// Repository and Releases share a row in a wide page, and take one each in a narrow one.
+    #[gpui_kit::test]
+    fn facts_sit_by_width(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        indexed(&config, tmp.path(), &[PLAIN]);
+        let (_, _, cx) = shown(&config, cx);
+        let links = |width: f32, cx: &mut VisualTestContext| {
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.)));
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                ["ext-link-repository", "ext-link-releases"].map(|id| window.find(id).bounds())
+            })
+        };
+        let [repository, releases] = links(1400., cx);
+        assert_eq!(releases.top(), repository.top());
+        assert!(releases.left() > repository.right());
+        let [repository, releases] = links(780., cx);
+        assert_eq!(releases.left(), repository.left());
+        assert!(releases.top() >= repository.bottom());
+    }
+
+    /// A README that only repeats the description is not drawn; one that says more is.
+    #[gpui_kit::test]
+    fn a_readme_that_says_no_more_is_a_note(cx: &mut TestAppContext) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        install_all(&config, tmp.path(), &[PLAIN, OTHER]);
+        for (id, readme) in [
+            ("sample", "# Sample\n\nA sample.\n"),
+            ("other", "# Other\n\nAnother one\n\nAnd more\n"),
+        ] {
+            std::fs::write(config.join(format!("extensions/{id}/README.md")), readme).unwrap();
+        }
+        let (_, _, cx) = shown(&config, cx);
+        assert!(shows("ext-detail: sample", cx));
+        assert!(!shows("ext-readme", cx));
+        let note = label("ext-no-readme", cx);
+        assert_eq!(note.as_deref(), Some("Its README says nothing more."));
+        click(("ext-row", 1usize), cx);
+        assert!(shows("ext-readme", cx) && !shows("ext-no-readme", cx));
     }
 
     /// Review Focus 4: the search keeps the matching rows, each with its store index.
@@ -1810,7 +2445,7 @@ pub(crate) mod tests {
         assert!(shows("ext-no-match: installed", cx));
     }
 
-    /// "Show <name>'s panel in the sidebar bar" hides and shows the extension's rail icon.
+    /// "Show <name> in the right bar" hides and shows the extension's icon there.
     #[gpui_kit::test]
     fn rail_checkbox_hides_the_panel_from_the_rail(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
@@ -1822,6 +2457,8 @@ pub(crate) mod tests {
         let (workspace, _, cx) = shown(&config, cx);
         let key = "sample/main";
         assert!(workspace.read_with(cx, |w, _| w.shown(key)));
+        let says = label(("ext-rail", 0usize), cx);
+        assert_eq!(says.as_deref(), Some("Show Sample in the right bar"));
         click(("ext-rail", 0usize), cx);
         assert!(!workspace.read_with(cx, |w, _| w.shown(key)));
         cx.update(|window, cx| window.render_frame(cx));
@@ -1971,12 +2608,14 @@ pub(crate) mod tests {
         assert!(shows("ext-detail: sample", cx));
     }
 
-    /// Review Focus 3: nothing installed and nothing listed.
+    /// Review Focus 3: nothing installed and nothing listed. The index that failed is named.
     #[gpui_kit::test]
     fn empty_page_has_an_empty_detail(cx: &mut TestAppContext) {
         let tmp = tempfile::tempdir().unwrap();
         let (_, _, cx) = shown(&tmp.path().join("config"), cx);
         assert!(shows("ext-empty-detail", cx));
+        let error = cx.update(|w, _| w.find(("ext-index-error", 0usize)).label().map(str::len));
+        assert!(error.is_some_and(|n| n > 0));
     }
 
     /// The typed command names a plugin and nothing else: no spaces, control characters, shell
@@ -2107,11 +2746,15 @@ pub(crate) mod tests {
         let staged = store.stage(&Source::Folder(src)).unwrap();
         store.commit(staged, vec![]).unwrap();
         let (workspace, cx) = workspace(&config, cx);
+        // The strip's width holds the command on one line.
+        workspace.update(cx, |w, _| w.beside.insert("wai.terminal".into(), true));
         // Even if Enter came, this shell finds no `claude` to run.
         cx.simulate_keystrokes("ctrl-`");
         cx.simulate_input("PATH=/nonexistent");
         cx.simulate_keystrokes("enter ctrl-`");
-        assert!(!workspace.read_with(cx, |w, _| w.terminal_visible));
+        assert!(workspace.read_with(cx, |w, cx| {
+            w.tool_form(crate::tools::Tool::Terminal, cx).is_none()
+        }));
         cx.update(|window, cx| {
             workspace.update(cx, |w, cx| {
                 w.show_extensions(window, cx);
@@ -2129,7 +2772,9 @@ pub(crate) mod tests {
 
         click(ElementId::Name("ext-plugin:sample:0".into()), cx);
         assert!(workspace.read_with(cx, |w, _| w.settings_view().is_none()));
-        assert!(workspace.read_with(cx, |w, _| w.terminal_visible));
+        assert!(workspace.read_with(cx, |w, cx| {
+            w.tool_form(crate::tools::Tool::Terminal, cx).is_some()
+        }));
         let terminal = workspace.read_with(cx, |w, _| w.terminal().cloned().unwrap());
         let typed = "claude plugin install sample-plugin";
         let at_prompt = |cx: &mut VisualTestContext| {
@@ -2229,12 +2874,56 @@ indexes = ['{listed}']
         assert!(!has(("ext-offer", 0usize), cx));
     }
 
+    /// With nothing installed, offers open the Installed list, which has them. The search is
+    /// theirs too, and one no index lists has a page that says so.
+    #[gpui_kit::test]
+    fn account_offers_open_the_installed_list(cx: &mut TestAppContext) {
+        use wai_account::extensions::Synced;
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        indexed(&config, tmp.path(), &[PLAIN, OTHER]);
+        let (workspace, view, cx) = shown(&config, cx);
+        assert!(has(("ext-listing", 0usize), cx));
+        let synced = |id: &str, source: Option<&str>| Synced {
+            id: id.into(),
+            version: "1.0.0".into(),
+            source: source.map(Into::into),
+        };
+        let remote = vec![synced("other", Some("index")), synced("from-folder", None)];
+        workspace.update(cx, |w, cx| {
+            w.account.update(cx, |a, cx| {
+                a.remote_extensions = remote;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        assert!(has(("ext-offer", 1usize), cx) && !has(("ext-listing", 0usize), cx));
+        assert!(shows("ext-detail: other", cx));
+        click(("ext-offer", 1usize), cx);
+        assert!(shows("ext-empty-detail", cx));
+        let unlisted = Some("Not in your extension indexes");
+        assert_eq!(label("ext-empty-why", cx).as_deref(), unlisted);
+        assert!(!has("ext-offer-install-page", cx));
+        // While the indexes load, neither its page nor its row says that of it.
+        view.update(cx, |v, cx| v.refresh(cx));
+        assert_eq!(label("ext-empty-why", cx).as_deref(), Some("Loading…"));
+        let row = label(("ext-offer-not-listed", 1usize), cx);
+        assert_eq!(row.as_deref(), Some("Loading…"));
+        cx.run_until_parked();
+        assert_eq!(label("ext-empty-why", cx).as_deref(), unlisted);
+        search(&view, "another", cx);
+        assert!(has(("ext-offer", 0usize), cx) && !has(("ext-offer", 1usize), cx));
+        assert!(shows("ext-detail: other", cx), "found by its description");
+        search(&view, "zzz", cx);
+        assert!(!has(("ext-offer", 0usize), cx));
+    }
+
     #[gpui_kit::test]
     fn account_other_computers_not_installable_has_no_install(cx: &mut TestAppContext) {
         use crate::settings_view::account::tests::shows as labelled;
         use wai_account::extensions::Synced;
         let tmp = tempfile::tempdir().unwrap();
-        let (workspace, _view, cx) = other_computers(tmp.path(), cx);
+        let (workspace, view, cx) = other_computers(tmp.path(), cx);
         let synced = |id: &str, source: Option<&str>| Synced {
             id: id.into(),
             version: "1.0.0".into(),
@@ -2244,7 +2933,7 @@ indexes = ['{listed}']
         let remote = vec![
             synced("wai-gone", Some("index")),
             synced("from-folder", None),
-            synced("wai-git", Some("https://github.com/o/wai-git.git")),
+            synced("wai-git", Some("https://127.0.0.1:1/o/wai-git.git")),
         ];
         workspace.update(cx, |w, cx| {
             w.account.update(cx, |a, cx| {
@@ -2276,6 +2965,11 @@ indexes = ['{listed}']
         // A git source can be installed from anywhere.
         assert!(has(("ext-offer-install", 2usize), cx));
         assert!(!has(("ext-offer-not-listed", 2usize), cx));
+        // From its page too, which no index describes.
+        click(("ext-offer", 2usize), cx);
+        assert!(shows("ext-empty-detail", cx) && !has("ext-empty-why", cx));
+        cx.update(|window, cx| window.click("ext-offer-install-page", cx));
+        assert!(view.read_with(cx, |v, _| v.staging.is_some()));
     }
 
     #[gpui_kit::test]
@@ -2284,9 +2978,11 @@ indexes = ['{listed}']
         let tmp = tempfile::tempdir().unwrap();
         let (_workspace, view, cx) = other_computers(tmp.path(), cx);
 
+        assert!(shows("ext-detail: other", cx));
         click(("ext-offer-install", 0usize), cx);
         assert!(consent(cx), "Install opens the normal consent dialog");
         assert_eq!(installed(&view, cx).len(), 1, "nothing before consent");
+        assert!(shows("ext-detail: other", cx), "the click picks no row");
         click("consent-install", cx);
         let ids: Vec<_> = (installed(&view, cx).iter())
             .map(|i| i.manifest.id.as_str().to_string())

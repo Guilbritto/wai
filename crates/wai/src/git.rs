@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -57,10 +57,8 @@ pub(crate) fn command(dir: &Path) -> Command {
 }
 
 fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = command(dir)
-        .args(args)
-        .output()
-        .map_err(|e| format!("could not run git: {e}"))?;
+    let out =
+        proc::output(command(dir).args(args)).map_err(|e| format!("could not run git: {e}"))?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
     }
@@ -164,9 +162,7 @@ fn review_command(dir: &Path) -> Command {
 
 /// Review's `run`, untrimmed: stdout, or Git's first non-empty stderr line.
 fn review_out(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let out = review_command(dir)
-        .args(args)
-        .output()
+    let out = proc::output(review_command(dir).args(args))
         .map_err(|e| format!("could not run git: {e}"))?;
     if out.status.success() {
         return Ok(out.stdout);
@@ -272,33 +268,23 @@ pub(crate) fn diff_tab(root: &Path, base: &str) -> Result<Listing, String> {
 
 /// `git diff -M <base>`, streamed into `parse`.
 fn diff_listing(root: &Path, base: &str) -> Result<Listing, String> {
-    let mut child = review_command(root)
-        .args([
-            "-c",
-            "core.bigFileThreshold=10m",
-            "-c",
-            "core.quotePath=false",
-            "diff",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "-M",
-            base,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not run git: {e}"))?;
-    let mut stderr = child.stderr.take().expect("piped");
-    let errors = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        buf
-    });
-    let mut out = BufReader::new(child.stdout.take().expect("piped"));
-    let lines = std::iter::from_fn(move || {
+    let running = proc::Running::start(review_command(root).args([
+        "-c",
+        "core.bigFileThreshold=10m",
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "-M",
+        base,
+    ]))
+    .map_err(|e| format!("could not run git: {e}"))?;
+    let mut out = BufReader::new(running);
+    let lines = std::iter::from_fn(|| {
         let mut buf = Vec::new();
         match out.read_until(b'\n', &mut buf) {
             Ok(0) | Err(_) => None,
@@ -311,8 +297,7 @@ fn diff_listing(root: &Path, base: &str) -> Result<Listing, String> {
         }
     });
     let listing = parse(lines);
-    let status = child.wait().map_err(|e| e.to_string())?;
-    let stderr = errors.join().unwrap_or_default();
+    let (status, stderr) = out.into_inner().finish().map_err(|e| e.to_string())?;
     if status.success() {
         Ok(listing)
     } else {
@@ -347,10 +332,8 @@ pub(crate) fn status_letters(folder: &Path) -> std::collections::HashMap<PathBuf
         return Default::default();
     };
     // Reading must not rewrite the index: that wakes the watcher, which reads again.
-    let Ok(out) = review_command(&top)
-        .args(["status", "--porcelain=v1", "-z"])
-        .output()
-    else {
+    let mut status = review_command(&top);
+    let Ok(out) = proc::output(status.args(["status", "--porcelain=v1", "-z"])) else {
         return Default::default();
     };
     let text = String::from_utf8_lossy(&out.stdout);
@@ -406,6 +389,36 @@ pub(crate) fn head(folder: &Path) -> Option<Head> {
         folder: main,
         worktree,
     })
+}
+
+/// The main working tree of the repository `folder` is in, as `head` names it, read from Git's
+/// own files: no process, so a new session's project is known at once. `None` outside a repository.
+pub(crate) fn main_checkout(folder: &Path) -> Option<PathBuf> {
+    let folder = wai_settings::canonical(folder);
+    let root = folder.ancestors().find(|dir| {
+        let git = dir.join(".git");
+        git.is_file() || git.join("HEAD").exists()
+    })?;
+    Some(linked_to(root).unwrap_or_else(|| wai_settings::canonical(root)))
+}
+
+/// The main working tree when `root` is a linked worktree: its `.git` is a file that names its
+/// folder in the common dir. A submodule's common dir names its own folder in `core.worktree`; a
+/// bare repository has none.
+fn linked_to(root: &Path) -> Option<PathBuf> {
+    let file = std::fs::read_to_string(root.join(".git")).ok()?;
+    let dir = root.join(file.lines().next()?.strip_prefix("gitdir:")?.trim());
+    let common = std::fs::read_to_string(dir.join("commondir")).ok()?;
+    let common = wai_settings::canonical(&dir.join(common.trim()));
+    if common.ends_with(".git") {
+        return common.parent().map(Path::to_path_buf);
+    }
+    let config = std::fs::read_to_string(common.join("config")).ok()?;
+    let worktree = config.lines().find_map(|line| {
+        let value = line.trim().strip_prefix("worktree")?.trim_start();
+        Some(value.strip_prefix('=')?.trim().trim_matches('"'))
+    })?;
+    Some(wai_settings::canonical(&common.join(worktree)))
 }
 
 /// The first entry of `worktree list` is the main working tree; for a submodule it names
@@ -517,12 +530,9 @@ pub(crate) fn copy_untracked(main: &Path, worktree: &Path, patterns: &[String]) 
     }
     let mut found = std::collections::BTreeSet::new();
     for extra in [&[][..], &["--ignored", "--exclude-standard"][..]] {
-        let out = command(main)
-            .args(["ls-files", "--others", "-z"])
-            .args(extra)
-            .arg("--")
-            .args(&patterns)
-            .output();
+        let mut list = command(main);
+        list.args(["ls-files", "--others", "-z"]).args(extra);
+        let out = proc::output(list.arg("--").args(&patterns));
         if let Some(out) = out.ok().filter(|o| o.status.success()) {
             found.extend(
                 String::from_utf8_lossy(&out.stdout)
@@ -744,6 +754,9 @@ pub(crate) fn status(dir: &Path) -> Result<Status, String> {
         .collect();
     let mut status = parse_status(&porcelain, &unstaged, &staged, &untracked);
     if has_head(&root) {
+        if status.half_staged() {
+            status.count_half_staged(&read(&["diff-index", "-M", "--numstat", "-z", "HEAD"])?);
+        }
         // Commits no remote branch holds: `HEAD` is unpushed when there are any.
         let unpushed: usize = review_run(
             &root,
@@ -1596,6 +1609,45 @@ pub(crate) mod tests {
         assert!(!h.worktree);
     }
 
+    /// Whatever the repository, the main folder read from Git's files is the one Git names.
+    #[test]
+    fn main_checkout_is_the_folder_head_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(&tmp.path().join("r"), &[]);
+        std::fs::create_dir_all(root.join("src/deep")).unwrap();
+        let inside = create_worktree(&repo(&root).unwrap(), "x", "main").unwrap();
+        let outside = tmp.path().join("beside");
+        let beside = outside.to_str().unwrap();
+        git(&root, &["worktree", "add", "-b", "beside", beside]);
+        let (sup, wt) = submodule_worktree(&tmp.path().join("s"));
+        let (bare, clone) = cloned(&tmp.path().join("c"));
+        let of_bare = tmp.path().join("of-bare");
+        git(&bare, &["worktree", "add", of_bare.to_str().unwrap()]);
+        for folder in [
+            root.clone(),
+            root.join("src/deep"),
+            inside.path,
+            outside,
+            sup.join("inventories"),
+            wt,
+            sup,
+            clone,
+            of_bare.clone(),
+        ] {
+            let head = head(&folder).unwrap();
+            assert_eq!(main_checkout(&folder), Some(head.folder), "{folder:?}");
+        }
+        assert_eq!(main_checkout(&root.join("gone/away")), Some(root));
+        assert_eq!(
+            main_checkout(&of_bare),
+            Some(wai_settings::canonical(&of_bare))
+        );
+        // An empty `.git` is no repository, for Git either.
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir_all(plain.join(".git")).unwrap();
+        assert_eq!((main_checkout(&plain), head(&plain)), (None, None));
+    }
+
     #[test]
     fn detached_submodule_has_no_branch() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1634,6 +1686,22 @@ pub(crate) mod tests {
         assert_eq!(new.unstaged_lines, (2, 0));
         assert!(!s.files.iter().any(|f| f.path == "ignored.log"));
         assert_eq!(s.files.len(), 2);
+    }
+
+    /// A line staged, then changed again, is one line since the last commit, not two.
+    #[test]
+    fn cpr_status_counts_a_half_staged_file_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo_with(tmp.path(), &[]);
+        std::fs::write(root.join("a.txt"), "a\nstaged\n").unwrap();
+        git(&root, &["add", "a.txt"]);
+        std::fs::write(root.join("a.txt"), "a\nagain\n").unwrap();
+        std::fs::write(root.join("new.txt"), "x\n").unwrap();
+        let s = status(&root).unwrap();
+        let a = file_of(&s, "a.txt");
+        assert_eq!((a.staged_lines, a.unstaged_lines), ((2, 1), (1, 1)));
+        assert_eq!(a.lines, (2, 1), "as `git diff HEAD` counts it");
+        assert_eq!(s.lines(), (3, 1));
     }
 
     #[test]

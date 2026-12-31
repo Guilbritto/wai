@@ -24,6 +24,9 @@ pub enum Start {
     Exit,
 }
 
+const NOT_INSTALLED: &str =
+    "This build is not running from an installed wai.app, so it can't update itself.";
+
 /// The `.app` directory holding `exe` (`X.app/Contents/MacOS/<bin>`). The bundle, not the binary:
 /// replacing only the binary would run it against the old Info.plist and resources.
 pub fn bundle_root(exe: &Path) -> Result<PathBuf, String> {
@@ -34,12 +37,12 @@ pub fn bundle_root(exe: &Path) -> Result<PathBuf, String> {
         .filter(|d| d.file_name().is_some_and(|n| n == "Contents"))
         .and_then(Path::parent)
         .filter(|d| d.extension().is_some_and(|e| e == "app"))
-        .ok_or("this build is not running from an installed wai.app")?;
+        .ok_or(NOT_INSTALLED)?;
     // Gatekeeper runs a quarantined app from a read-only copy under AppTranslocation; replacing
     // that copy updates nothing the user will open again.
     if root.to_string_lossy().contains("/AppTranslocation/") {
         return Err(
-            "this copy is running from a temporary location; move wai to ~/Applications first"
+            "This copy is running from a temporary location. Move wai to ~/Applications first."
                 .into(),
         );
     }
@@ -81,7 +84,7 @@ pub fn blocker() -> Option<String> {
         Err(e) => return Some(e),
     };
     let (Some(dir), Some(name)) = (bundle.parent(), bundle.file_name()) else {
-        return Some("this build is not running from an installed wai.app".into());
+        return Some(NOT_INSTALLED.into());
     };
     let name = name.to_string_lossy();
     if writable(dir) && bundle_writable(&bundle) {

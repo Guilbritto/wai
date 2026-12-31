@@ -1,316 +1,226 @@
-//! The top bar: the focused session's title and the global actions. On macOS it is the title bar of the main panel; the rail holds the traffic
-//! lights.
+//! The top bar, the window's first row: the places, the project tabs, how many sessions wait for
+//! the user, the search and the account. On macOS it is the title bar, with the traffic lights in
+//! it.
+
+mod tabs;
+#[cfg(test)]
+mod tests;
+
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, TitleBar, h_flex};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
+use gpui_kit::component::{ActiveTheme as _, Icon, TitleBar, h_flex};
 use gpui_kit::*;
-use wai_ext::Bar;
 
-use crate::app::{
-    OpenPalette, ToggleAgents, ToggleBrowser, ToggleReview, ToggleSidebar, ToggleTerminal,
-};
+use crate::app::OpenPalette;
 use crate::appearance::fonts;
-use crate::aurora;
-use crate::bars::{TOP_ITEMS, drawn, ext_item, hide_entries, hide_menu};
-use crate::campo;
-use crate::chat::TurnState;
-use crate::sidebar::{SidebarTab, draft_title, session_title};
-use crate::workspace::{Pane, Workspace, folder_name};
+use crate::bars::in_menu;
+use crate::menus::account_menu;
+use crate::pins::{KeyMenu, hide_entries, hide_menu};
+use crate::workspace::{TOP_BAR, WIDE, Workspace};
+use crate::{aurora, campo};
 
-/// The title of the focused pane: its session's (a browser's session's), a draft's, else the
-/// project's.
-fn pane_title(pane: Option<&Pane>, project: &std::path::Path, cx: &App) -> String {
-    let owner = |pane: &Pane| match pane {
-        Pane::Browser(browser) => browser.read(cx).session.upgrade(),
-        _ => None,
-    };
-    match pane {
-        Some(Pane::Session(session)) => session_title(session.read(cx)).to_string(),
-        Some(p) if let Some(session) = owner(p) => session_title(session.read(cx)).to_string(),
-        Some(Pane::Draft(draft)) => draft_title(draft, cx),
-        Some(Pane::Review(review)) if let Some(session) = review.read(cx).session() => {
-            session_title(session.read(cx)).to_string()
-        }
-        Some(Pane::Editor(editor))
-            if let Some(tab) = editor.read(cx).tabs.get(editor.read(cx).active) =>
-        {
-            tab.read(cx).name()
-        }
-        _ => folder_name(project),
-    }
-}
+pub(crate) use tabs::state_word;
 
-/// The toolbar's height: the main panel's 4 px inset above it and the cards' 4 px below make it
-/// the mockup's 56 px `--toolbar-h`.
-pub(crate) const TOOLBAR_H: f32 = 48.;
-
-/// A glass capsule for toolbar buttons (the mockup's `.capsule`): 38 px, fully rounded.
-fn capsule(cx: &App) -> Div {
-    h_flex()
-        .flex_none()
-        .h(px(38.))
-        .px(px(2.))
-        .rounded_full()
-        .bg(campo::glass(cx))
-        .border_1()
-        .border_color(aurora::borda(cx))
-        .shadow_sm()
-}
-
-/// An icon button of a capsule (`.tb-btn`): 34 px, round, 16 px glyph; `pressed` is the accent.
-fn tb_button(
-    id: &'static str,
-    icon: Lucide,
-    label: impl Into<SharedString>,
-    pressed: bool,
-    cx: &App,
-) -> impl StatefulInteractiveElement + IntoElement {
-    let label: SharedString = label.into();
-    let (ring, hover) = (cx.theme().ring, cx.theme().list_hover);
-    let color = match pressed {
-        true => aurora::ceu(cx),
-        false => aurora::tinta_2(cx),
-    };
-    div()
-        .id(id)
-        .flex_none()
-        .size(px(34.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .border_1()
-        .border_color(transparent_black())
-        .cursor_pointer()
-        .text_color(color)
-        .hover(move |el| el.bg(hover))
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .tab_index(0)
-        .focus_visible(move |el| el.border_color(ring))
-        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-        .aria_selected(pressed)
-        .child(Icon::new(icon).with_size(px(16.)))
-        .test_support()
-}
+/// What is left of the bar to move the window by, however many tabs there are.
+const FREE: f32 = 28.;
 
 impl Workspace {
-    pub(crate) fn render_top_bar(&self, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
-        let needs_you = (self.visible_sessions())
-            .filter(|session| *session.read(cx).status() == TurnState::NeedsYou)
-            .count();
-        let pane = self.panes.get(self.focused_pane);
-        let title = match self.extensions_open {
-            true => "Extensions".to_string(),
-            // The Search view's screen is titled by it, over an editor or an empty pane.
-            false
-                if self.sidebar_tab == SidebarTab::Search
-                    && matches!(pane, Some(Pane::Editor(_) | Pane::Empty(_)) | None) =>
-            {
-                "Search".to_string()
-            }
-            false => pane_title(pane, &self.project, cx),
+    pub(crate) fn render_top_bar(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) -> impl IntoElement + use<> {
+        let search = match cfg!(target_os = "macos") {
+            true => "Search everything (⌘K)",
+            false => "Search everything (Ctrl+K)",
         };
-        let items = self.bar_items(Bar::Top, cx);
-        let drawn = (items.iter())
-            .filter(|i| drawn(i, &self.hidden_items))
-            .take(TOP_ITEMS);
-        let ext_items: Vec<_> = drawn
-            .enumerate()
-            .map(|(ix, item)| ext_item(item, true, ("topbar-item", ix), cx))
-            .collect();
-
-        // Clipped: in a very narrow window the title gives way, not the actions.
-        let left = h_flex()
-            .flex_1()
-            .w_0()
-            .min_w_0()
-            .overflow_hidden()
-            .gap_2()
-            .when(self.sidebar_hidden, |el| el.child(self.sidebar_button(cx)))
-            .child(
-                div()
-                    .id("topbar-title")
-                    .aria_label(title.clone())
-                    .test_support()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(fonts::ui(cx, 15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(aurora::tinta(cx))
-                    .child(title),
-            );
-
-        let palette = tb_button(
-            "topbar-palette",
-            Lucide::Search,
-            "Search and run commands…",
-            false,
-            cx,
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.open_palette(&OpenPalette, window, cx)));
-        let terminal = tb_button(
-            "topbar-terminal",
-            Lucide::Terminal,
-            "Toggle terminal",
-            self.terminal_visible,
-            cx,
-        )
-        .on_click(
-            cx.listener(|this, _, window, cx| this.toggle_terminal(&ToggleTerminal, window, cx)),
-        );
-        let review = tb_button(
-            "topbar-review",
-            Lucide::GitCompare,
-            "Show/Hide Review (⌘⌥R)",
-            self.review().is_some(),
-            cx,
-        )
-        .on_click(cx.listener(|this, _, window, cx| this.toggle_review(&ToggleReview, window, cx)));
-        let browser = crate::browser::BUILT.then(|| {
-            tb_button(
-                "topbar-browser",
-                Lucide::Globe,
-                "Show/Hide Browser (⌘⇧B)",
-                self.browser_shown(),
-                cx,
-            )
+        let palette = campo::bar_button("topbar-palette", Lucide::Search, search, 30., false, cx)
             .on_click(
-                cx.listener(|this, _, window, cx| this.toggle_browser(&ToggleBrowser, window, cx)),
+                cx.listener(|this, _, window, cx| this.open_palette(&OpenPalette, window, cx)),
             )
-        });
-        // Only while Agents is on the right: shows or hides its panel; the tooltip says how many
-        // need the user.
-        let agents = self.agents_right.then(|| {
-            let label = match needs_you {
-                0 => "Toggle agents".to_string(),
-                1 => "Toggle agents · 1 needs you".to_string(),
-                n => format!("Toggle agents · {n} need you"),
-            };
-            tb_button(
-                "topbar-agents",
-                Lucide::PanelRight,
-                label,
-                !self.agents_collapsed,
-                cx,
-            )
-            .on_click(
-                cx.listener(|this, _, window, cx| this.toggle_agents(&ToggleAgents, window, cx)),
-            )
-        });
-        // The extensions' items first, in a capsule of their own; then one capsule for the
-        // terminal, the palette and the inspector.
-        let own_items = [
-            self.shown("wai.terminal")
-                .then(|| terminal.into_any_element()),
-            browser
-                .filter(|_| self.shown("wai.browser-toggle"))
-                .map(|browser| browser.into_any_element()),
-            self.shown("wai.palette")
-                .then(|| palette.into_any_element()),
-            self.shown("wai.review-toggle")
-                .then(|| review.into_any_element()),
-            agents
-                .filter(|_| self.shown("wai.agents-toggle"))
-                .map(|agents| agents.into_any_element()),
-        ];
-        let own_items: Vec<_> = own_items.into_iter().flatten().collect();
+            .test_support();
         let right = h_flex()
             .debug_selector(|| "topbar-actions".into())
             // The title bar moves the window on a press anywhere in it, then a 1 px move, and
             // zooms on a double click; neither may start on a button.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .flex_1()
-            .w_0()
-            .min_w(px(160.))
-            .justify_end()
+            .flex_none()
             .gap(px(8.))
-            .children((!ext_items.is_empty()).then(|| {
-                capsule(cx)
-                    .debug_selector(|| "topbar-items".into())
-                    .children(ext_items)
-            }))
-            .children((!own_items.is_empty()).then(|| {
-                capsule(cx)
-                    .debug_selector(|| "topbar-capsule".into())
-                    .children(own_items)
-            }));
-        let mut own = vec![
-            ("wai.palette", "Command palette"),
-            ("wai.terminal", "Terminal"),
-            ("wai.review-toggle", "Review"),
-        ];
-        // Listed only while its button can show.
-        if crate::browser::BUILT {
-            own.push(("wai.browser-toggle", "Browser"));
-        }
-        if self.agents_right {
-            own.push(("wai.agents-toggle", "Agents panel"));
-        }
-        let entries = hide_entries(&own, &items);
+            .children(self.waiting_button(window, cx))
+            .children(self.shown("wai.palette").then_some(palette))
+            .child(self.account_button(cx));
+        let entries = hide_entries(&[("wai.palette", "Search")], &[]);
         let (hidden, workspace) = (self.hidden_items.clone(), cx.entity().downgrade());
+        let build: Rc<dyn Fn(PopupMenu) -> PopupMenu> =
+            Rc::new(move |menu| hide_menu(menu, &entries, &hidden, workspace.clone()));
+        let menu = window.use_keyed_state("topbar-menu", cx, |_, _| KeyMenu::default());
+        let opened = menu.read(cx).menu_over("topbar").map(|menu| {
+            let under = anchored()
+                .anchor(Anchor::TopRight)
+                .snap_to_window_with_margin(px(8.))
+                .child(menu);
+            div()
+                .absolute()
+                .right(px(12.))
+                .bottom(px(4.))
+                .child(deferred(under).with_priority(gpui_kit::base::POPUP_PRIORITY))
+        });
 
         let bar = h_flex()
             .id("topbar")
             .debug_selector(|| "topbar".into())
-            // Width 0, then grown: the title bar's row sizes to its content otherwise, and a long
-            // project name would push the actions out of the window.
+            .relative()
+            // Width 0, then grown: the title bar's row sizes to its content otherwise, and many
+            // tabs would push the actions out of the window.
             .w_0()
             .flex_1()
             .h_full()
-            .gap_3()
-            .pl(px(10.))
-            .pr_1()
+            .gap(px(8.))
+            .pr(px(12.))
             .items_center()
-            .child(left)
+            .child(self.render_places(cx))
+            .child(self.render_tabs(window, cx))
+            .child(
+                div()
+                    .id("topbar-free")
+                    .flex_1()
+                    .min_w(px(FREE))
+                    .h_full()
+                    .test_support(),
+            )
             .child(right)
+            .children(opened)
             .test_support()
-            .context_menu(move |menu, _, _| hide_menu(menu, &entries, &hidden, workspace.clone()));
+            // The right-click's menu, from any of its buttons; a tab has its own.
+            .on_key_down({
+                let build = build.clone();
+                move |event, window, cx| {
+                    let key = &event.keystroke;
+                    if key.key != "f10" || !key.modifiers.shift || in_menu(window) {
+                        return;
+                    }
+                    let Some(focus) = window.focused(cx) else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    menu.update(cx, |menu, cx| {
+                        menu.open("topbar".into(), focus, |m, _, _| build(m), window, cx)
+                    });
+                }
+            })
+            .context_menu(move |menu, _, _| build(menu));
         if cfg!(target_os = "macos") {
-            // The rail owns the traffic lights; this row starts at the main panel's edge.
+            // After the traffic lights; full screen has none, and there the title bar brings a
+            // `pl_3` of its own.
+            let start = match window.is_fullscreen() {
+                true => px(16.) - rems(0.75).to_pixels(window.rem_size()),
+                false => px(86.),
+            };
             TitleBar::new()
                 .bg(transparent_black())
-                .pl_0()
-                .h(px(TOOLBAR_H))
+                .border_0()
+                .pl(start)
+                .h(px(TOP_BAR))
                 .child(bar)
                 .into_any_element()
         } else {
             h_flex()
-                .h(px(TOOLBAR_H))
-                .pl_3()
+                .flex_none()
+                .h(px(TOP_BAR))
+                .pl(px(16.))
                 .child(bar)
                 .into_any_element()
         }
     }
 
-    /// Brings the sidebar back; shown only while it is hidden.
-    fn sidebar_button(&self, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
-        Button::new("topbar-sidebar")
+    /// How many sessions need the user, in every project; none, no button. A click goes to the one
+    /// that has waited the longest, the next click to the next.
+    fn waiting_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let n = self.waiting(cx).len();
+        let label = format!("{n} waiting for you");
+        let words = match window.viewport_size().width < px(WIDE) {
+            true => format!("{n} waiting"),
+            false => label.clone(),
+        };
+        let (ring, hover) = (cx.theme().ring, aurora::hover_over(cx));
+        (n > 0).then(|| {
+            h_flex()
+                .id("topbar-waiting")
+                .flex_none()
+                .h(px(30.))
+                .px(px(9.))
+                .rounded(px(campo::RADIUS))
+                .border_1()
+                .border_color(transparent_black())
+                .cursor_pointer()
+                .whitespace_nowrap()
+                .text_size(fonts::ui(cx, 13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(aurora::brasa_text(cx))
+                .hover(move |el| el.bg(hover))
+                .role(Role::Button)
+                .aria_label(label)
+                .tab_index(0)
+                .focus_visible(move |el| el.border_color(ring))
+                .tooltip(campo::tip("Go to the next one, the longest wait first"))
+                .on_click(cx.listener(|this, _, window, cx| this.show_next_waiting(window, cx)))
+                .child(words)
+                .test_support()
+        })
+    }
+
+    /// The account's disc: its initial, or a person when no one is signed in.
+    fn account_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let account = self.account.read(cx);
+        let login = account.login().filter(|login| !login.is_empty());
+        let label = match login {
+            Some(login) => format!("Account, {login}"),
+            None => "Account, not signed in".into(),
+        };
+        let mark = match login.and_then(|login| login.chars().next()) {
+            Some(letter) => div()
+                .text_size(fonts::ui(cx, 12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(aurora::tinta(cx))
+                .child(letter.to_uppercase().to_string())
+                .into_any_element(),
+            None => Icon::new(Lucide::User)
+                .size(px(15.))
+                .text_color(aurora::tinta_2(cx))
+                .into_any_element(),
+        };
+        let workspace = cx.entity();
+        Button::new("topbar-account")
             .ghost()
-            .small()
-            .icon(IconName::PanelLeft)
-            .tooltip("Toggle sidebar")
-            .accessibility_label("Toggle sidebar")
-            .on_click(
-                cx.listener(|this, _, window, cx| this.toggle_sidebar(&ToggleSidebar, window, cx)),
-            )
+            .flex_none()
+            .size(px(28.))
+            .p_0()
+            .rounded_full()
+            .bg(aurora::selected(cx))
+            .accessibility_label(label.clone())
+            .tooltip(label)
+            .child(mark)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+                account_menu(menu, &workspace, window, cx)
+            })
     }
 }
 
 #[cfg(test)]
-mod tests {
+mod review_tests {
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 
     use crate::chat::TurnState;
-    use crate::lifecycle::Lifecycle;
     use crate::sidebar::tests::{label, with_sessions};
-    use crate::workspace::Pane;
     use crate::workspace::Workspace;
-    use crate::workspace::tests::{click, menu_item, toggle_review_pane, wait_until};
+    use crate::workspace::tests::{click, menu_item, wait_until};
 
     /// One idle session, shown in the focused pane.
     fn shown_session(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
@@ -326,20 +236,6 @@ mod tests {
         (workspace, cx)
     }
 
-    fn set(
-        workspace: &Entity<Workspace>,
-        lifecycle: Lifecycle,
-        state: TurnState,
-        cx: &mut VisualTestContext,
-    ) {
-        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
-        session.update(cx, |s, cx| {
-            s.model.state = state;
-            s.set_lifecycle(lifecycle, cx);
-        });
-        cx.run_until_parked();
-    }
-
     use gpui_kit::test::TestWindowExt as _;
 
     fn review_button(cx: &mut VisualTestContext) -> gpui_kit::test::ElementSnapshot {
@@ -347,29 +243,6 @@ mod tests {
             window.render_frame(cx);
             window.find("topbar-review")
         })
-    }
-
-    #[gpui_kit::test]
-    fn rev_review_button_sits_between_search_and_inspector(cx: &mut TestAppContext) {
-        let (workspace, cx) = shown_session(cx);
-        workspace.update(cx, |w, _| w.agents_right = true);
-        cx.run_until_parked();
-        let x = |id: &'static str, cx: &mut VisualTestContext| {
-            cx.update(|window, cx| {
-                window.render_frame(cx);
-                window.find(id).bounds().center().x
-            })
-        };
-        let (search, review, inspector) = (
-            x("topbar-palette", cx),
-            x("topbar-review", cx),
-            x("topbar-agents", cx),
-        );
-        assert!(search < review && review < inspector);
-        assert_eq!(
-            label("topbar-review", cx).as_deref(),
-            Some("Show/Hide Review (⌘⌥R)")
-        );
     }
 
     #[gpui_kit::test]
@@ -386,7 +259,7 @@ mod tests {
         let (workspace, cx) = shown_session(cx);
         click("topbar-review", cx);
         assert!(workspace.read_with(cx, |w, _| w.review().is_some()));
-        click("review-close", cx);
+        click("tool-close", cx);
         assert!(workspace.read_with(cx, |w, _| w.review().is_none()));
         assert_eq!(review_button(cx).selected(), Some(false));
         click("topbar-review", cx);
@@ -399,90 +272,11 @@ mod tests {
     #[gpui_kit::test]
     fn rev_hidden_review_button_keeps_the_shortcut(cx: &mut TestAppContext) {
         let (workspace, cx) = shown_session(cx);
-        menu_item("topbar", "Review", cx);
+        menu_item("tools", "Review", cx);
         assert!(label("topbar-review", cx).is_none());
         cx.simulate_keystrokes("secondary-alt-r");
         assert!(workspace.read_with(cx, |w, _| w.review().is_some()));
         cx.simulate_keystrokes("secondary-alt-r");
         assert!(workspace.read_with(cx, |w, _| w.review().is_none()));
-    }
-
-    /// Review open on the shown session, whose folder is a repository of `n` untracked files.
-    fn reviewing_files(
-        n: usize,
-        workspace: &Entity<Workspace>,
-        cx: &mut VisualTestContext,
-    ) -> Entity<crate::review::ReviewPane> {
-        let tmp = tempfile::tempdir().unwrap();
-        let repo = crate::git::tests::repo_with(&tmp.path().join("repo"), &[]);
-        for i in 0..n {
-            std::fs::write(repo.join(format!("f{i}.txt")), "x\n").unwrap();
-        }
-        std::mem::forget(tmp);
-        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
-        session.update(cx, |s, _| s.cwd = repo);
-        toggle_review_pane(workspace, cx);
-        let pane = workspace.read_with(cx, |w, _| w.review().cloned().unwrap());
-        wait_until(cx, "the files", |cx| {
-            pane.read_with(cx, |p, _| !p.busy() && p.count() == Some(n))
-        });
-        pane
-    }
-
-    #[gpui_kit::test]
-    fn rev_review_focused_toolbar_describes_the_reviewed_session(cx: &mut TestAppContext) {
-        let (workspace, cx) = shown_session(cx);
-        reviewing_files(2, &workspace, cx);
-        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
-        let title = session.read_with(cx, |s, _| crate::sidebar::session_title(s).to_string());
-        let review = workspace.read_with(cx, |w, _| {
-            w.panes
-                .iter()
-                .position(|p| matches!(p, Pane::Review(_)))
-                .unwrap()
-        });
-        cx.update(|window, cx| workspace.update(cx, |w, cx| w.focus_pane(review, window, cx)));
-        cx.run_until_parked();
-        assert_eq!(label("topbar-title", cx).as_deref(), Some(title.as_str()));
-    }
-
-    /// SC-66: the toolbar is the title, then the buttons; the activity viewer is gone.
-    #[gpui_kit::test]
-    fn cpr_toolbar_shows_title_then_buttons_only(cx: &mut TestAppContext) {
-        let (workspace, cx) = shown_session(cx);
-        set(&workspace, Lifecycle::Active, TurnState::Working, cx);
-        let session = workspace.read_with(cx, |w, _| w.sessions[0].clone());
-        session.update(cx, |s, _| {
-            s.model.usage = Some(crate::chat::UsageInfo {
-                used: 1000,
-                size: 200_000,
-                cost_usd: Some(0.42),
-            });
-        });
-        cx.run_until_parked();
-        let x = |id: &'static str, cx: &mut VisualTestContext| {
-            cx.update(|window, cx| {
-                window.render_frame(cx);
-                window.find(id).bounds().center().x
-            })
-        };
-        let (title, search, terminal) = (
-            x("topbar-title", cx),
-            x("topbar-palette", cx),
-            x("topbar-terminal", cx),
-        );
-        assert!(title < terminal && title < search, "title first");
-        for gone in [
-            "topbar-status",
-            "topbar-status-text",
-            "topbar-timer",
-            "topbar-usage",
-            "topbar-project",
-            "session-usage",
-            "session-cost",
-        ] {
-            assert_eq!(label(gone, cx), None, "{gone}");
-            assert!(cx.debug_bounds(gone).is_none(), "{gone}");
-        }
     }
 }

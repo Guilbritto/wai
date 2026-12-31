@@ -135,7 +135,10 @@ pub enum UpdateStatus {
         release: Release,
         why: Option<String>,
     },
+    /// The last check failed.
     Failed(String),
+    /// The build that was ready could not be installed.
+    NotInstalled(String),
 }
 
 impl UpdateStatus {
@@ -150,7 +153,7 @@ impl UpdateStatus {
                 Some(why) => format!("{}. {why}", release.text()),
                 None => release.text(),
             },
-            Self::Failed(e) => e.clone(),
+            Self::Failed(e) | Self::NotInstalled(e) => e.clone(),
         })
     }
 }

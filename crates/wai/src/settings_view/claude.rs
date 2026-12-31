@@ -3,11 +3,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Sizable as _, h_flex, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use wai_ext::panel::clamp;
 use wai_settings::claude::{ClaudeData, Entry, McpSource, McpStatus, short};
@@ -22,7 +23,6 @@ use wai_ext::panel::Tone as Look;
 pub(crate) struct Group {
     pub title: String,
     pub rows: Vec<Row>,
-    pub add_soon: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -53,6 +53,10 @@ pub(crate) enum McpCheck {
     Failed(String),
 }
 
+/// A server missing from the check's list, and where that comes from.
+const NOT_REPORTED: &str = "Claude did not report this server";
+const NOT_REPORTED_WHY: &str = "It is not in the list that claude mcp list prints";
+
 /// The status line of an MCP server row.
 pub(crate) fn status_line(check: &McpCheck, name: &str, enabled: bool) -> (Tone, String) {
     let muted = |t: &str| (Tone::Muted, t.to_string());
@@ -76,7 +80,7 @@ pub(crate) fn status_line(check: &McpCheck, name: &str, enabled: bool) -> (Tone,
             ),
             Some(McpStatus::Disabled) => muted("Off for this project"),
             Some(McpStatus::Other(t)) => (Tone::Muted, clamp(t, 160)),
-            None => muted("Not listed by claude mcp list"),
+            None => muted(NOT_REPORTED),
         },
     }
 }
@@ -128,7 +132,6 @@ pub(crate) fn plugin_groups(data: &ClaudeData, home: &Path) -> Vec<Group> {
         .map(|(title, rows)| Group {
             title: title.to_string(),
             rows,
-            add_soon: true,
         })
         .collect()
 }
@@ -142,14 +145,15 @@ pub(crate) fn mcp_groups(data: &ClaudeData, check: &McpCheck) -> Vec<Group> {
     ];
     for (ix, s) in data.mcp.iter().enumerate() {
         let (g, badge) = match &s.source {
-            McpSource::Plugin(name) => (0, format!("plugin: {name}")),
-            McpSource::User => (1, "user".to_string()),
-            McpSource::Local => (2, "local".to_string()),
-            McpSource::Project => (2, ".mcp.json".to_string()),
+            McpSource::Plugin(name) => (0, Some(format!("plugin: {name}"))),
+            // Its group's title says it.
+            McpSource::User => (1, None),
+            McpSource::Local => (2, Some("local".to_string())),
+            McpSource::Project => (2, Some(".mcp.json".to_string())),
         };
         groups[g].1.push(Row {
             name: s.label.clone(),
-            badge: Some(badge),
+            badge,
             path: None,
             summary: Some(s.transport.to_string()),
             status: Some(status_line(check, &s.name, s.enabled)),
@@ -170,14 +174,12 @@ pub(crate) fn mcp_groups(data: &ClaudeData, check: &McpCheck) -> Vec<Group> {
             status: None,
             control: Control::Soon,
         }],
-        add_soon: false,
     };
     (groups.into_iter())
         .filter(|(_, rows)| !rows.is_empty())
         .map(|(title, rows)| Group {
             title: title.into(),
             rows,
-            add_soon: false,
         })
         .chain([connectors])
         .collect()
@@ -191,24 +193,13 @@ pub(crate) fn entry_groups(entries: &[Entry], kind: &'static str, home: &Path) -
             groups.push(Group {
                 title: e.group.clone(),
                 rows: Vec::new(),
-                add_soon: matches!(e.group.as_str(), "User" | "Project"),
             });
         }
-        // Hooks from plugins share one group; the plugin is the row's name.
-        let plugin = if e.group == "From plugins" {
-            &e.name
-        } else {
-            &e.group
-        };
-        let path = if e.read_only {
-            format!("plugin: {plugin}")
-        } else {
-            short(&e.path, home)
-        };
         groups.last_mut().expect("pushed above").rows.push(Row {
             name: e.name.clone(),
             badge: None,
-            path: Some(path),
+            // A plugin's entry has none: its group, or its own name, is the plugin.
+            path: (!e.read_only).then(|| short(&e.path, home)),
             summary: Some(e.summary.clone()).filter(|s| !s.is_empty()),
             status: None,
             control: Control::Open {
@@ -222,7 +213,48 @@ pub(crate) fn entry_groups(entries: &[Entry], kind: &'static str, home: &Path) -
     groups
 }
 
-/// Keeps the rows whose name, badge, path or summary hold `query`, and the groups left with any.
+/// What a Claude page with nothing to list says, and how to add the first one (code between
+/// backticks): the places `read_claude` reads. MCP always lists the claude.ai connectors.
+fn none_text(section: Section) -> Option<(&'static str, &'static str)> {
+    Some(match section {
+        Section::Plugins => (
+            "No plugins installed",
+            "Install one with `/plugin` in Claude.",
+        ),
+        Section::Skills => (
+            "No skills found",
+            "Add a folder with a `SKILL.md` to `~/.claude/skills`, or to `.claude/skills` in this project.",
+        ),
+        Section::Instructions => (
+            "No instruction files found",
+            "Add a `CLAUDE.md` to this project, or `~/.claude/CLAUDE.md` for every project.",
+        ),
+        Section::Agents => (
+            "No subagents found",
+            "Add a `.md` file to `~/.claude/agents`, or to `.claude/agents` in this project.",
+        ),
+        Section::Hooks => (
+            "No hooks set",
+            "Add one under `hooks` in `~/.claude/settings.json`, or in this project's `.claude/settings.json`.",
+        ),
+        _ => return None,
+    })
+}
+
+/// `text` without its backticks, and the ranges that were between them.
+fn code_ranges(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let (mut plain, mut code) = (String::new(), Vec::new());
+    for (ix, part) in text.split('`').enumerate() {
+        if ix % 2 == 1 {
+            code.push(plain.len()..plain.len() + part.len());
+        }
+        plain.push_str(part);
+    }
+    (plain, code)
+}
+
+/// Keeps the rows whose name, badge, path or summary hold `query`, or all of a group whose title
+/// does, and the groups left with any.
 pub(crate) fn filter(groups: Vec<Group>, query: &str) -> Vec<Group> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -237,7 +269,9 @@ pub(crate) fn filter(groups: Vec<Group>, query: &str) -> Vec<Group> {
     };
     (groups.into_iter())
         .map(|mut g| {
-            g.rows.retain(&keep);
+            if !has(&g.title) {
+                g.rows.retain(&keep);
+            }
             g
         })
         .filter(|g| !g.rows.is_empty())
@@ -327,54 +361,20 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// The buttons beside a Claude page's title.
+    /// The button beside a Claude page's title.
     pub(super) fn claude_actions(&self, section: Section, cx: &mut Context<Self>) -> Option<Div> {
-        let buttons = match section {
-            Section::Plugins => [
-                Button::new("soon-browse").small().label("Browse"),
-                Button::new("soon-plugins-menu")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Ellipsis)
-                    .tooltip("Coming soon"),
-            ]
-            .into_iter()
-            .collect::<Vec<_>>(),
-            Section::Mcp => {
-                let running = self.mcp_check == McpCheck::Running;
-                let check = Button::new("mcp-check")
-                    .small()
-                    .label(if running {
-                        "Checking…"
-                    } else {
-                        "Check status"
-                    })
-                    // Enabled while running: a newer check replaces the older one.
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CheckMcp)));
-                return Some(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(check)
-                        .child(
-                            Button::new("soon-add-server")
-                                .small()
-                                .label("Add server…")
-                                .disabled(true),
-                        )
-                        .child(aurora::soon(cx)),
-                );
-            }
-            _ => return None,
-        };
-        let mut row = h_flex().gap_2().items_center();
-        for (ix, button) in buttons.into_iter().enumerate() {
-            row = row.child(button.disabled(true));
-            if ix == 0 {
-                row = row.child(aurora::soon(cx));
-            }
+        if section != Section::Mcp {
+            return None;
         }
-        Some(row)
+        let label = match self.mcp_check == McpCheck::Running {
+            true => "Checking…",
+            false => "Check status",
+        };
+        let check = campo::button(Button::new("mcp-check").label(label), cx)
+            // Enabled while running: a newer check replaces the older one.
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::CheckMcp)));
+        // Wider than the button: in a narrow window it goes under the long lead.
+        Some(h_flex().min_w(px(200.)).justify_end().child(check))
     }
 
     /// The groups of a Claude page, unfiltered.
@@ -408,7 +408,7 @@ impl SettingsView {
         let learn_more = (section == Section::Plugins).then(|| {
             div()
                 .id("plugins-learn-more")
-                .text_color(cx.theme().link)
+                .text_color(aurora::ceu(cx))
                 .cursor_pointer()
                 .child("Learn more about Claude Code plugins")
                 .on_click(|_, _, cx| cx.open_url("https://code.claude.com/docs/en/plugins"))
@@ -419,38 +419,87 @@ impl SettingsView {
         let all = self.claude_groups(data, section);
         let total: usize = all.iter().map(|g| g.rows.len()).sum();
         let searching = !query.is_empty();
+        // A file that cannot be read may hold some: its problem is all there is to say.
+        let none = (all.is_empty() && !searching && data.problems.is_empty())
+            .then(|| none_text(section))
+            .flatten()
+            .map(|(title, how)| {
+                let (how, code) = code_ranges(how);
+                let body = campo::code_text(
+                    how.clone(),
+                    code,
+                    fonts::editor_family(cx),
+                    Default::default(),
+                );
+                let body = Some(body.into_any_element());
+                div()
+                    .id("settings-none")
+                    .aria_label(title)
+                    .aria_description(how)
+                    .py(px(40.))
+                    .child(campo::empty(section.icon(), title, body, Vec::new(), cx))
+                    .test_support()
+            });
+        let no_servers = section == Section::Mcp
+            && data.mcp.is_empty()
+            && !searching
+            && data.problems.is_empty();
+        let no_servers = no_servers.then(|| {
+            let text = "No MCP servers found";
+            div()
+                .id("mcp-none")
+                .aria_label(text)
+                .pl_3()
+                .text_size(fonts::ui(cx, 13.))
+                .text_color(muted)
+                .child(text)
+                .test_support()
+        });
         let order: Vec<String> = all.iter().map(|g| g.title.clone()).collect();
         let groups = filter(all, query);
         v_flex()
             .gap(px(18.))
             .children(learn_more)
             .children(problems)
+            .children(none)
+            .children(no_servers)
             .children(groups.into_iter().enumerate().map(|(ix, group)| {
-                let open =
-                    searching || group_open(&self.toggled, section, &order, &group.title, total);
+                // A search opens every group: none folds.
+                let open = (!searching)
+                    .then(|| group_open(&self.toggled, section, &order, &group.title, total));
                 self.group(section, ix, group, open, cx)
             }))
     }
 
+    /// A group of a Claude page. `open`: whether it is unfolded, or `None` when it cannot fold.
     fn group(
         &self,
         section: Section,
         ix: usize,
         group: Group,
-        open: bool,
+        open: Option<bool>,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (muted, faint) = (cx.theme().muted_foreground, aurora::nevoa_2(cx));
+        let muted = cx.theme().muted_foreground;
         let title = group.title.clone();
+        // The Coming soon row stands for no entry.
+        let count = (group.rows.iter().any(|r| r.control != Control::Soon)).then(|| {
+            let count = group.rows.len().to_string();
+            campo::chip(count.clone(), cx)
+                .id(format!("settings-group-count-{ix}"))
+                .aria_label(count)
+                .test_support()
+        });
         let header = h_flex()
+            .id(("settings-group", ix))
+            .h(px(campo::H))
             .gap_2()
             .items_center()
-            .child(
-                h_flex()
-                    .id(("settings-group", ix))
-                    .flex_1()
-                    .gap_2()
-                    .items_center()
+            .map(|el| match open {
+                // In line with the page's title over it.
+                None => el.pl_4(),
+                Some(open) => el
+                    .pl_3()
                     .cursor_pointer()
                     .child(
                         gpui_kit::component::Icon::new(if open {
@@ -459,23 +508,7 @@ impl SettingsView {
                             IconName::ChevronRight
                         })
                         .with_size(px(14.))
-                        .text_color(faint),
-                    )
-                    .child(
-                        div()
-                            .text_size(fonts::ui(cx, 13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(cx.theme().foreground)
-                            .child(clamp(&group.title, 80)),
-                    )
-                    .child(
-                        div()
-                            .px(px(6.))
-                            .rounded_full()
-                            .bg(aurora::vidro(cx))
-                            .text_size(fonts::ui(cx, 11.))
-                            .text_color(muted)
-                            .child(group.rows.len().to_string()),
+                        .text_color(aurora::nevoa_2(cx)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let key = (section, title.clone());
@@ -483,24 +516,24 @@ impl SettingsView {
                             this.toggled.insert(key);
                         }
                         cx.notify();
-                    }))
-                    .test_support(),
+                    })),
+            })
+            .child(
+                div()
+                    .text_size(fonts::ui(cx, 13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(cx.theme().foreground)
+                    .child(campo::marked(&clamp(&group.title, 80), &self.query, cx)),
             )
-            .children(group.add_soon.then(|| {
-                Button::new(("soon-add", ix))
-                    .ghost()
-                    .small()
-                    .icon(IconName::Plus)
-                    .tooltip("Coming soon")
-                    .disabled(true)
-            }));
-        let rows = open.then(|| {
+            .children(count)
+            .test_support();
+        let rows = open.unwrap_or(true).then(|| {
             let rows: Vec<_> = (group.rows.iter())
                 .map(|row| self.claude_row(row, muted, cx))
                 .collect();
             super::card(rows, cx)
         });
-        v_flex().gap_2().child(header.pl_3()).children(rows)
+        v_flex().gap_2().child(header).children(rows)
     }
 
     fn claude_row(&self, row: &Row, muted: Hsla, cx: &mut Context<Self>) -> Div {
@@ -512,30 +545,29 @@ impl SettingsView {
                 Tone::Err => Look::Danger,
             };
             let busy = *tone == Tone::Muted && text == "Checking…";
-            campo::status(look, busy, text.clone(), cx)
+            let line = campo::status(look, busy, text.clone(), cx);
+            match (&row.control, text.as_str()) {
+                (Control::Mcp { ix, .. }, NOT_REPORTED) => line
+                    .id(format!("mcp-not-reported-{ix}"))
+                    .aria_label(NOT_REPORTED)
+                    .aria_description(NOT_REPORTED_WHY)
+                    .tooltip(campo::tip(NOT_REPORTED_WHY))
+                    .test_support()
+                    .into_any_element(),
+                _ => line.into_any_element(),
+            }
         });
         let control = match &row.control {
             Control::Plugin { ix, on, locked } => {
                 let ix = *ix;
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        Switch::new(("plugin-toggle", ix))
-                            .checked(*on)
-                            .disabled(*locked || self.busy || self.claude.is_none())
-                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
-                                this.toggle_plugin(ix, *on, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new(("plugin-menu", ix))
-                            .ghost()
-                            .small()
-                            .icon(IconName::Ellipsis)
-                            .tooltip("Update, uninstall: coming soon")
-                            .disabled(true),
-                    )
+                h_flex().child(
+                    Switch::new(("plugin-toggle", ix))
+                        .checked(*on)
+                        .disabled(*locked || self.busy || self.claude.is_none())
+                        .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                            this.toggle_plugin(ix, *on, cx)
+                        })),
+                )
             }
             Control::Mcp { ix, on, toggleable } => {
                 let ix = *ix;
@@ -558,15 +590,12 @@ impl SettingsView {
                 read_only,
             } => {
                 let (path, read_only) = (path.clone(), *read_only);
+                let id = ElementId::NamedInteger(format!("open-{kind}").into(), *ix as u64);
                 h_flex().child(
-                    Button::new(ElementId::NamedInteger(
-                        format!("open-{kind}").into(),
-                        *ix as u64,
-                    ))
-                    .small()
-                    .icon(IconName::ExternalLink)
-                    .label("Open")
-                    .rounded_full()
+                    campo::button(
+                        Button::new(id).icon(IconName::ExternalLink).label("Open"),
+                        cx,
+                    )
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(SettingsEvent::Open {
                             path: path.clone(),
@@ -591,15 +620,11 @@ impl SettingsView {
                             query,
                             cx,
                         )))
-                        .children(row.badge.clone().map(|b| {
-                            div()
-                                .px(px(6.))
-                                .rounded_full()
-                                .bg(aurora::vidro(cx))
-                                .text_size(fonts::ui(cx, 11.))
-                                .text_color(muted)
-                                .child(campo::marked(&clamp(&b, 80), query, cx))
-                        })),
+                        .children(
+                            row.badge
+                                .clone()
+                                .map(|b| campo::chip(campo::marked(&clamp(&b, 80), query, cx), cx)),
+                        ),
                 )
                 .children(row.path.clone().map(|p| {
                     div()
@@ -700,7 +725,6 @@ mod tests {
                 "Set in this project's .claude/settings.json".into()
             ))
         );
-        assert!(groups.iter().all(|g| g.add_soon));
     }
 
     #[test]
@@ -746,15 +770,15 @@ mod tests {
             ]
         );
         let rows: Vec<_> = groups[..3].iter().flat_map(|g| &g.rows).collect();
-        let badges: Vec<_> = rows.iter().map(|r| r.badge.as_deref().unwrap()).collect();
+        let badges: Vec<_> = rows.iter().map(|r| r.badge.as_deref()).collect();
         assert_eq!(
             badges,
             [
-                "plugin: alpha",
-                "plugin: beta",
-                "user",
-                "local",
-                ".mcp.json"
+                Some("plugin: alpha"),
+                Some("plugin: beta"),
+                None,
+                Some("local"),
+                Some(".mcp.json")
             ]
         );
         let summaries: Vec<_> = rows.iter().map(|r| r.summary.as_deref().unwrap()).collect();
@@ -770,7 +794,6 @@ mod tests {
         assert_eq!(controls[3], &mcp(3, true, true));
         assert_eq!(controls[4], &mcp(4, true, false));
         let connectors = &groups[3];
-        assert!(!connectors.add_soon);
         assert_eq!(connectors.rows.len(), 1);
         assert_eq!(
             connectors.rows[0].name,
@@ -844,7 +867,7 @@ mod tests {
         );
         assert_eq!(
             line(&done(McpStatus::Connected), "b", true),
-            t(Tone::Muted, "Not listed by claude mcp list")
+            t(Tone::Muted, "Claude did not report this server")
         );
     }
 
@@ -866,9 +889,8 @@ mod tests {
         let groups = super::entry_groups(&entries, "skill", Path::new("/h"));
         let titles: Vec<_> = groups.iter().map(|g| g.title.as_str()).collect();
         assert_eq!(titles, ["User", "Project", "alpha"]);
-        let soon: Vec<_> = groups.iter().map(|g| g.add_soon).collect();
-        assert_eq!(soon, [true, true, false]);
-        assert_eq!(groups[2].rows[0].path.as_deref(), Some("plugin: alpha"));
+        // The group's title is the plugin.
+        assert_eq!(groups[2].rows[0].path, None);
         assert_eq!(
             groups[0].rows[0].path.as_deref(),
             Some("~/.claude/skills/mine/SKILL.md")
@@ -880,6 +902,31 @@ mod tests {
                 Control::Open { kind: "skill", ix: i, .. } if i == ix
             ));
         }
+    }
+
+    /// A plugin's rows do not repeat its name, so the search looks at the group's title too.
+    #[test]
+    fn filter_finds_a_group_by_its_title() {
+        use wai_settings::claude::Entry;
+        let entry = |group: &str, name: &str| Entry {
+            group: group.into(),
+            name: name.into(),
+            path: PathBuf::from(format!("/h/{name}/SKILL.md")),
+            summary: String::new(),
+            read_only: true,
+        };
+        let entries = [
+            entry("alpha", "one"),
+            entry("alpha", "two"),
+            entry("beta", "x"),
+        ];
+        let found = filter(
+            super::entry_groups(&entries, "skill", Path::new("/h")),
+            "Alpha",
+        );
+        let titles: Vec<_> = found.iter().map(|g| g.title.as_str()).collect();
+        assert_eq!(titles, ["alpha"]);
+        assert_eq!(found[0].rows.len(), 2);
     }
 
     #[test]

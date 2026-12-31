@@ -69,7 +69,7 @@ fn local(t: i64, now: DateTime<Local>) -> DateTime<Local> {
     DateTime::from_timestamp(t, 0).map_or(now, |d| d.with_timezone(&Local))
 }
 
-fn clock(t: DateTime<Local>) -> String {
+pub fn clock(t: DateTime<Local>) -> String {
     t.format("%-H:%M").to_string()
 }
 
@@ -83,7 +83,7 @@ fn weekday_or_date(t: DateTime<Local>, days: i64) -> String {
 }
 
 /// "today", "tomorrow", a weekday within the next 6 days, else "Dec 24".
-fn day_ahead(t: DateTime<Local>, now: DateTime<Local>) -> String {
+pub fn day_ahead(t: DateTime<Local>, now: DateTime<Local>) -> String {
     match (t.date_naive() - now.date_naive()).num_days() {
         0 => "today".into(),
         1 => "tomorrow".into(),

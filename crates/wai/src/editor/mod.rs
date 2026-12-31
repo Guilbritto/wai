@@ -15,14 +15,14 @@ mod tests {
 
     use gpui_kit::component::WindowExt as _;
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{ClipboardItem, ElementId, Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::{ClipboardItem, ElementId, Entity, TestAppContext, VisualTestContext, px, size};
     use wai_settings::Settings;
 
     use super::file::{OpenError, OpenMode, classify};
     use super::{EditorPane, FileEditor};
     use crate::sidebar::canonical;
     use crate::workspace::tests::{fake_settings, open, open_at, wait_until};
-    use crate::workspace::{Leave, MAX_PANES, Pane, Workspace};
+    use crate::workspace::{MAX_PANES, Pane, Workspace};
 
     const MB: u64 = 1024 * 1024;
 
@@ -69,8 +69,10 @@ mod tests {
         cx.update(|window, cx| window.has_active_dialog(cx))
     }
 
-    fn leave(workspace: &Entity<Workspace>, then: Leave, cx: &mut VisualTestContext) {
-        cx.update(|window, cx| workspace.update(cx, |w, cx| w.leave(then, window, cx)));
+    fn open_project(workspace: &Entity<Workspace>, folder: &Path, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.set_project(folder.into(), window, cx))
+        });
         cx.run_until_parked();
     }
 
@@ -419,9 +421,33 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "edit a");
     }
 
-    /// R29: switching project asks about unsaved edits, then closes the old project's files.
+    /// R28: the question is about every project's files, the ones not on screen too.
     #[gpui_kit::test]
-    fn switching_project_asks_then_closes_editors(cx: &mut TestAppContext) {
+    fn quit_and_close_ask_about_hidden_projects(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // each project's watcher reports from a real thread
+        let dirs = [(); 2].map(|_| tempfile::tempdir().unwrap());
+        let [one, two] = [0, 1].map(|ix| canonical(dirs[ix].path()));
+        let path = one.join("a.txt");
+        fs::write(&path, "a").unwrap();
+        let (workspace, cx) = open(cx, Settings::default());
+        open_project(&workspace, &one, cx);
+        open_file(&workspace, &path, None, cx);
+        cx.simulate_input("edit ");
+        open_project(&workspace, &two, cx);
+
+        cx.simulate_keystrokes("secondary-q");
+        assert!(dialog(cx), "quit asks");
+        click("cancel", cx);
+        assert!(!cx.simulate_close(), "the window stays while it asks");
+        assert!(dialog(cx), "closing asks");
+        click("save-all", cx);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "edit a");
+    }
+
+    /// R29: showing another project asks nothing: each keeps its files, with their edits. Closing
+    /// one asks about its own unsaved files only, then they close with it.
+    #[gpui_kit::test]
+    fn closing_a_project_asks_about_its_edits(cx: &mut TestAppContext) {
         cx.executor().allow_parking(); // each project's watcher reports from a real thread
         let dirs = [(); 2].map(|_| tempfile::tempdir().unwrap());
         let [one, two] = [0, 1].map(|ix| canonical(dirs[ix].path()));
@@ -436,36 +462,79 @@ mod tests {
                 w.panes.iter().any(|p| matches!(p, Pane::Editor(_)))
             })
         };
-        leave(&workspace, Leave::Open(one.clone()), cx);
+        open_project(&workspace, &one, cx);
         open_file(&workspace, &a, None, cx);
         cx.simulate_input("edit ");
 
-        leave(&workspace, Leave::Open(two.clone()), cx);
+        open_project(&workspace, &two, cx);
+        assert!(!dialog(cx), "nothing is lost, so nothing is asked");
+        assert_eq!(project(cx), two);
+        assert!(!editors(cx), "it has its own files");
+        open_file(&workspace, &b, None, cx);
+        cx.simulate_input("edit ");
+        open_project(&workspace, &one, cx);
+        assert_eq!(text(&active_tab(&workspace, cx), cx), "edit a");
+
+        cx.simulate_keystrokes("secondary-shift-w");
         assert!(dialog(cx));
         click("cancel", cx);
         assert_eq!(project(cx), one);
         assert_eq!(text(&active_tab(&workspace, cx), cx), "edit a");
 
-        leave(&workspace, Leave::Open(two.clone()), cx);
+        cx.simulate_keystrokes("secondary-shift-w");
         click("discard", cx);
         assert_eq!(project(cx), two);
-        assert!(!editors(cx), "the old project's files close");
         assert_eq!(fs::read_to_string(&a).unwrap(), "a");
+        assert_eq!(
+            text(&active_tab(&workspace, cx), cx),
+            "edit b",
+            "the other project's edits were not asked about"
+        );
 
-        open_file(&workspace, &b, None, cx);
-        cx.simulate_input("edit ");
-        leave(&workspace, Leave::Open(one.clone()), cx);
+        cx.simulate_keystrokes("secondary-shift-w");
         click("save-all", cx);
         assert_eq!(fs::read_to_string(&b).unwrap(), "edit b");
-        assert_eq!(project(cx), one);
         assert!(!editors(cx));
 
         // Nothing unsaved: no question.
-        open_file(&workspace, &a, None, cx);
-        leave(&workspace, Leave::Open(two.clone()), cx);
+        open_project(&workspace, &two, cx);
+        open_file(&workspace, &b, None, cx);
+        cx.simulate_keystrokes("secondary-shift-w");
         assert!(!dialog(cx));
-        assert_eq!(project(cx), two);
         assert!(!editors(cx));
+    }
+
+    /// "Close the others" asks once about the files of all of them, and Cancel keeps every tab.
+    #[gpui_kit::test]
+    fn closing_the_others_asks_once(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // each project's watcher reports from a real thread
+        let dirs = [(); 3].map(|_| tempfile::tempdir().unwrap());
+        let folders = [0, 1, 2].map(|ix| canonical(dirs[ix].path()));
+        let (workspace, cx) = open(cx, Settings::default());
+        for folder in &folders {
+            let file = folder.join("a.txt");
+            fs::write(&file, "a").unwrap();
+            open_project(&workspace, folder, cx);
+            open_file(&workspace, &file, None, cx);
+            cx.simulate_input("edit ");
+        }
+        let count = |cx: &mut VisualTestContext| workspace.read_with(cx, |w, _| w.tabs.list.len());
+        let all = count(cx);
+        let others = |cx: &mut VisualTestContext| {
+            let then = crate::workspace::Leave::Others(folders[2].clone());
+            cx.update(|window, cx| workspace.update(cx, |w, cx| w.leave(then, window, cx)));
+        };
+        others(cx);
+        assert!(dialog(cx));
+        click("cancel", cx);
+        assert_eq!(count(cx), all);
+        others(cx);
+        click("save-all", cx);
+        assert!(!dialog(cx), "one question for both files");
+        assert_eq!(count(cx), 1);
+        let read = |ix: usize| fs::read_to_string(folders[ix].join("a.txt")).unwrap();
+        assert_eq!([read(0), read(1), read(2)], ["edit a", "edit a", "a"]);
+        assert_eq!(text(&active_tab(&workspace, cx), cx), "edit a", "it stays");
     }
 
     /// R30: the size on disk now, not when the file opened, decides: a file that grew past 20 MB
@@ -601,6 +670,46 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "theirs, longer\n");
     }
 
+    /// The banner's buttons sit beside its words, or under them where the pane is narrow; the
+    /// path over it drops its folders before a letter of the file's name.
+    #[gpui_kit::test]
+    fn narrow_editor_keeps_its_banner_and_name_readable(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // the watcher reports from a real thread
+        let dir = tempfile::tempdir().unwrap();
+        let root = canonical(dir.path());
+        let folder = root.join("a-folder-with-a-long-name/another-one");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("notes.md");
+        fs::write(&path, "one\n").unwrap();
+        let (workspace, cx) = open(cx, Settings::default());
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.set_project(root.clone(), window, cx))
+        });
+        open_file(&workspace, &path, None, cx);
+        let tab = active_tab(&workspace, cx);
+        cx.simulate_input("mine ");
+        fs::write(&path, "theirs\n").unwrap();
+        wait_until(cx, "the banner", |cx| {
+            tab.read_with(cx, |t, _| t.disk_changed)
+        });
+        let mut name = None;
+        for (width, beside) in [(1400., true), (700., false)] {
+            cx.simulate_resize(size(px(width), px(700.)));
+            cx.update(|window, cx| window.render_frame(cx));
+            let at = |id, cx: &mut VisualTestContext| cx.debug_bounds(id).unwrap();
+            let (banner, words) = (at("disk-banner", cx), at("disk-banner-words", cx));
+            let (reload, keep) = (at("reload", cx), at("keep-mine", cx));
+            assert!(words.size.width >= px(180.), "{width}: {words:?}");
+            assert_eq!(reload.left() > words.right(), beside, "{width}: {reload:?}");
+            assert!(
+                keep.right() <= banner.right(),
+                "{width}: {keep:?} {banner:?}"
+            );
+            let file = at("editor-crumbs-file", cx).size.width;
+            assert_eq!(*name.get_or_insert(file), file, "{width}: the name is cut");
+        }
+    }
+
     /// R42: a clean tab has no edits to keep, so the banner has no Dismiss to adopt the disk.
     #[gpui_kit::test]
     fn clean_tab_banner_has_no_dismiss(cx: &mut TestAppContext) {
@@ -680,12 +789,12 @@ mod tests {
         let path = root.join("a.txt");
         fs::write(&path, "a").unwrap();
         let (workspace, cx) = open(cx, Settings::default());
-        leave(&workspace, Leave::Open(root.clone()), cx);
+        open_project(&workspace, &root, cx);
         open_file(&workspace, &path, None, cx);
         cx.simulate_input("edit ");
 
         // Spelled another way (`/var/…` against `/private/var/…`), it still is the same folder.
-        leave(&workspace, Leave::Open(dir.path().to_path_buf()), cx);
+        open_project(&workspace, dir.path(), cx);
 
         assert!(!dialog(cx), "no question");
         assert_eq!(
@@ -960,6 +1069,52 @@ mod tests {
             a
         );
         assert_eq!(workspace.read_with(cx, |w, _| w.focused_pane), focused);
+    }
+
+    /// Each project gets its files back when it shows, and at once its unsaved edits, which no
+    /// quit loses: here the one that never asks (Dock, logout).
+    #[gpui_kit::test]
+    fn each_project_gets_its_files_back(cx: &mut TestAppContext) {
+        cx.executor().allow_parking(); // each project's watcher reports from a real thread
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("config").join("state.json");
+        let [one, two] = ["one", "two"].map(|name| canonical(dir.path()).join(name));
+        let [a, b, c] = [one.join("a.txt"), one.join("b.txt"), two.join("c.txt")];
+        for (folder, files) in [(&one, vec![&a, &b]), (&two, vec![&c])] {
+            fs::create_dir(folder).unwrap();
+            for file in files {
+                fs::write(file, "disk").unwrap();
+            }
+        }
+        let (workspace, cx) = run_at(&state, cx);
+        open_project(&workspace, &one, cx);
+        open_file(&workspace, &a, None, cx);
+        cx.simulate_input("mine ");
+        open_file(&workspace, &b, None, cx);
+        open_project(&workspace, &two, cx);
+        open_file(&workspace, &c, None, cx);
+        open_project(&workspace, &canonical(&std::env::temp_dir()), cx);
+        quit(cx);
+
+        let (workspace, cx) = run_at(&state, &mut cx.cx);
+        workspace.read_with(cx, |w, _| {
+            assert!(
+                matches!(w.panes[..], [Pane::Empty(None)]),
+                "none is this project's"
+            )
+        });
+        cx.simulate_keystrokes("secondary-q");
+        assert!(dialog(cx), "the edits are back already, and count");
+        click("cancel", cx);
+        open_project(&workspace, &one, cx);
+        let pane = editor_pane(&workspace, cx);
+        assert_eq!(paths(&pane, cx), [a, b.clone()]);
+        let shown = active_tab(&workspace, cx);
+        assert_eq!(shown.read_with(cx, |t, _| t.path.clone()), b);
+        let edited = pane.read_with(cx, |p, _| p.tabs[0].clone());
+        assert_eq!(text(&edited, cx), "mine disk");
+        open_project(&workspace, &two, cx);
+        assert_eq!(paths(&editor_pane(&workspace, cx), cx), [c]);
     }
 
     #[gpui_kit::test]

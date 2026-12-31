@@ -1,5 +1,7 @@
 //! Source Control's decisions as data: no Git, no window.
 
+use std::rc::Rc;
+
 /// A repository's state as `git status` and `git diff --numstat` show it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Status {
@@ -17,11 +19,43 @@ pub(crate) struct Status {
     pub has_origin: bool,
 }
 
-/// A path with its changes. A file with both kinds is in both groups.
+impl Status {
+    /// Added and removed lines of every file since the last commit.
+    pub fn lines(&self) -> (usize, usize) {
+        let files = self.files.iter().map(|f| f.lines);
+        files.fold((0, 0), |sum, (a, r)| (sum.0 + a, sum.1 + r))
+    }
+
+    /// A file is staged in part.
+    pub fn half_staged(&self) -> bool {
+        self.files.iter().any(File::half_staged)
+    }
+
+    /// Whether `other` has the same changes since the same commit: staging moves none.
+    pub fn same_changes(&self, other: &Status) -> bool {
+        self.head == other.head
+            && self.files.len() == other.files.len()
+            && (self.files.iter().zip(&other.files))
+                .all(|(a, b)| (&a.path, a.lines) == (&b.path, b.lines))
+    }
+
+    /// Reads `git diff-index --numstat -z HEAD` for the files staged in part: their two changes may
+    /// touch the same lines, so their sum is not the whole.
+    pub fn count_half_staged(&mut self, whole_numstat: &str) {
+        let whole = numstat(whole_numstat);
+        for file in self.files.iter_mut().filter(|f| f.half_staged()) {
+            file.lines = whole.get(&file.path).copied().unwrap_or_default();
+        }
+    }
+}
+
+/// A path with its changes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct File {
     /// Relative to the repository's top level.
     pub path: String,
+    /// The path a renamed file had.
+    pub from: Option<String>,
     /// The letter of its staged change: M, A, D or R.
     pub staged: Option<char>,
     /// The letter of its unstaged change: M, A, D, R, or U when untracked.
@@ -31,6 +65,14 @@ pub(crate) struct File {
     pub staged_lines: (usize, usize),
     /// Added and removed lines of the unstaged change; an untracked file is all added.
     pub unstaged_lines: (usize, usize),
+    /// Added and removed lines since the last commit, both changes at once.
+    pub lines: (usize, usize),
+}
+
+impl File {
+    pub fn half_staged(&self) -> bool {
+        self.staged.is_some() && self.unstaged.is_some()
+    }
 }
 
 /// The letter Git's `X` or `Y` column stands for; `.` is no change.
@@ -76,6 +118,8 @@ pub(crate) fn parse_status(
     untracked_lines: &[(String, usize)],
 ) -> Status {
     let (unstaged_counts, staged_counts) = (numstat(unstaged_numstat), numstat(staged_numstat));
+    let untracked_lines: std::collections::HashMap<&str, usize> =
+        (untracked_lines.iter().map(|(p, n)| (p.as_str(), *n))).collect();
     let mut status = Status::default();
     let mut records = porcelain.split('\0').filter(|r| !r.is_empty());
     while let Some(record) = records.next() {
@@ -95,21 +139,23 @@ pub(crate) fn parse_status(
             continue;
         }
         let kind = record.split(' ').next().unwrap_or_default();
+        let mut from = None;
         let fields = match kind {
             "1" => 8,
             // A rename or copy is followed by the name it came from.
             "2" => {
-                records.next();
+                from = records.next().map(str::to_string);
                 9
             }
             "u" => 10,
             "?" => {
                 let path = &record[2..];
-                let lines = untracked_lines.iter().find(|(p, _)| p == path);
+                let lines = (untracked_lines.get(path).copied().unwrap_or_default(), 0);
                 status.files.push(File {
                     path: path.to_string(),
                     unstaged: Some('U'),
-                    unstaged_lines: (lines.map_or(0, |(_, n)| *n), 0),
+                    unstaged_lines: lines,
+                    lines,
                     ..File::default()
                 });
                 continue;
@@ -122,13 +168,20 @@ pub(crate) fn parse_status(
         let path = it.last().unwrap_or_default().to_string();
         let (x, y) = xy.split_at(1);
         let conflicted = kind == "u";
+        let staged_lines = staged_counts.get(&path).copied().unwrap_or_default();
+        let unstaged_lines = unstaged_counts.get(&path).copied().unwrap_or_default();
         status.files.push(File {
             staged: letter(x).filter(|_| !conflicted),
             unstaged: letter(y).filter(|_| !conflicted),
             conflicted,
-            staged_lines: staged_counts.get(&path).copied().unwrap_or_default(),
-            unstaged_lines: unstaged_counts.get(&path).copied().unwrap_or_default(),
+            staged_lines,
+            unstaged_lines,
+            lines: (
+                staged_lines.0 + unstaged_lines.0,
+                staged_lines.1 + unstaged_lines.1,
+            ),
             path,
+            from,
         });
     }
     status
@@ -138,19 +191,44 @@ pub(crate) fn parse_status(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
     pub path: String,
+    /// The path a renamed file had.
+    pub from: Option<String>,
     pub name: String,
     /// Relative to the repository's top level; empty at the top.
     pub folder: String,
     pub added: usize,
     pub removed: usize,
-    pub letter: char,
+    /// None in a diff's list, which Source control does not sort.
+    pub letter: Option<char>,
+    /// What the counts are made of, for a file staged in part.
+    pub parts: Option<String>,
+}
+
+impl Row {
+    pub fn new(path: &str, from: Option<&String>, (added, removed): (usize, usize)) -> Self {
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        Self {
+            path: path.to_string(),
+            from: from.cloned(),
+            name: name.to_string(),
+            folder: folder.to_string(),
+            added,
+            removed,
+            letter: None,
+            parts: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GroupKind {
     Conflicts,
     Staged,
+    /// Staged, and changed again since.
+    Partly,
     Changes,
+    /// The files of a diff that Source control does not sort: no heading, nothing to stage.
+    Diff,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,75 +239,77 @@ pub(crate) struct Group {
     pub count: usize,
     /// At most `GROUP_CAP` rows.
     pub rows: Vec<Row>,
-    /// Files past the cap, shown as "<N> more files".
+    /// Files past the cap, only counted.
     pub more: usize,
     /// What an empty group reads.
     pub empty: Option<&'static str>,
+    /// Its heading has Unstage all.
+    pub unstages: bool,
+    /// Its heading has Discard all and Stage all.
+    pub stages: bool,
 }
 
 impl Group {
-    /// "<N> more files", when the group passes the cap.
+    /// "<N> more files not shown", when the group passes the cap.
     pub fn more_label(&self) -> Option<String> {
-        (self.more > 0).then(|| format!("{} more files", self.more))
+        let files = if self.more == 1 { "file" } else { "files" };
+        (self.more > 0).then(|| format!("{} more {files} not shown", self.more))
     }
 }
-
-/// Conflicts (only when there are any), Staged and Changes, in that order.
-pub(crate) type Groups = Vec<Group>;
 
 pub(crate) const GROUP_CAP: usize = 300;
 
-fn row(file: &File, letter: char, (added, removed): (usize, usize)) -> Row {
-    let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
-    Row {
-        path: file.path.clone(),
-        name: name.to_string(),
-        folder: folder.to_string(),
-        added,
-        removed,
-        letter,
+/// The listed groups, each file in one: Conflicts and Partly staged only when there are any. None
+/// for a clean tree, which the line over the button tells. What a heading does it does to every
+/// file it can, so the buttons are on one heading: Partly staged has those of an absent group.
+pub(crate) fn groups(status: &Status) -> Vec<Group> {
+    if status.files.is_empty() {
+        return Vec::new();
     }
-}
-
-pub(crate) fn groups(status: &Status) -> Groups {
-    let build = |kind, title, empty, rows: Vec<Row>| Group {
-        kind,
-        title,
-        count: rows.len(),
-        more: rows.len().saturating_sub(GROUP_CAP),
-        rows: rows.into_iter().take(GROUP_CAP).collect(),
-        empty,
+    type Pick = fn(&File) -> Option<(char, (usize, usize))>;
+    let group = |kind, title, empty, pick: Pick| {
+        let mut files = (status.files.iter()).filter_map(|f| Some((f, pick(f)?)));
+        let rows: Vec<Row> = (files.by_ref().take(GROUP_CAP))
+            .map(|(f, (letter, lines))| Row {
+                letter: Some(letter),
+                parts: (kind == GroupKind::Partly).then(|| {
+                    let ((a, r), (b, s)) = (f.staged_lines, f.unstaged_lines);
+                    format!("+{a} \u{2212}{r} staged, +{b} \u{2212}{s} not staged")
+                }),
+                ..Row::new(&f.path, f.from.as_ref(), lines)
+            })
+            .collect();
+        let more = files.count();
+        Group {
+            kind,
+            title,
+            count: rows.len() + more,
+            rows,
+            more,
+            empty,
+            unstages: false,
+            stages: false,
+        }
     };
-    let files = &status.files;
-    let conflicts: Vec<Row> = files
-        .iter()
-        .filter(|f| f.conflicted)
-        .map(|f| row(f, 'C', (0, 0)))
-        .collect();
-    let staged = files
-        .iter()
-        .filter_map(|f| f.staged.map(|l| row(f, l, f.staged_lines)))
-        .collect();
-    let changes = files
-        .iter()
-        .filter_map(|f| f.unstaged.map(|l| row(f, l, f.unstaged_lines)))
-        .collect();
-    let mut out = Vec::new();
-    if !conflicts.is_empty() {
-        out.push(build(GroupKind::Conflicts, "Conflicts", None, conflicts));
-    }
-    out.push(build(
-        GroupKind::Staged,
-        "Staged",
-        Some("Nothing staged"),
-        staged,
-    ));
-    out.push(build(
-        GroupKind::Changes,
-        "Changes",
-        Some("No changes"),
-        changes,
-    ));
+    let conflicts = group(GroupKind::Conflicts, "Conflicts", None, |f| {
+        f.conflicted.then_some(('C', (0, 0)))
+    });
+    let mut staged = group(GroupKind::Staged, "Staged", Some("Nothing staged"), |f| {
+        Some((f.staged.filter(|_| !f.half_staged())?, f.staged_lines))
+    });
+    let mut partly = group(GroupKind::Partly, "Partly staged", None, |f| {
+        let gone = f.unstaged.filter(|l| *l == 'D');
+        f.half_staged().then_some((gone.or(f.staged)?, f.lines))
+    });
+    let mut changes = group(GroupKind::Changes, "Changes", Some("No changes"), |f| {
+        Some((f.unstaged.filter(|_| !f.half_staged())?, f.unstaged_lines))
+    });
+    (staged.unstages, partly.unstages) = (staged.count > 0, staged.count == 0);
+    (changes.stages, partly.stages) = (changes.count > 0, changes.count == 0);
+    let half = partly.count > 0;
+    let shown = |g: &Group| g.count > 0 || (g.empty.is_some() && !half);
+    let mut out = vec![conflicts, staged, partly, changes];
+    out.retain(shown);
     out
 }
 
@@ -258,7 +338,7 @@ pub(crate) fn branch_line(status: &Status) -> BranchLine {
 /// What the button and the menu need beyond the repository's status.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Facts {
-    pub status: Status,
+    pub status: Rc<Status>,
     /// The message box's text.
     pub message: String,
     /// The label of the Git action that is running.
@@ -320,6 +400,14 @@ pub(crate) struct Primary {
 
 const NO_ORIGIN: &str = "Add a remote named origin to publish";
 
+/// `1 commit`, `3 commits`.
+fn commits(n: usize) -> String {
+    match n {
+        1 => "1 commit".into(),
+        n => format!("{n} commits"),
+    }
+}
+
 /// The primary button: the first rule that applies.
 pub(crate) fn primary(facts: &Facts) -> Primary {
     let st = &facts.status;
@@ -358,28 +446,21 @@ pub(crate) fn primary(facts: &Facts) -> Primary {
         };
     }
     if !st.files.is_empty() {
-        return button("Stage All", "Stage every change", true, Action::StageAll);
+        return button("Stage all", "", true, Action::StageAll);
     }
     if st.behind > 0 {
-        let label = format!("Pull {}", st.behind);
+        let label = format!("Pull {}", commits(st.behind));
         return button(&label, "Pull from origin", true, Action::Pull);
     }
     if st.ahead > 0 {
         return if st.upstream.is_some() {
-            let label = format!("Push {}", st.ahead);
+            let label = format!("Push {}", commits(st.ahead));
             button(&label, "Push to origin", true, Action::Push)
+        } else if st.has_origin {
+            let hint = "Push and set origin as upstream";
+            button("Publish branch", hint, true, Action::Publish)
         } else {
-            let label = format!("Publish Branch {}", st.ahead);
-            if st.has_origin {
-                button(
-                    &label,
-                    "Push and set origin as upstream",
-                    true,
-                    Action::Publish,
-                )
-            } else {
-                button(&label, NO_ORIGIN, false, Action::None)
-            }
+            button("Publish branch", NO_ORIGIN, false, Action::None)
         };
     }
     if st.upstream.is_some()
@@ -455,13 +536,13 @@ pub(crate) fn menu(facts: &Facts) -> Vec<MenuGroup> {
             items: vec![
                 item("Commit", MenuAction::Commit, commit, None),
                 item(
-                    "Commit & Push",
+                    "Commit & push",
                     MenuAction::CommitPush,
                     commit && !no_remote,
                     commit.then_some(NO_ORIGIN),
                 ),
                 item(
-                    "Commit, Push & Create PR",
+                    "Commit, push & create PR",
                     MenuAction::CommitPushPr,
                     commit && !no_remote && !facts.on_default_branch(),
                     commit.then_some(if no_remote {
@@ -491,7 +572,7 @@ pub(crate) fn menu(facts: &Facts) -> Vec<MenuGroup> {
         },
         MenuGroup {
             items: vec![item(
-                "Undo Last Commit",
+                "Undo last commit",
                 MenuAction::Undo,
                 st.undoable,
                 Some("Nothing to undo"),
@@ -532,7 +613,7 @@ pub(crate) fn discard_dialog(files: &[File]) -> Dialog {
             "This will revert unstaged changes and permanently delete any untracked files among these {} files. This cannot be undone.",
             files.len()
         ),
-        confirm: "Discard All",
+        confirm: "Discard all",
     }
 }
 
@@ -631,6 +712,7 @@ mod tests {
         assert_eq!(get("staged-a").staged, Some('A'));
         assert_eq!(get("staged-d").staged, Some('D'));
         assert_eq!(get("new.txt").staged, Some('R'));
+        assert_eq!(get("new.txt").from.as_deref(), Some("old.txt"));
         assert_eq!(get("work-m").unstaged, Some('M'));
         assert_eq!(get("work-d").unstaged, Some('D'));
         assert_eq!(get("work-m").staged, None);
@@ -642,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn cpr_parse_puts_a_file_with_both_changes_in_both_groups() {
+    fn cpr_parse_keeps_both_changes_of_a_file() {
         let s = parse(&[&one("MM", "a.rs")]);
         assert_eq!(s.files.len(), 1);
         assert_eq!(
@@ -662,6 +744,8 @@ mod tests {
         assert_eq!(get("a.rs").unstaged_lines, (4, 1));
         assert_eq!(get("b.rs").unstaged_lines, (0, 0), "binary counts nothing");
         assert_eq!(get("c.txt").unstaged_lines, (7, 0));
+        assert_eq!((get("a.rs").lines, get("c.txt").lines), ((14, 3), (7, 0)));
+        assert_eq!(s.lines(), (21, 3));
     }
 
     #[test]
@@ -712,7 +796,7 @@ mod tests {
         ]));
         let titles: Vec<_> = g.iter().map(|g| g.title).collect();
         assert_eq!(titles, ["Conflicts", "Staged", "Changes"]);
-        assert_eq!(g[0].rows[0].letter, 'C');
+        assert_eq!(g[0].rows[0].letter, Some('C'));
         assert_eq!(g[0].rows[0].name, "both.txt");
         let clean = groups(&status_of(vec![file("a.rs", Some('M'), None)]));
         let titles: Vec<_> = clean.iter().map(|g| g.title).collect();
@@ -730,22 +814,112 @@ mod tests {
             file("b.rs", Some('A'), None),
             file("c.rs", None, Some('U')),
         ]));
-        assert_eq!((g[0].title, g[0].count), ("Staged", 2));
-        assert_eq!((g[1].title, g[1].count), ("Changes", 2));
+        assert_eq!((g[0].title, g[0].count), ("Staged", 1));
+        assert_eq!((g[1].title, g[1].count), ("Partly staged", 1));
+        assert_eq!((g[2].title, g[2].count), ("Changes", 1));
         let paths = |g: &Group| g.rows.iter().map(|r| r.path.clone()).collect::<Vec<_>>();
-        assert_eq!(paths(&g[0]), ["a.rs", "b.rs"]);
+        let all: Vec<_> = g.iter().flat_map(paths).collect();
+        assert_eq!(all, ["b.rs", "a.rs", "c.rs"], "each file once");
+    }
+
+    /// What a heading does it does to every file it can: its buttons are on the page once, also
+    /// while the files are all staged in part.
+    #[test]
+    fn cpr_each_bulk_action_is_on_one_heading() {
+        let half = || file("half.rs", Some('M'), Some('M'));
+        let (staged, changed) = (staged_file(), file("b.rs", None, Some('M')));
+        let on = |files: Vec<File>| {
+            let groups = groups(&status_of(files));
+            let titles = |pick: fn(&Group) -> bool| {
+                let picked = groups.iter().filter(|g| pick(g)).map(|g| g.title);
+                picked.collect::<Vec<_>>()
+            };
+            (
+                titles(|_| true),
+                titles(|g| g.unstages),
+                titles(|g| g.stages),
+            )
+        };
         assert_eq!(
-            paths(&g[1]),
-            ["a.rs", "c.rs"],
-            "a file with both is in both"
+            on(vec![staged.clone(), half(), changed.clone()]),
+            (
+                vec!["Staged", "Partly staged", "Changes"],
+                vec!["Staged"],
+                vec!["Changes"]
+            )
         );
+        let partly = || vec!["Partly staged"];
+        assert_eq!(on(vec![half()]), (partly(), partly(), partly()));
+        assert_eq!(
+            on(vec![staged.clone(), half()]),
+            (vec!["Staged", "Partly staged"], vec!["Staged"], partly())
+        );
+        assert_eq!(
+            on(vec![staged, changed]),
+            (vec!["Staged", "Changes"], vec!["Staged"], vec!["Changes"])
+        );
+    }
+
+    /// A file staged in part counts what it changed since the last commit, and says how much of it
+    /// is staged; its letter is of what it is now.
+    #[test]
+    fn cpr_a_file_staged_in_part_says_what_its_counts_are_made_of() {
+        let half = File {
+            staged_lines: (3, 1),
+            unstaged_lines: (2, 0),
+            lines: (4, 1),
+            ..file("a.rs", Some('A'), Some('M'))
+        };
+        let gone = file("b.rs", Some('M'), Some('D'));
+        let g = groups(&status_of(vec![half, gone]));
+        let [half, gone] = &g[0].rows[..] else {
+            panic!("two rows");
+        };
+        assert_eq!((half.added, half.removed), (4, 1));
+        assert_eq!(
+            half.parts.as_deref(),
+            Some("+3 \u{2212}1 staged, +2 \u{2212}0 not staged")
+        );
+        assert_eq!((half.letter, gone.letter), (Some('A'), Some('D')));
+    }
+
+    /// Staging moves no line: the diff since the last commit is the same one.
+    #[test]
+    fn cpr_staging_is_the_same_changes() {
+        let change = File {
+            lines: (2, 1),
+            ..file("a.rs", None, Some('M'))
+        };
+        let staged = File {
+            staged: Some('M'),
+            unstaged: None,
+            ..change.clone()
+        };
+        let more = File {
+            lines: (3, 1),
+            ..change.clone()
+        };
+        let before = status_of(vec![change.clone()]);
+        assert!(before.same_changes(&status_of(vec![staged])));
+        assert!(!before.same_changes(&status_of(vec![more])));
+        assert!(!before.same_changes(&status_of(vec![])));
+        let committed = Status {
+            head: OID.into(),
+            ..status_of(vec![change])
+        };
+        assert!(!before.same_changes(&committed));
     }
 
     #[test]
     fn cpr_empty_groups_read_nothing_staged_and_no_changes() {
-        let g = groups(&Status::default());
+        let g = groups(&status_of(vec![file("a.rs", None, Some('M'))]));
         assert_eq!((g[0].count, g[0].empty), (0, Some("Nothing staged")));
+        let g = groups(&status_of(vec![file("a.rs", Some('M'), None)]));
         assert_eq!((g[1].count, g[1].empty), (0, Some("No changes")));
+        assert!(
+            groups(&Status::default()).is_empty(),
+            "a clean tree has none"
+        );
     }
 
     #[test]
@@ -757,7 +931,8 @@ mod tests {
         let changes = &g[1];
         assert_eq!(changes.rows.len(), 300);
         assert_eq!(changes.count, 305);
-        assert_eq!(changes.more_label().as_deref(), Some("5 more files"));
+        let more = changes.more_label();
+        assert_eq!(more.as_deref(), Some("5 more files not shown"));
         assert_eq!(changes.rows[299].path, "f299.rs");
         let exact = groups(&status_of(
             (0..300)
@@ -765,39 +940,52 @@ mod tests {
                 .collect(),
         ));
         assert_eq!(exact[1].more_label(), None);
+        let one = groups(&status_of(
+            (0..301)
+                .map(|i| file(&format!("f{i}"), None, Some('M')))
+                .collect(),
+        ));
+        let more = one[1].more_label();
+        assert_eq!(more.as_deref(), Some("1 more file not shown"));
     }
 
     #[test]
     fn cpr_rows_show_name_folder_counts_and_letter() {
-        let f = File {
+        let moved = File {
+            from: Some("src/panel.rs".into()),
             staged_lines: (10, 2),
-            unstaged_lines: (4, 1),
-            ..file("src/ui/panel.rs", Some('M'), Some('D'))
+            ..file("src/ui/panel.rs", Some('R'), None)
+        };
+        let gone = File {
+            unstaged_lines: (0, 5),
+            ..file("src/old.rs", None, Some('D'))
         };
         let top = file("README.md", None, Some('U'));
-        let g = groups(&status_of(vec![f, top]));
+        let g = groups(&status_of(vec![moved, gone, top]));
         assert_eq!(
             g[0].rows[0],
             Row {
                 path: "src/ui/panel.rs".into(),
+                from: Some("src/panel.rs".into()),
                 name: "panel.rs".into(),
                 folder: "src/ui".into(),
                 added: 10,
                 removed: 2,
-                letter: 'M',
+                letter: Some('R'),
+                parts: None,
             }
         );
         let changed = &g[1].rows[0];
         assert_eq!(
             (changed.added, changed.removed, changed.letter),
-            (4, 1, 'D')
+            (0, 5, Some('D'))
         );
         let untracked = &g[1].rows[1];
         assert_eq!(
             (untracked.name.as_str(), untracked.folder.as_str()),
             ("README.md", "")
         );
-        assert_eq!(untracked.letter, 'U');
+        assert_eq!(untracked.letter, Some('U'));
     }
 
     #[test]
@@ -829,17 +1017,21 @@ mod tests {
 
     fn facts(files: Vec<File>) -> Facts {
         Facts {
-            status: Status {
+            status: Rc::new(Status {
                 branch: Some("feat/x".into()),
                 upstream: Some("origin/feat/x".into()),
                 has_origin: true,
                 files,
                 ..Status::default()
-            },
+            }),
             gh_installed: true,
             default_branch: "main".into(),
             ..Facts::default()
         }
+    }
+
+    fn st(facts: &mut Facts) -> &mut Status {
+        Rc::make_mut(&mut facts.status)
     }
 
     fn staged_file() -> File {
@@ -915,38 +1107,38 @@ mod tests {
     #[test]
     fn cpr_primary_unstaged_only_stages_all() {
         let p = primary(&facts(vec![file("b.rs", None, Some('U'))]));
-        shows(&p, "Stage All", "Stage every change", true);
+        shows(&p, "Stage all", "", true);
         assert_eq!(p.action, Action::StageAll);
     }
 
     #[test]
     fn cpr_primary_behind_pulls() {
         let mut f = facts(vec![]);
-        f.status.behind = 3;
-        f.status.ahead = 1;
+        st(&mut f).behind = 3;
+        st(&mut f).ahead = 1;
         let p = primary(&f);
-        shows(&p, "Pull 3", "Pull from origin", true);
+        shows(&p, "Pull 3 commits", "Pull from origin", true);
         assert_eq!(p.action, Action::Pull);
     }
 
     #[test]
     fn cpr_primary_ahead_with_upstream_pushes() {
         let mut f = facts(vec![]);
-        f.status.ahead = 2;
+        st(&mut f).ahead = 2;
         let p = primary(&f);
-        shows(&p, "Push 2", "Push to origin", true);
+        shows(&p, "Push 2 commits", "Push to origin", true);
         assert_eq!(p.action, Action::Push);
     }
 
     #[test]
     fn cpr_primary_ahead_without_upstream_publishes() {
         let mut f = facts(vec![]);
-        f.status.upstream = None;
-        f.status.ahead = 4;
+        st(&mut f).upstream = None;
+        st(&mut f).ahead = 4;
         let p = primary(&f);
         shows(
             &p,
-            "Publish Branch 4",
+            "Publish branch",
             "Push and set origin as upstream",
             true,
         );
@@ -1012,16 +1204,11 @@ mod tests {
 
     #[test]
     fn cpr_primary_otherwise_nothing_to_commit() {
-        let on_default = Facts {
-            status: Status {
-                branch: Some("main".into()),
-                ..facts(vec![]).status
-            },
-            ..facts(vec![])
-        };
+        let mut on_default = facts(vec![]);
+        st(&mut on_default).branch = Some("main".into());
         shows(&primary(&on_default), "Commit", "Nothing to commit", false);
         let mut unpublished = facts(vec![]);
-        unpublished.status.upstream = None;
+        st(&mut unpublished).upstream = None;
         shows(&primary(&unpublished), "Commit", "Nothing to commit", false);
     }
 
@@ -1050,16 +1237,16 @@ mod tests {
         assert_eq!(
             labels,
             [
-                vec!["Commit", "Commit & Push", "Commit, Push & Create PR"],
+                vec!["Commit", "Commit & push", "Commit, push & create PR"],
                 vec!["Push", "Pull", "Fetch"],
-                vec!["Undo Last Commit"],
+                vec!["Undo last commit"],
             ]
         );
     }
 
     #[test]
     fn cpr_menu_commit_items_need_staged_files_and_a_message() {
-        let commits = ["Commit", "Commit & Push", "Commit, Push & Create PR"];
+        let commits = ["Commit", "Commit & push", "Commit, push & create PR"];
         for label in commits {
             assert!(find(&menu(&ready()), label).enabled, "{label} with both");
         }
@@ -1094,7 +1281,7 @@ mod tests {
             ..ready()
         };
         for f in [conflicted, running, creating] {
-            for label in ["Commit", "Commit & Push", "Commit, Push & Create PR"] {
+            for label in ["Commit", "Commit & push", "Commit, push & create PR"] {
                 assert!(!find(&menu(&f), label).enabled, "{label}: {f:?}");
             }
         }
@@ -1105,7 +1292,7 @@ mod tests {
         let mut f = ready();
         let pull = find(&menu(&f), "Pull");
         assert_eq!((pull.enabled, pull.note), (false, Some("Nothing to pull")));
-        f.status.behind = 2;
+        st(&mut f).behind = 2;
         let pull = find(&menu(&f), "Pull");
         assert_eq!((pull.enabled, pull.note), (true, None));
     }
@@ -1115,7 +1302,7 @@ mod tests {
         let mut f = ready();
         let push = find(&menu(&f), "Push");
         assert_eq!((push.enabled, push.note), (false, Some("Nothing to push")));
-        f.status.ahead = 1;
+        st(&mut f).ahead = 1;
         let push = find(&menu(&f), "Push");
         assert_eq!((push.enabled, push.note), (true, None));
         assert!(find(&menu(&f), "Fetch").enabled);
@@ -1124,13 +1311,13 @@ mod tests {
     #[test]
     fn cpr_no_origin_disables_publish_and_push() {
         let mut f = facts(vec![]);
-        f.status.upstream = None;
-        f.status.has_origin = false;
-        f.status.ahead = 1;
+        st(&mut f).upstream = None;
+        st(&mut f).has_origin = false;
+        st(&mut f).ahead = 1;
         let p = primary(&f);
         shows(
             &p,
-            "Publish Branch 1",
+            "Publish branch",
             "Add a remote named origin to publish",
             false,
         );
@@ -1142,19 +1329,19 @@ mod tests {
     #[test]
     fn cpr_menu_undo_needs_an_unpushed_plain_commit() {
         let mut f = ready();
-        let undo = find(&menu(&f), "Undo Last Commit");
+        let undo = find(&menu(&f), "Undo last commit");
         assert_eq!((undo.enabled, undo.note), (false, Some("Nothing to undo")));
-        f.status.undoable = true;
-        assert!(find(&menu(&f), "Undo Last Commit").enabled);
+        st(&mut f).undoable = true;
+        assert!(find(&menu(&f), "Undo last commit").enabled);
     }
 
     #[test]
     fn cpr_menu_default_branch_disables_create_pr_chain() {
         let mut f = ready();
-        f.status.branch = Some("main".into());
+        st(&mut f).branch = Some("main".into());
         let m = menu(&f);
-        assert!(!find(&m, "Commit, Push & Create PR").enabled);
-        assert!(find(&m, "Commit & Push").enabled);
+        assert!(!find(&m, "Commit, push & create PR").enabled);
+        assert!(find(&m, "Commit & push").enabled);
         assert!(find(&m, "Commit").enabled);
     }
 
@@ -1193,7 +1380,7 @@ mod tests {
             d.body,
             "This will revert unstaged changes and permanently delete any untracked files among these 3 files. This cannot be undone."
         );
-        assert_eq!(d.confirm, "Discard All");
+        assert_eq!(d.confirm, "Discard all");
     }
 
     #[test]

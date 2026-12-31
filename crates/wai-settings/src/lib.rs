@@ -614,14 +614,8 @@ pub struct AppState {
     pub open_sessions: Vec<OpenSession>,
     pub terminal_visible: bool,
     pub sidebar_width: f32,
-    /// The Agents view is its own panel right of the panes, not a sidebar tab.
-    pub agents_right: bool,
-    /// That panel is hidden.
-    pub agents_collapsed: bool,
     /// The sidebar is hidden (⌘B); the rail stays.
     pub sidebar_hidden: bool,
-    /// The user closed the lone empty pane: the sidebar takes the main area's width.
-    pub main_closed: bool,
     /// Agent commands and shells the user approved; `None` for a state from before approvals.
     pub approved: Option<BTreeSet<String>>,
     /// Agent id -> the models its last session offered.
@@ -661,6 +655,36 @@ pub struct AppState {
     /// How each worktree wai prepared was made, by the worktree's root.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub worktrees: BTreeMap<PathBuf, WorktreeRecord>,
+    /// The open projects' folders, one tab each, in their order; `None` for a state from before
+    /// the tabs.
+    pub projects: Option<Vec<PathBuf>>,
+    /// What each project tab that was not on screen keeps, by its folder. The one that was has
+    /// `open_files`, `active_file` and `shown_area`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub other_tabs: BTreeMap<PathBuf, TabState>,
+    /// The tools the user moved, by their key in the right bar: beside the chat (`true`) or over it.
+    pub beside: BTreeMap<String, bool>,
+    /// The tools' panel is widened.
+    pub tool_wide: bool,
+    /// The tool open over the sheet for the session in focus, by its key.
+    pub open_tool: Option<String>,
+    /// The tool in the column beside the chat, by its key.
+    pub column_tool: Option<String>,
+    /// The session list is folded to its icons (⌘B).
+    pub list_folded: bool,
+    /// The session list's rows are one line high.
+    pub compact_rows: bool,
+    /// The New session page shows its folder, workspace, branch and agent pickers.
+    pub draft_choices: bool,
+}
+
+/// A project tab's editor files, in order, the one showing, and its work area on screen.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct TabState {
+    pub open_files: Vec<PathBuf>,
+    pub active_file: Option<PathBuf>,
+    pub shown_area: Option<usize>,
 }
 
 /// How a worktree was prepared: its base branch, the files copied and the setup script's state.
@@ -847,10 +871,7 @@ impl Default for AppState {
             open_sessions: Vec::new(),
             terminal_visible: false,
             sidebar_width: 260.0,
-            agents_right: true,
-            agents_collapsed: false,
             sidebar_hidden: false,
-            main_closed: false,
             approved: None,
             models_seen: BTreeMap::new(),
             groups: Vec::new(),
@@ -868,6 +889,15 @@ impl Default for AppState {
             hidden_sessions: Vec::new(),
             approved_scripts: BTreeMap::new(),
             worktrees: BTreeMap::new(),
+            projects: None,
+            other_tabs: BTreeMap::new(),
+            beside: BTreeMap::new(),
+            tool_wide: false,
+            open_tool: None,
+            column_tool: None,
+            list_folded: false,
+            compact_rows: false,
+            draft_choices: false,
         }
     }
 }
@@ -1695,10 +1725,7 @@ mod tests {
             }],
             terminal_visible: true,
             sidebar_width: 300.0,
-            agents_right: true,
-            agents_collapsed: true,
             sidebar_hidden: true,
-            main_closed: true,
             approved: Some(["x".into()].into()),
             models_seen: [(
                 "codex".to_string(),
@@ -1740,9 +1767,26 @@ mod tests {
             hidden: ["wai.files".to_string()].into(),
             rail_order: vec!["wai.search".to_string()],
             long_context: BTreeSet::new(),
+            draft_choices: true,
             hidden_sessions: Vec::new(),
             approved_scripts: BTreeMap::new(),
             worktrees: BTreeMap::new(),
+            projects: Some(vec!["/tmp/proj".into(), "/tmp/other".into()]),
+            other_tabs: [(
+                PathBuf::from("/tmp/other"),
+                TabState {
+                    open_files: vec!["/tmp/other/b.rs".into()],
+                    active_file: Some("/tmp/other/b.rs".into()),
+                    shown_area: Some(0),
+                },
+            )]
+            .into(),
+            beside: [("wai.browser-toggle".to_string(), false)].into(),
+            tool_wide: true,
+            open_tool: Some("wai.files".into()),
+            column_tool: Some("wai.agents-toggle".into()),
+            list_folded: true,
+            compact_rows: true,
         };
         state.save(&path).unwrap();
         assert_eq!(AppState::load(&path), state);
@@ -1752,10 +1796,11 @@ mod tests {
         assert_eq!(AppState::load(&path), AppState::default());
         std::fs::write(&path, r#"{"terminal_visible":true}"#).unwrap();
         assert_eq!(AppState::load(&path).approved, None);
-        // A state from before the Agents panel: in the sidebar.
         let old = AppState::load(&path);
-        assert!(old.agents_right && !old.agents_collapsed);
-        assert!(!old.sidebar_hidden && !old.main_closed);
+        assert!(!old.sidebar_hidden);
+        // A state from before the project tabs and the tools' panel.
+        assert!(old.projects.is_none() && old.other_tabs.is_empty() && old.beside.is_empty());
+        assert!(!old.tool_wide && !old.list_folded && !old.compact_rows);
         // A state from before names and groups.
         let old = r#"{"open_sessions":[{"agent":"a","session_id":"s","cwd":"/","pane":0}]}"#;
         std::fs::write(&path, old).unwrap();

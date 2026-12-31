@@ -8,7 +8,6 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,13 +15,14 @@ use wai_ext::panel::Tone;
 use wai_settings::Change;
 use wai_settings::worktree::WorktreeConfig;
 
-use super::{SettingsEvent, SettingsView, card, named, pill_button, setting, titled};
+use super::{FIELD, SettingsEvent, SettingsView, card, group, named, setting};
 use crate::appearance::fonts;
+use crate::campo::menu::{Menu as _, unchecked};
 use crate::worktrees::{
     CLEANUP_OPTIONS, Page, RowFacts, cleanup_label, copy_field, delete_block, parse_copy,
     script_note, status_line,
 };
-use crate::{campo, path_field};
+use crate::{aurora, campo, path_field};
 
 /// What the workspace read for the open project.
 #[derive(Clone)]
@@ -84,9 +84,9 @@ impl Fields {
             cx.new(|cx| InputState::new(window, cx).placeholder(hint))
         };
         let inputs = [
-            make(".env, config/*.json", window, cx),
-            make("pnpm install", window, cx),
-            make("git push", window, cx),
+            make("e.g. .env, config/*.json", window, cx),
+            make("e.g. pnpm install", window, cx),
+            make("e.g. git push", window, cx),
         ];
         let _subs = inputs
             .iter()
@@ -113,20 +113,17 @@ impl Fields {
     }
 }
 
-/// A 12 px status glyph in its tone's colour. Its label and description name the tone and the
-/// icon, which nothing else exposes to the tests.
+/// A 12 px status glyph in its tone's colour. The words beside it say the state.
 fn glyph(id: String, icon: Lucide, tone: Tone, cx: &App) -> AnyElement {
-    div()
-        .id(id)
-        .aria_label(format!("{tone:?}"))
-        .aria_description(format!("{icon:?}"))
-        .child(
-            Icon::new(icon)
-                .with_size(px(12.))
-                .text_color(campo::tone_color(tone, cx)),
-        )
-        .test_support()
-        .into_any_element()
+    let mark = div().id(id).child(
+        Icon::new(icon)
+            .with_size(px(12.))
+            .text_color(campo::tone_color(tone, cx)),
+    );
+    // Only the tests read which icon and tone it is.
+    #[cfg(test)]
+    let mark = (mark.aria_label(format!("{tone:?}"))).aria_description(format!("{icon:?}"));
+    mark.test_support().into_any_element()
 }
 
 fn emit(view: &WeakEntity<SettingsView>, action: WorktreeAction, cx: &mut App) {
@@ -134,66 +131,75 @@ fn emit(view: &WeakEntity<SettingsView>, action: WorktreeAction, cx: &mut App) {
         .ok();
 }
 
-/// A row's menu. Delete says why it is off in a tooltip.
-fn row_menu_items(menu: PopupMenu, row: &RowFacts, view: &WeakEntity<SettingsView>) -> PopupMenu {
-    let item =
-        |text: &'static str, icon: Lucide, off: bool, action: fn(PathBuf) -> WorktreeAction| {
-            let (view, path) = (view.clone(), row.path.clone());
-            if off {
-                return PopupMenuItem::element(move |_, _| {
-                    h_flex()
-                        .id("wt-goto-off")
-                        .aria_label(text)
-                        .child(text)
-                        .test_support()
-                })
-                .icon(icon)
-                .disabled(true);
-            }
-            PopupMenuItem::new(text)
-                .icon(icon)
-                .on_click(move |_, _, cx| emit(&view, action(path.clone()), cx))
-        };
+/// A row's menu. Delete is red; an item that is off says why in a tooltip.
+fn row_menu_items(
+    menu: PopupMenu,
+    row: &RowFacts,
+    view: &WeakEntity<SettingsView>,
+    cx: &App,
+) -> PopupMenu {
+    let item = |text: &'static str,
+                icon: Lucide,
+                off: Option<&'static str>,
+                action: fn(PathBuf) -> WorktreeAction| {
+        let (view, path) = (view.clone(), row.path.clone());
+        if let Some(why) = off {
+            return PopupMenuItem::element(move |_, _| {
+                h_flex()
+                    .id("wt-goto-off")
+                    .aria_label(text)
+                    .aria_description(why)
+                    .tooltip(campo::tip(why))
+                    .child(text)
+                    .test_support()
+            })
+            .icon(campo::menu::glyph(icon, cx))
+            .disabled(true);
+        }
+        PopupMenuItem::new(text)
+            .icon(campo::menu::glyph(icon, cx))
+            .on_click(move |_, _, cx| emit(&view, action(path.clone()), cx))
+    };
     let delete = match delete_block(row) {
-        None => item(
-            "Delete Worktree…",
-            Lucide::Trash,
-            false,
-            WorktreeAction::Delete,
-        ),
+        None => {
+            let (view, path) = (view.clone(), row.path.clone());
+            campo::danger_item("Delete worktree…", cx)
+                .icon(Icon::new(Lucide::Trash).text_color(aurora::erro(cx)))
+                .on_click(move |_, _, cx| emit(&view, WorktreeAction::Delete(path.clone()), cx))
+        }
         Some(why) => PopupMenuItem::element(move |_, _| {
-            let tip = why.clone();
             h_flex()
                 .id("wt-delete-off")
-                .aria_label("Delete Worktree…")
-                .aria_description(tip.clone())
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                .child("Delete Worktree…")
+                .aria_label("Delete worktree…")
+                .aria_description(why.clone())
+                .tooltip(campo::tip(&why))
+                .child("Delete worktree…")
                 .test_support()
         })
-        .icon(Lucide::Trash)
+        .icon(campo::menu::glyph(Lucide::Trash, cx))
         .disabled(true),
     };
-    menu.item(item(
-        "Show in Finder",
-        Lucide::FolderOpen,
-        false,
-        WorktreeAction::Reveal,
-    ))
-    .item(item(
-        "Open in Terminal",
-        Lucide::Terminal,
-        false,
-        WorktreeAction::Terminal,
-    ))
-    .item(item(
-        "Go to Its Session",
-        Lucide::MessagesSquare,
-        !row.used,
-        WorktreeAction::GoToSession,
-    ))
-    .separator()
-    .item(delete)
+    (menu.dressed())
+        .row(item(
+            "Show in Finder",
+            Lucide::FolderOpen,
+            None,
+            WorktreeAction::Reveal,
+        ))
+        .row(item(
+            "Open in terminal",
+            Lucide::Terminal,
+            None,
+            WorktreeAction::Terminal,
+        ))
+        .row(item(
+            "Go to its session",
+            Lucide::MessagesSquare,
+            (!row.used).then_some("No session uses this worktree"),
+            WorktreeAction::GoToSession,
+        ))
+        .separator()
+        .row(delete)
 }
 
 impl SettingsView {
@@ -247,54 +253,70 @@ impl SettingsView {
             .into_any_element()
     }
 
-    /// A script's note: whether wai runs the command without asking.
+    /// A script's note: whether wai runs the command without asking, or, with none set, when one
+    /// would run.
     fn wt_note(&self, ix: usize, label: &'static str, approved: bool, cx: &App) -> AnyElement {
         let config = self.data.worktrees.config.as_ref().ok();
         let command = config.and_then(|c| match ix {
             1 => c.setup.as_deref(),
             _ => c.on_archive.as_deref(),
         });
-        let note = script_note(command, approved).map(|n| {
-            let text = n.text;
-            h_flex()
-                .id(format!("wt-note-{label}"))
-                .aria_label(text)
-                .gap_1()
-                .items_center()
-                .text_size(fonts::ui(cx, 12.))
-                .text_color(cx.theme().muted_foreground)
-                .children(
-                    n.icon
-                        .map(|icon| glyph(format!("wt-glyph-{label}"), icon, n.tone, cx)),
-                )
-                .child(text)
-                .test_support()
-        });
-        div().children(note).into_any_element()
+        let (icon, text) = match (script_note(command, approved), ix) {
+            (Some(n), _) => (
+                Some(glyph(format!("wt-glyph-{label}"), n.icon, n.tone, cx)),
+                n.text,
+            ),
+            (None, 1) => (None, "Runs in the new worktree before the session starts."),
+            (None, _) => (
+                None,
+                "Runs in the worktree when its last session is archived.",
+            ),
+        };
+        h_flex()
+            .id(format!("wt-note-{label}"))
+            .aria_label(text)
+            .gap_1()
+            .items_center()
+            .text_size(fonts::ui(cx, 12.))
+            .text_color(cx.theme().muted_foreground)
+            .children(icon)
+            .child(div().min_w_0().child(text))
+            .test_support()
+            .into_any_element()
     }
 
-    /// The Clean Up popup: the saved days as the button's label, the options in its menu.
+    /// The Clean up popup: the saved days in a field like the selects', the options in its menu.
     fn wt_cleanup(&self, cx: &mut Context<Self>) -> AnyElement {
         let days =
             (self.data.worktrees.config.as_ref().ok()).and_then(|c| c.remove_merged_after_days);
         let label = cleanup_label(days);
         let view = cx.entity().downgrade();
-        let button = pill_button(
+        let button = campo::field(
             Button::new("wt-cleanup-button")
+                .small()
+                .outline()
                 .label(label.clone())
-                .icon(Lucide::ChevronDown),
+                .dropdown_caret(true),
+            false,
             cx,
         )
+        .px(px(8.))
+        .w(px(FIELD))
         .dropdown_menu(move |menu, _, _| {
-            CLEANUP_OPTIONS.iter().fold(menu, |menu, (text, value)| {
-                let (view, value) = (view.clone(), *value);
-                menu.item(PopupMenuItem::new(*text).checked(value == days).on_click(
-                    move |_, _, cx| {
+            CLEANUP_OPTIONS
+                .iter()
+                .fold(menu.dressed(), |menu, (text, value)| {
+                    let (view, value) = (view.clone(), *value);
+                    let item = PopupMenuItem::new(*text);
+                    let item = match value == days {
+                        true => item.checked(true),
+                        false => unchecked(item),
+                    };
+                    menu.row(item.on_click(move |_, _, cx| {
                         let save = WorktreeAction::Save(Change::WorktreeRemoveMerged(value));
                         emit(&view, save, cx)
-                    },
-                ))
-            })
+                    }))
+                })
         });
         div()
             .id("wt-cleanup")
@@ -388,11 +410,11 @@ impl SettingsView {
                     }),
             )
             .into_any_element();
-        let titled = |title: &'static str, body: Div, cx: &App| {
+        let block = |title: &'static str, body: Div, cx: &App| {
             div()
                 .id(format!("wt-card-{title}"))
                 .aria_label(title)
-                .child(titled(title, body, None, cx))
+                .child(group(title, "", body, cx))
                 .test_support()
         };
         let created = card(
@@ -428,29 +450,33 @@ impl SettingsView {
             )],
             cx,
         );
-        let note = h_flex()
+        let (mut text, mut code) = (String::new(), Vec::new());
+        for (part, mono) in NOTE {
+            if mono {
+                code.push(text.len()..text.len() + part.len());
+            }
+            text.push_str(part);
+        }
+        // One text, so it wraps between words.
+        let note = div()
             .id("wt-note")
-            .aria_label(NOTE.map(|(t, _)| t).concat())
-            .flex_wrap()
+            .aria_label(text.clone())
             .px_4()
             .text_size(fonts::ui(cx, 12.))
             .text_color(muted)
-            .children(NOTE.map(|(text, code)| {
-                match code {
-                    true => div()
-                        .font_family(fonts::editor_family(cx))
-                        .child(text)
-                        .into_any_element(),
-                    false => div().child(text).into_any_element(),
-                }
-            }))
+            .child(campo::code_text(
+                text,
+                code,
+                fonts::editor_family(cx),
+                Default::default(),
+            ))
             .test_support();
         v_flex()
             .gap(px(22.))
             .children(list)
-            .child(titled("When a Worktree Is Created", created, cx))
-            .child(titled("When Its Session Is Archived", archived, cx))
-            .child(titled("Clean Up", clean, cx))
+            .child(block("When a worktree is created", created, cx))
+            .child(block("When its session is archived", archived, cx))
+            .child(block("Clean up", clean, cx))
             .child(note)
     }
 
@@ -508,7 +534,7 @@ impl SettingsView {
                         .test_support(),
                 ),
         };
-        // Only where the status line reads "Merged in…"; off where Delete Worktree… is off.
+        // Only where the status line reads "Merged in…"; off where the menu's Delete worktree… is off.
         let delete = (line.icon == Lucide::GitMerge).then(|| {
             let (view, path) = (cx.entity().downgrade(), row.path.clone());
             let why = delete_block(row);
@@ -522,8 +548,7 @@ impl SettingsView {
             div()
                 .id(format!("wt-delete-why-{name}"))
                 .when_some(why, |el, tip| {
-                    el.aria_description(tip.clone())
-                        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    el.aria_description(tip.clone()).tooltip(campo::tip(&tip))
                 })
                 .child(button)
                 .test_support()
@@ -537,8 +562,8 @@ impl SettingsView {
                 .accessibility_label(label.clone()),
         )
         // Its right edge under the button's, as the row's end is the card's.
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            row_menu_items(menu, &row_menu, &view)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+            row_menu_items(menu, &row_menu, &view, cx)
         });
         let actions = div()
             .id(format!("wt-actions-{name}"))
@@ -552,8 +577,8 @@ impl SettingsView {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+    use gpui_kit::test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _};
+    use gpui_kit::{Entity, TestAppContext, VisualTestContext, px, size};
     use wai_settings::Settings;
 
     use std::cell::RefCell;
@@ -627,10 +652,7 @@ pub(crate) mod tests {
         (cx, view)
     }
 
-    pub(crate) fn find(
-        id: &str,
-        cx: &mut VisualTestContext,
-    ) -> Option<gpui_kit::test::ElementSnapshot> {
+    pub(crate) fn find(id: &str, cx: &mut VisualTestContext) -> Option<ElementSnapshot> {
         let id = gpui_kit::ElementId::Name(id.to_string().into());
         cx.update(|window, cx| {
             window.render_frame(cx);
@@ -661,9 +683,9 @@ pub(crate) mod tests {
             )
         );
         let cards = [
-            "When a Worktree Is Created",
-            "When Its Session Is Archived",
-            "Clean Up",
+            "When a worktree is created",
+            "When its session is archived",
+            "Clean up",
         ];
         let ys = cards.map(|c| y(&format!("wt-card-{c}"), cx));
         assert!(ys[0] < ys[1] && ys[1] < ys[2]);
@@ -850,6 +872,13 @@ pub(crate) mod tests {
         cx.update(|window, cx| {
             window.render_frame(cx);
             let mut items = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            // A red item's words are on the element it draws.
+            let red = window.try_find("danger-item");
+            let words = |item: &ElementSnapshot| {
+                let red = red.as_ref().filter(|r| r.path().starts_with(item.path()));
+                let words = item.label().or(red.and_then(|r| r.label()));
+                words.map(str::to_string)
+            };
             items.sort_by(|a, b| {
                 a.bounds()
                     .origin
@@ -859,7 +888,7 @@ pub(crate) mod tests {
             });
             items
                 .iter()
-                .filter_map(|i| Some((i.label()?.to_string(), i.disabled() == Some(true))))
+                .filter_map(|i| Some((words(i)?, i.disabled() == Some(true))))
                 .collect()
         })
     }
@@ -868,10 +897,12 @@ pub(crate) mod tests {
     pub(crate) fn pick(label: &str, cx: &mut VisualTestContext) {
         let at = cx.update(|window, cx| {
             window.render_frame(cx);
+            let items = window.find_all_by_role(gpui_kit::Role::MenuItem);
+            let inside = |l: &ElementSnapshot| items.iter().any(|i| l.path().starts_with(i.path()));
             window
                 .find_all_by_label(label)
                 .into_iter()
-                .find(|l| l.role() == Some(gpui_kit::Role::MenuItem))
+                .find(inside)
                 .expect("a menu item")
                 .bounds()
                 .center()
@@ -908,30 +939,45 @@ pub(crate) mod tests {
         let button = find("wt-actions-one", cx).unwrap();
         assert_eq!(button.label(), Some("Actions for one"));
         let items = menu("one", cx);
-        // An unused worktree: Go to Its Session is listed but off, Delete is on.
+        // An unused worktree: Go to its session is listed but off, Delete is on.
         assert_eq!(
             items,
             [
                 ("Show in Finder".to_string(), false),
-                ("Open in Terminal".to_string(), false),
-                ("Delete Worktree…".to_string(), false),
+                ("Open in terminal".to_string(), false),
+                ("Delete worktree…".to_string(), false),
             ]
         );
         assert_eq!(
             find("wt-goto-off", cx).unwrap().label(),
-            Some("Go to Its Session")
+            Some("Go to its session")
         );
         assert!(find("wt-delete-off", cx).is_none());
         // A separator sits before Delete: a wider step than between the first items.
         let [show, open, go, delete] = [
             "Show in Finder",
-            "Open in Terminal",
-            "Go to Its Session",
-            "Delete Worktree…",
+            "Open in terminal",
+            "Go to its session",
+            "Delete worktree…",
         ]
         .map(|l| item_y(l, cx));
         assert!(show < open && open < go && go < delete, "order");
         assert!(delete - go > open - show, "{show} {open} {go} {delete}");
+    }
+
+    /// Delete is the red item, and it still asks for the deletion.
+    #[gpui_kit::test]
+    fn wt_delete_is_the_red_item(cx: &mut TestAppContext) {
+        let (cx, view) = rows(vec![facts("wai", true), facts("one", false)], cx);
+        let seen = actions(&view, cx);
+        menu("one", cx);
+        let red = find("danger-item", cx).expect("a red item");
+        assert_eq!(red.label(), Some("Delete worktree…"));
+        pick("Delete worktree…", cx);
+        assert_eq!(
+            *seen.borrow(),
+            [WorktreeAction::Delete(PathBuf::from("/work/one"))]
+        );
     }
 
     #[gpui_kit::test]
@@ -953,14 +999,15 @@ pub(crate) mod tests {
         let (cx, view) = rows(vec![facts("wai", true), facts("idle", false), used], cx);
         let seen = actions(&view, cx);
         menu("idle", cx);
-        let off = find("wt-goto-off", cx).expect("Go to Its Session is off");
+        let off = find("wt-goto-off", cx).expect("Go to its session is off");
+        assert_eq!(off.description(), Some("No session uses this worktree"));
         cx.simulate_click(off.bounds().center(), gpui_kit::Modifiers::none());
         cx.run_until_parked();
         assert!(seen.borrow().is_empty());
         cx.simulate_keystrokes("escape");
         menu("used", cx);
         assert!(find("wt-goto-off", cx).is_none());
-        pick("Go to Its Session", cx);
+        pick("Go to its session", cx);
         assert_eq!(
             *seen.borrow(),
             [WorktreeAction::GoToSession(PathBuf::from("/work/used"))]
@@ -972,7 +1019,7 @@ pub(crate) mod tests {
         let (cx, view) = show(Some(listed(rows)), cx);
         let seen = actions(&view, cx);
         menu(name, cx);
-        let item = find("wt-delete-off", cx).expect("Delete Worktree… is off");
+        let item = find("wt-delete-off", cx).expect("Delete worktree… is off");
         assert_eq!(item.description(), Some(tip));
         let at = item.bounds().center();
         cx.simulate_click(at, gpui_kit::Modifiers::none());
@@ -1046,6 +1093,35 @@ pub(crate) mod tests {
         }
     }
 
+    /// An empty field's example says it is one.
+    #[gpui_kit::test]
+    fn wt_empty_fields_give_an_example(cx: &mut TestAppContext) {
+        let (cx, _view) = show(Some(listed(vec![])), cx);
+        for (label, example) in [
+            ("Copy files", "e.g. .env, config/*.json"),
+            ("Setup script", "e.g. pnpm install"),
+            ("Archive script", "e.g. git push"),
+        ] {
+            let field = find(&format!("wt-input-{label}"), cx).unwrap();
+            let shown = cx.update(|window, _| {
+                let inputs = window.find_all_by_role(gpui_kit::Role::TextInput);
+                let mut inside = inputs.iter().filter(|i| i.path().starts_with(field.path()));
+                inside.find_map(|i| i.placeholder().map(str::to_string))
+            });
+            assert_eq!(shown.as_deref(), Some(example), "{label}");
+        }
+    }
+
+    /// The Clean up popup has the selects' room, whatever its words.
+    #[gpui_kit::test]
+    fn wt_cleanup_is_as_wide_as_a_select(cx: &mut TestAppContext) {
+        for config in [WorktreeConfig::default(), config()] {
+            let (cx, _view) = show_with(Some(listed(vec![])), config, (false, false), cx);
+            let popup = find("wt-cleanup-button", cx).unwrap().bounds();
+            assert_eq!(popup.size, size(px(super::FIELD), px(crate::campo::H)));
+        }
+    }
+
     #[gpui_kit::test]
     fn wt_script_fields_show_their_note(cx: &mut TestAppContext) {
         let (cx, _view) = show_with(Some(listed(vec![])), config(), (true, false), cx);
@@ -1074,8 +1150,14 @@ pub(crate) mod tests {
             Some(("CircleAlert".into(), "Warning".into()))
         );
         let (cx, _view) = show(Some(listed(vec![])), cx);
-        assert_eq!(note("Setup script", cx).as_deref(), Some("Not set"));
-        assert_eq!(note("Archive script", cx).as_deref(), Some("Not set"));
+        assert_eq!(
+            note("Setup script", cx).as_deref(),
+            Some("Runs in the new worktree before the session starts.")
+        );
+        assert_eq!(
+            note("Archive script", cx).as_deref(),
+            Some("Runs in the worktree when its last session is archived.")
+        );
         assert!(glyph("Setup script", cx).is_none() && glyph("Archive script", cx).is_none());
     }
 
@@ -1085,7 +1167,7 @@ pub(crate) mod tests {
         assert_eq!(find("wt-remove-switch", cx).unwrap().checked(), Some(true));
         assert_eq!(
             find("wt-cleanup", cx).unwrap().label(),
-            Some("After 14 Days")
+            Some("After 14 days")
         );
         let (cx, _view) = show(Some(listed(vec![])), cx);
         assert_eq!(find("wt-remove-switch", cx).unwrap().checked(), Some(false));
@@ -1110,10 +1192,10 @@ pub(crate) mod tests {
             labels,
             [
                 "Never",
-                "Right Away",
-                "After 1 Day",
-                "After 7 Days",
-                "After 30 Days"
+                "Right away",
+                "After 1 day",
+                "After 7 days",
+                "After 30 days"
             ]
         );
     }
@@ -1179,7 +1261,7 @@ pub(crate) mod tests {
             Some(&save(Change::WorktreeRemoveOnArchive(true)))
         );
         click("wt-cleanup", cx);
-        pick("After 7 Days", cx);
+        pick("After 7 days", cx);
         assert_eq!(
             seen.borrow().last(),
             Some(&save(Change::WorktreeRemoveMerged(Some(7))))

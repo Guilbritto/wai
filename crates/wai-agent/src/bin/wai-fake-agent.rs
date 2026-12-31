@@ -7,6 +7,7 @@
 //! - `--chunk-delay-ms <n>`: pause before each chunk.
 //! - `--ask-permission`: send an Edit tool call for `notes.md`, ask permission and
 //!   reply `chose:<option_id>` or `chose:cancelled`.
+//! - `--ask-command`: `--ask-permission` for a command (`cargo test`), so with no diff.
 //! - `--ask-question`: ask a form (a required single choice `color`: `red`/`blue`, and an
 //!   optional text `note`) and reply `answered:<json>`, `answered:declined` or
 //!   `answered:cancelled`. Like claude-agent-acp, it asks only a client that advertises form
@@ -120,6 +121,7 @@ struct Opts {
     reply_file: bool,
     chunk_delay: Duration,
     ask_permission: bool,
+    ask_command: bool,
     plan: bool,
     subagent: bool,
     background: bool,
@@ -158,6 +160,7 @@ fn parse_args() -> Opts {
         reply_file: false,
         chunk_delay: Duration::ZERO,
         ask_permission: false,
+        ask_command: false,
         plan: false,
         subagent: false,
         background: false,
@@ -209,6 +212,7 @@ fn parse_args() -> Opts {
             }
             "--chunk-delay-ms" => opts.chunk_delay = Duration::from_millis(number(value()) as u64),
             "--ask-permission" => opts.ask_permission = true,
+            "--ask-command" => (opts.ask_permission, opts.ask_command) = (true, true),
             "--plan" => opts.plan = true,
             "--subagent" => opts.subagent = true,
             "--background" => opts.background = true,
@@ -707,16 +711,20 @@ impl Fake {
         session: &acp::SessionId,
     ) -> Result<Asked, Error> {
         let diff = acp::ToolCallContent::Diff(acp::Diff::new("notes.md", "hi\n"));
-        let call = acp::ToolCall::new("edit-1", "Write notes.md")
-            .kind(acp::ToolKind::Edit)
+        let (title, kind, content) = match self.opts.ask_command {
+            true => ("Run `cargo test`", acp::ToolKind::Execute, vec![]),
+            false => ("Write notes.md", acp::ToolKind::Edit, vec![diff]),
+        };
+        let call = acp::ToolCall::new("edit-1", title)
+            .kind(kind)
             .status(acp::ToolCallStatus::Pending)
-            .content(vec![diff.clone()]);
+            .content(content.clone());
         send(cx, session, acp::SessionUpdate::ToolCall(call))?;
 
         let fields = acp::ToolCallUpdateFields::new()
-            .title("Write notes.md".to_string())
-            .kind(acp::ToolKind::Edit)
-            .content(vec![diff]);
+            .title(title.to_string())
+            .kind(kind)
+            .content(content);
         let options = vec![
             acp::PermissionOption::new("allow-once", "Yes", acp::PermissionOptionKind::AllowOnce),
             acp::PermissionOption::new(

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::base::Selectable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::button::Button;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use wai_project::{MAX_MATCHES, Match, SearchHandle, SearchQuery, search_in};
@@ -218,7 +218,7 @@ impl SearchView {
         }
     }
 
-    fn collapse_all(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn collapse_all(&mut self, cx: &mut Context<Self>) {
         for row in &mut self.rows {
             if let Row::File { folded, .. } = row {
                 *folded = true;
@@ -265,7 +265,6 @@ impl SearchView {
                 };
                 sidebar::row(false, cx)
                     .id(("search-file", ix))
-                    .pl(px(8.))
                     .child(Icon::new(chevron).with_size(px(12.)).text_color(muted))
                     .child(file_mark(&name, muted, cx))
                     .child(
@@ -289,7 +288,7 @@ impl SearchView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_xs()
+                                    .text_size(fonts::ui(cx, 11.))
                                     .text_color(muted)
                                     .child(dir.to_string())
                                     .test_support()
@@ -299,9 +298,6 @@ impl SearchView {
                         div()
                             .id(("search-count", ix))
                             .flex_none()
-                            .px_1p5()
-                            .rounded_full()
-                            .bg(aurora::vidro(cx))
                             .text_size(fonts::ui(cx, 11.))
                             .text_color(muted)
                             .child(count.to_string())
@@ -327,16 +323,14 @@ impl SearchView {
                 sidebar::row(active, cx)
                     .id(("match", ix))
                     .aria_selected(active)
-                    // The mockup's `.result-line`: a 12 px gap after the number. The row stays
-                    // 28 px: the virtual list needs one height for headers and matches.
-                    .gap(px(12.))
-                    .pl(px(24.))
+                    // The text starts under its file's name; the number ends under the icon. The
+                    // row stays 28 px: the virtual list needs one height for headers and matches.
                     .font_family(fonts::editor_family(cx))
                     .text_size(fonts::editor(cx, 12.))
                     .child(
                         div()
                             .flex_none()
-                            .min_w(px(28.))
+                            .min_w(px(12. + 6. + 14.))
                             .whitespace_nowrap()
                             .text_right()
                             .text_color(muted)
@@ -421,74 +415,45 @@ fn thousands(n: usize) -> String {
 impl Render for SearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.status(cx);
-        let focused = self.input.focus_handle(cx).contains_focused(window, cx);
-        let title = sidebar::side_title("Search", cx).child(
-            Button::new("search-collapse")
-                .ghost()
-                .xsmall()
-                .icon(Lucide::ChevronsDownUp)
-                .tooltip("Collapse all")
-                .accessibility_label("Collapse all")
-                .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
-        );
-        let toggle = |button: Button, on: bool| {
-            campo::icon(button)
-                .xsmall()
-                .rounded_full()
-                .size(px(22.))
-                .selected(on)
-        };
-        // Capsules (the mockup's `.side-tools`): the query with the two toggles inside it, then
-        // the files to include.
-        let glyph = |icon: Lucide| {
-            Icon::new(icon)
-                .with_size(px(14.))
-                .text_color(cx.theme().muted_foreground)
-        };
-        let field = campo::field(h_flex(), focused, cx)
-            .rounded_full()
-            .mx_2()
-            .mb_2()
-            .pl_3()
-            .pr_1()
-            .gap_2()
-            .items_center()
-            .child(glyph(Lucide::Search))
-            .child(Input::new(&self.input).appearance(false).flex_1())
+        let toggle =
+            |button: Button, on: bool| campo::icon(button).xsmall().size(px(22.)).selected(on);
+        // The query with the two toggles inside it, then the files to include.
+        let field = campo::search_field(Lucide::Search, &self.input, window, cx)
+            .flex_none()
+            .mx(px(8.))
+            .mb(px(8.))
+            .pr(px(2.))
             .child(
-                toggle(
-                    Button::new("search-case").icon(Lucide::CaseSensitive),
-                    self.case_sensitive,
-                )
-                .tooltip("Match case")
-                .on_click(cx.listener(|this, _, _, cx| this.toggle(false, cx))),
-            )
-            .child(
-                toggle(Button::new("search-regex").icon(Lucide::Regex), self.regex)
-                    .tooltip("Regular expression")
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle(true, cx))),
+                h_flex()
+                    .flex_none()
+                    .gap(px(2.))
+                    .child(
+                        toggle(
+                            Button::new("search-case").icon(Lucide::CaseSensitive),
+                            self.case_sensitive,
+                        )
+                        .tooltip("Match case")
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle(false, cx))),
+                    )
+                    .child(
+                        toggle(Button::new("search-regex").icon(Lucide::Regex), self.regex)
+                            .tooltip("Regular expression")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle(true, cx))),
+                    ),
             );
-        let include_focused = self.include.focus_handle(cx).contains_focused(window, cx);
-        let include = campo::field(h_flex(), include_focused, cx)
-            .rounded_full()
-            .mx_2()
-            .mb_2()
-            .pl_3()
-            .pr_2()
-            .gap_2()
-            .items_center()
-            .child(glyph(Lucide::Files))
-            .child(Input::new(&self.include).appearance(false).flex_1());
+        let include = campo::search_field(Lucide::Files, &self.include, window, cx)
+            .flex_none()
+            .mx(px(8.))
+            .mb(px(8.));
         v_flex()
             .size_full()
-            .child(title)
             .child(field)
             .child(include)
             .children(status.map(|text| {
                 div()
-                    .px_3()
-                    .pb_1()
-                    .text_xs()
+                    .px(px(16.))
+                    .pb(px(4.))
+                    .text_size(fonts::ui(cx, 11.))
                     .text_color(cx.theme().muted_foreground)
                     .child(text)
             }))
@@ -505,7 +470,8 @@ impl Render for SearchView {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .flex_1(),
+                .flex_1()
+                .px(px(8.)),
             )
     }
 }
@@ -514,7 +480,7 @@ impl Render for SearchView {
 mod tests {
     use std::fs;
 
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{Entity, TestAppContext, VisualTestContext, px};
     use wai_settings::Settings;
 
@@ -545,6 +511,27 @@ mod tests {
         assert!(matcher("", false, true).is_none());
     }
 
+    /// The query and the files to include start on one line.
+    #[gpui_kit::test]
+    fn both_fields_start_their_text_on_one_line(cx: &mut TestAppContext) {
+        let (workspace, cx) = open(cx, Settings::default());
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.search_project(&crate::app::SearchProject, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        let lefts: Vec<_> = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let fields: Vec<_> = window.find_all_by_role(gpui_kit::Role::TextInput);
+            // The list's own search is left of them.
+            let lefts = fields.iter().map(|el| el.bounds().left());
+            lefts.filter(|left| *left > gpui_kit::px(300.)).collect()
+        });
+        assert_eq!(lefts.len(), 2, "{lefts:?}");
+        assert_eq!(lefts[0], lefts[1]);
+    }
+
     /// Two files with one match each, searched: rows are file, match, file, match.
     fn two_files(
         cx: &mut TestAppContext,
@@ -561,7 +548,8 @@ mod tests {
             workspace.update(cx, |w, cx| w.set_project(root.clone(), window, cx))
         });
         cx.run_until_parked();
-        click("tab-search", cx);
+        cx.simulate_keystrokes("secondary-shift-f");
+        cx.run_until_parked();
         cx.update(|window, cx| window.input("needle", cx));
         wait_until(cx, "both matches", |cx| match_count(&workspace, cx) == 2);
         (workspace, cx, dir)
@@ -639,7 +627,8 @@ mod tests {
             workspace.update(cx, |w, cx| w.set_project(root.clone(), window, cx))
         });
         cx.run_until_parked();
-        click("tab-search", cx);
+        cx.simulate_keystrokes("secondary-shift-f");
+        cx.run_until_parked();
         cx.update(|window, cx| window.input("needle", cx));
         wait_until(cx, "the match", |cx| match_count(&workspace, cx) == 1);
         let (name, count) = cx.update(|window, cx| {
@@ -656,7 +645,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn clicked_match_is_marked(cx: &mut TestAppContext) {
-        let (_workspace, cx, _dir) = two_files(cx);
+        let (workspace, cx, _dir) = two_files(cx);
         let marked = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
                 window.render_frame(cx);
@@ -665,6 +654,12 @@ mod tests {
         };
         assert_eq!(marked(cx), [Some(false), Some(false)]);
         click(("match", 1usize), cx);
+        wait_until(cx, "the file open", |cx| {
+            workspace.read_with(cx, |w, _| matches!(&w.panes[..], [Pane::Editor(_)]))
+        });
+        // Opening a match closes the floating panel; opening Search again marks it.
+        click("tab-files", cx);
+        click("tab-search", cx);
         assert_eq!(marked(cx), [Some(true), Some(false)]);
     }
 
@@ -695,7 +690,8 @@ mod tests {
         });
         cx.run_until_parked();
 
-        click("tab-search", cx);
+        cx.simulate_keystrokes("secondary-shift-f");
+        cx.run_until_parked();
         // Typed text is a change event; the search follows after the debounce.
         cx.update(|window, cx| window.input("needle", cx));
         wait_until(cx, "the match", |cx| match_count(&workspace, cx) == 1);
@@ -729,7 +725,8 @@ mod tests {
         });
         cx.run_until_parked();
 
-        click("tab-search", cx);
+        cx.simulate_keystrokes("secondary-shift-f");
+        cx.run_until_parked();
         click("search-regex", cx);
         cx.update(|window, cx| window.input("(", cx));
 

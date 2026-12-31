@@ -81,7 +81,7 @@ pub(crate) fn status_line(row: &RowFacts, default: &str, now: i64) -> StatusLine
     line(Lucide::GitCommitHorizontal, Tone::Neutral, text)
 }
 
-/// Why "Delete Worktree…" is disabled, by priority: main, uncommitted files, in use.
+/// Why "Delete worktree…" is disabled, by priority: main, uncommitted files, in use.
 pub(crate) fn delete_block(row: &RowFacts) -> Option<String> {
     if row.main {
         Some("Git does not allow removing the main worktree.".into())
@@ -128,42 +128,42 @@ pub(crate) fn parse_copy(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The line under a script field. `icon` is `None` for "Not set".
+/// The line under a script field that holds a command.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Note {
-    pub icon: Option<Lucide>,
+    pub icon: Lucide,
     pub tone: Tone,
     pub text: &'static str,
 }
 
 pub(crate) fn script_note(command: Option<&str>, approved: bool) -> Option<Note> {
-    let note = |icon, tone, text| Some(Note { icon, tone, text });
-    match command.filter(|c| !c.trim().is_empty()) {
-        None => note(None, Tone::Neutral, "Not set"),
-        Some(_) if approved => note(Some(Lucide::CircleCheck), Tone::Success, "Approved by you"),
-        Some(_) => note(
-            Some(Lucide::CircleAlert),
+    command.filter(|c| !c.trim().is_empty())?;
+    let (icon, tone, text) = match approved {
+        true => (Lucide::CircleCheck, Tone::Success, "Approved by you"),
+        false => (
+            Lucide::CircleAlert,
             Tone::Warning,
             "Not approved yet. wai asks before the first run",
         ),
-    }
+    };
+    Some(Note { icon, tone, text })
 }
 
-/// The Clean Up popup: label and `remove_merged_after_days`.
+/// The Clean up popup: label and `remove_merged_after_days`.
 pub(crate) const CLEANUP_OPTIONS: [(&str, Option<u32>); 5] = [
     ("Never", None),
-    ("Right Away", Some(0)),
-    ("After 1 Day", Some(1)),
-    ("After 7 Days", Some(7)),
-    ("After 30 Days", Some(30)),
+    ("Right away", Some(0)),
+    ("After 1 day", Some(1)),
+    ("After 7 days", Some(7)),
+    ("After 30 days", Some(30)),
 ];
 
 pub(crate) fn cleanup_label(days: Option<u32>) -> String {
     match days {
         None => "Never".into(),
-        Some(0) => "Right Away".into(),
-        Some(1) => "After 1 Day".into(),
-        Some(n) => format!("After {n} Days"),
+        Some(0) => "Right away".into(),
+        Some(1) => "After 1 day".into(),
+        Some(n) => format!("After {n} days"),
     }
 }
 
@@ -602,19 +602,19 @@ pub(crate) mod tests {
         let approved = note(Some("pnpm i"), true);
         assert_eq!(
             (approved.icon, approved.tone, approved.text),
-            (Some(Lucide::CircleCheck), Tone::Success, "Approved by you")
+            (Lucide::CircleCheck, Tone::Success, "Approved by you")
         );
         let pending = note(Some("pnpm i"), false);
         assert_eq!(
             (pending.icon, pending.tone, pending.text),
             (
-                Some(Lucide::CircleAlert),
+                Lucide::CircleAlert,
                 Tone::Warning,
                 "Not approved yet. wai asks before the first run"
             )
         );
-        assert_eq!(note(None, false).text, "Not set");
-        assert_eq!(note(Some(""), true).text, "Not set");
+        assert_eq!(script_note(None, false), None);
+        assert_eq!(script_note(Some(" "), true), None);
     }
 
     #[test]
@@ -627,14 +627,14 @@ pub(crate) mod tests {
             got.iter().map(|(l, d, _)| (*l, *d)).collect::<Vec<_>>(),
             [
                 ("Never", None),
-                ("Right Away", Some(0)),
-                ("After 1 Day", Some(1)),
-                ("After 7 Days", Some(7)),
-                ("After 30 Days", Some(30)),
+                ("Right away", Some(0)),
+                ("After 1 day", Some(1)),
+                ("After 7 days", Some(7)),
+                ("After 30 days", Some(30)),
             ]
         );
         assert!(got.iter().all(|(l, _, w)| l == w));
-        assert_eq!(cleanup_label(Some(14)), "After 14 Days");
+        assert_eq!(cleanup_label(Some(14)), "After 14 days");
     }
 
     #[test]

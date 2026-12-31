@@ -6,7 +6,6 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::IconName as Lucide;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::*;
 use wai_project::{Entry, FsChange, list_dir};
@@ -24,15 +23,18 @@ pub struct Row {
     pub entry: Entry,
 }
 
+/// Each listed folder's entries, with the request that listed them.
+type Listed = HashMap<PathBuf, (u64, Vec<Entry>)>;
+
 pub struct FileTree {
     root: PathBuf,
     /// The expanded folders, `root` included. A collapsed folder's expanded subfolders stay here,
     /// hidden, and show again with it.
     expanded: HashSet<PathBuf>,
-    /// The expanded folders of the projects open before, for when they come back.
-    other_roots: HashMap<PathBuf, HashSet<PathBuf>>,
-    /// Each listed folder's entries, with the request that listed them.
-    children: HashMap<PathBuf, (u64, Vec<Entry>)>,
+    /// The projects shown before, for when they come back: their expanded folders and what those
+    /// held.
+    other_roots: HashMap<PathBuf, (HashSet<PathBuf>, Listed)>,
+    children: Listed,
     pub rows: Vec<Row>,
     /// The file open in the editor, drawn active.
     active: Option<PathBuf>,
@@ -67,21 +69,23 @@ impl FileTree {
         this
     }
 
-    /// Shows another project, with the folders it had expanded when it was last shown.
+    /// Shows another project as it was when last shown, then lists it again. The status letters
+    /// come with the first batch of its watcher.
     pub fn set_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if root == self.root {
             return;
         }
-        let expanded =
-            (self.other_roots.remove(&root)).unwrap_or_else(|| HashSet::from([root.clone()]));
-        let previous = std::mem::replace(&mut self.expanded, expanded);
-        self.other_roots
-            .insert(std::mem::replace(&mut self.root, root), previous);
-        self.children.clear();
-        self.rows.clear();
+        let (expanded, children) = (self.other_roots.remove(&root))
+            .unwrap_or_else(|| (HashSet::from([root.clone()]), HashMap::new()));
+        let before = (
+            std::mem::replace(&mut self.expanded, expanded),
+            std::mem::replace(&mut self.children, children),
+        );
+        let root = std::mem::replace(&mut self.root, root);
+        self.other_roots.insert(root, before);
         self.git.clear();
+        self.rebuild();
         self.list(self.expanded.iter().cloned().collect(), cx);
-        self.refresh_git(cx);
         cx.notify();
     }
 
@@ -244,7 +248,7 @@ impl FileTree {
             .h(px(26.))
             .id(("file", ix))
             .aria_selected(open)
-            .pl(px(8. + 14. * (*depth + 1) as f32))
+            .pl(px(8. + 14. * *depth as f32))
             .child(chevron)
             .child(mark)
             .child(
@@ -296,7 +300,7 @@ pub(crate) fn file_mark(name: &str, muted: Hsla, cx: &App) -> AnyElement {
     }
 }
 
-/// The mark before a folder's name: the icon theme's, else `fallback` in the accent colour.
+/// The mark before a folder's name: the icon theme's, else `fallback`, a step over a file's grey.
 fn folder_mark(name: &str, open: bool, fallback: Lucide, cx: &App) -> AnyElement {
     let themed = ActiveIcons::get(cx);
     match themed.as_ref().and_then(|t| t.folder_icon(name, open)) {
@@ -306,7 +310,7 @@ fn folder_mark(name: &str, open: bool, fallback: Lucide, cx: &App) -> AnyElement
             .into_any_element(),
         None => Icon::new(fallback)
             .with_size(px(14.))
-            .text_color(aurora::ceu(cx))
+            .text_color(aurora::tinta_2(cx))
             .into_any_element(),
     }
 }
@@ -347,15 +351,6 @@ fn push_rows(
 impl Render for FileTree {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let title = sidebar::side_title("Files", cx).child(
-            Button::new("files-collapse")
-                .ghost()
-                .xsmall()
-                .icon(Lucide::ChevronsDownUp)
-                .tooltip("Collapse all")
-                .accessibility_label("Collapse all")
-                .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
-        );
         let root = self.root.clone();
         let chevron = match self.expanded.contains(&root) {
             true => IconName::ChevronDown,
@@ -368,10 +363,10 @@ impl Render for FileTree {
         let header = h_flex()
             .id("files-root")
             .items_center()
-            .gap_1()
-            .px_2()
-            .pt(px(6.))
-            .pb(px(3.))
+            .gap(px(6.))
+            .mx(px(8.))
+            .px(px(8.))
+            .py(px(4.))
             .cursor_pointer()
             .text_size(fonts::ui(cx, 12.))
             .font_weight(FontWeight::SEMIBOLD)
@@ -389,8 +384,9 @@ impl Render for FileTree {
             }),
         )
         .flex_1()
-        .min_h_0();
-        v_flex().size_full().child(title).child(header).child(list)
+        .min_h_0()
+        .px(px(8.));
+        v_flex().size_full().child(header).child(list)
     }
 }
 
@@ -454,9 +450,9 @@ mod tests {
                 let tab = window.find(id);
                 (tab.role(), tab.label().map(str::to_owned), tab.selected())
             };
-            let files = (Some(Role::Tab), Some("Files".into()), Some(true));
+            let hide = Some("Hide files (⌘⇧E)".into());
+            let files = (Some(Role::Button), hide, Some(true));
             assert_eq!(tab("tab-files"), files);
-            assert_eq!(tab("tab-sessions").2, Some(false));
         });
         assert_eq!(names(&workspace, cx), ["src", ".gitignore", "README.md"]);
 
@@ -485,12 +481,27 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         set_project(&workspace, canonical(other.path()), cx);
         assert_eq!(names(&workspace, cx), Vec::<String>::new());
-        set_project(&workspace, root.clone(), cx);
-        assert_eq!(
-            names(&workspace, cx),
-            ["src", "lib.rs", "main.rs", ".gitignore", "README.md"]
-        );
+        fs::write(root.join("NEW.md"), "").unwrap();
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.set_project(root.clone(), window, cx))
+        });
+        let kept = ["src", "lib.rs", "main.rs", ".gitignore", "README.md"];
+        assert_eq!(names(&workspace, cx), kept, "at once, as it was");
+        cx.run_until_parked();
+        let now = [
+            "src",
+            "lib.rs",
+            "main.rs",
+            ".gitignore",
+            "NEW.md",
+            "README.md",
+        ];
+        assert_eq!(names(&workspace, cx), now, "then what changed meanwhile");
+        fs::remove_file(root.join("NEW.md")).unwrap();
+        wait_until(cx, "NEW.md gone", |cx| names(&workspace, cx) == kept);
 
+        // Opening a file closes the floating panel; opening Files again shows the expanded tree.
+        click("tab-files", cx);
         click(("file", 0usize), cx);
         assert_eq!(names(&workspace, cx), ["src", ".gitignore", "README.md"]);
     }
@@ -542,7 +553,12 @@ mod tests {
         };
         assert_eq!(selected(cx), [Some(false), Some(false)]);
         click(("file", 0usize), cx);
-        wait_until(cx, "limits.rs opened", |cx| selected(cx)[0] == Some(true));
+        wait_until(cx, "limits.rs opened", |cx| {
+            workspace.read_with(cx, |w, _| matches!(w.panes[..], [Pane::Editor(_)]))
+        });
+        // Opening a file closes the floating panel so it does not cover the editor.
+        assert!(cx.debug_bounds("tool-panel").is_none());
+        click("tab-files", cx);
         assert_eq!(selected(cx), [Some(true), Some(false)]);
     }
 }

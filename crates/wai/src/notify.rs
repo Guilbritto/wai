@@ -42,7 +42,7 @@ pub fn message(kind: NotifyKind, model: &ChatModel) -> (String, String) {
                 ChatItem::Agent { text } => Some(text.trim().chars().take(80).collect()),
                 _ => None,
             });
-            (format!("{title} is done"), body.unwrap_or_default())
+            (format!("{title} finished"), body.unwrap_or_default())
         }
     }
 }
@@ -213,9 +213,9 @@ mod tests {
         );
         assert_eq!(
             message(NotifyKind::Done, &model),
-            ("Fix the build is done".into(), "a".repeat(80))
+            ("Fix the build finished".into(), "a".repeat(80))
         );
         model.title = None;
-        assert_eq!(message(NotifyKind::Done, &model).0, "New session is done");
+        assert_eq!(message(NotifyKind::Done, &model).0, "New session finished");
     }
 }

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -11,7 +12,7 @@ use gpui_kit::*;
 use wai_agent::{ChoiceKind, FileDiff, PermissionChoice, PermissionRequest};
 
 use super::edits::{DiffLine, DiffRow, bounded_diff, diff_rows};
-use super::render::boxed_line;
+use super::render::{code_ranges, log_line, log_row, output_box};
 use crate::appearance::fonts;
 use crate::aurora;
 use crate::campo;
@@ -20,6 +21,14 @@ use crate::campo;
 pub type OnChoose = Rc<dyn Fn(&PermissionChoice, &mut Window, &mut App)>;
 /// Opens a file (as the agent named it) at a 1-based line.
 pub type OnOpen = Rc<dyn Fn(&(PathBuf, u32), &mut Window, &mut App)>;
+
+/// The keys that answer a card now.
+#[derive(Clone, Copy, Default)]
+pub struct CardKeys {
+    pub esc: bool,
+    /// The digits, and Return.
+    pub digits: bool,
+}
 
 /// What a pager arrow calls with the new page.
 pub type OnPage = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -31,6 +40,9 @@ pub struct Pager {
     pub total: usize,
     pub on_page: OnPage,
 }
+
+/// A diff box's corners.
+const DIFF_RADIUS: f32 = 10.;
 
 /// A file's unified diff, computed once when its row changes.
 pub struct DiffView {
@@ -76,6 +88,10 @@ impl DiffView {
         }
     }
 
+    pub(super) fn path(&self) -> &Path {
+        &self.at.0
+    }
+
     /// Its added and removed lines.
     pub fn counts(&self) -> (usize, usize) {
         (self.added, self.removed)
@@ -91,45 +107,48 @@ impl DiffView {
         cx: &App,
     ) -> impl IntoElement + use<> {
         let (added, removed) = (aurora::ok(cx), aurora::erro(cx));
-        let rows = self.rows.iter().map(|row| match row {
-            DiffRow::Gap => div()
+        // The box clips to its rectangle, not to its corners: the row on its bottom edge has them.
+        let last = (self.rows.len().checked_sub(1)).filter(|_| !self.truncated);
+        let rows = self.rows.iter().enumerate().map(|(n, row)| {
+            let line = h_flex()
                 .h(px(20.))
-                .pl(px(44.))
-                .text_color(aurora::nevoa(cx))
-                .child("⋯"),
-            DiffRow::Line { number, sign, text } => {
-                let (tint, ink) = match sign {
-                    '+' => (Some(added.alpha(0.16)), added),
-                    '-' => (Some(removed.alpha(0.14)), removed),
-                    _ => (None, aurora::tinta_2(cx)),
-                };
-                let sign_ink = if tint.is_some() {
-                    ink
-                } else {
-                    aurora::nevoa(cx)
-                };
-                h_flex()
-                    .h(px(20.))
-                    .whitespace_nowrap()
-                    .when_some(tint, |el, tint| el.bg(tint))
-                    .child(
-                        div()
-                            .w(px(44.))
-                            .flex_none()
-                            .pr_2()
-                            .text_right()
-                            .text_color(aurora::nevoa(cx))
-                            .child(number.to_string()),
-                    )
-                    .child(
-                        div()
-                            .w(px(18.))
-                            .flex_none()
-                            .text_color(sign_ink)
-                            .child(sign.to_string()),
-                    )
-                    .child(div().text_color(ink).child(text.clone()))
-            }
+                .when(last == Some(n), |el| el.rounded_b(px(DIFF_RADIUS)));
+            let (number, sign, text) = match row {
+                DiffRow::Gap => {
+                    let line = line.pl(px(44.)).text_color(aurora::nevoa(cx));
+                    return line.child("⋯");
+                }
+                DiffRow::Line { number, sign, text } => (number, sign, text),
+            };
+            let (tint, ink) = match sign {
+                '+' => (Some(added.alpha(0.16)), added),
+                '-' => (Some(removed.alpha(0.14)), removed),
+                _ => (None, aurora::tinta_2(cx)),
+            };
+            let sign_ink = if tint.is_some() {
+                ink
+            } else {
+                aurora::nevoa(cx)
+            };
+            line.whitespace_nowrap()
+                .when_some(tint, |el, tint| el.bg(tint))
+                .child(
+                    div()
+                        .w(px(44.))
+                        .flex_none()
+                        .pr_2()
+                        .text_right()
+                        .text_color(aurora::nevoa(cx))
+                        .child(number.to_string()),
+                )
+                .child(
+                    div()
+                        .w(px(18.))
+                        .flex_none()
+                        .text_color(sign_ink)
+                        .child(sign.to_string()),
+                )
+                .child(div().text_color(ink).child(text.clone()))
         });
         let link = |id: &'static str| {
             let (on_open, at) = (on_open.clone(), self.at.clone());
@@ -190,13 +209,12 @@ impl DiffView {
             .children(pager);
         v_flex()
             .id(id)
-            .rounded(px(10.))
+            .rounded(px(DIFF_RADIUS))
             .bg(crate::terminal_view::ground(cx))
             .overflow_hidden()
             .child(file)
             .child(
                 v_flex()
-                    .pb_1()
                     .font_family(fonts::chat_code_family(cx))
                     .font_features(fonts::mono_features(cx))
                     .text_size(fonts::chat_code(cx, 12.))
@@ -225,63 +243,110 @@ fn button_id(kind: ChoiceKind) -> &'static str {
     }
 }
 
-/// The sheet the permission and question cards share (`.sheet`): `noite_2`, radius 16, the
-/// sheet shadow, a 32 px `brasa` tile with `icon`, the `title` and an optional `subtitle`.
-pub(super) fn frame(
-    title: impl Into<SharedString>,
-    subtitle: Option<SharedString>,
-    icon: Icon,
-    cx: &App,
-) -> Div {
-    let tile = div()
-        .flex_none()
-        .size(px(32.))
-        .rounded(px(8.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(aurora::brasa(cx))
-        .text_color(aurora::on_boreal(cx))
-        .child(icon.size(px(18.)));
-    let title: SharedString = title.into();
-    let heading = h_flex().gap_3().items_start().child(tile).child(
-        v_flex()
-            .min_w_0()
-            .gap(px(2.))
-            .child(
-                div()
-                    .id(format!("sheet-title-{title}"))
-                    .aria_label(title.clone())
-                    .test_support()
-                    .text_size(fonts::chat(cx, 13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(aurora::tinta(cx))
-                    .child(title.clone()),
-            )
-            .children(subtitle.map(|text| {
-                div()
-                    .id(format!("sheet-body-{title}"))
-                    .aria_label(text.clone())
-                    .test_support()
-                    .text_size(fonts::chat(cx, 13.))
-                    .text_color(aurora::tinta_2(cx))
-                    .child(text)
-            })),
-    );
-    let ink = aurora::tinta(cx);
-    v_flex()
-        .gap_3()
-        .p_4()
-        .rounded(px(16.))
-        .bg(aurora::noite_2(cx))
-        .shadow(vec![
-            BoxShadow::new(px(0.), px(0.), ink.alpha(0.14)).spread_radius(px(0.5)),
-            BoxShadow::new(px(0.), px(12.), aurora::shadow(cx).alpha(0.3)).blur_radius(px(40.)),
-        ])
-        .child(heading)
+/// The room a waiting card has: where its words are scrolled to, the tallest it gets (`None`: not
+/// measured yet), and whether its pane is so short that its paddings give way too.
+pub struct Room {
+    pub scroll: ScrollHandle,
+    pub most: Option<Pixels>,
+    pub tight: bool,
 }
 
-/// An action: a capsule, grey; Allow Once is the one blue default. The label is the agent's.
+/// The card of what waits for you (`.askcard`), a request, a question or a script: `noite_2` in a
+/// hairline, what it asks (`title`), an optional line under it and `body`, over its `actions`.
+/// Where the pane is too short for it, the words scroll and the actions stay.
+pub(super) fn frame(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    body: Vec<AnyElement>,
+    actions: Option<Div>,
+    room: &Room,
+    cx: &App,
+) -> Stateful<Div> {
+    let title: SharedString = title.into();
+    let (x, y, gap) = match room.tight {
+        true => (px(12.), px(10.), px(8.)),
+        false => (px(17.), px(15.), px(12.)),
+    };
+    let words = v_flex()
+        .gap(px(4.))
+        .child(
+            div()
+                .id(format!("sheet-title-{title}"))
+                .aria_label(title.clone())
+                .test_support()
+                .text_size(fonts::chat(cx, 15.))
+                .line_height(relative(1.35))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(aurora::tinta(cx))
+                .child(title.clone()),
+        )
+        .children(subtitle.map(|text| {
+            div()
+                .id(format!("sheet-body-{title}"))
+                .aria_label(text.clone())
+                .test_support()
+                .text_size(fonts::chat(cx, 13.))
+                .text_color(aurora::tinta_2(cx))
+                .child(text)
+        }));
+    let line = aurora::borda(cx);
+    // Under words that scroll, a hairline: there is more of them. Painted once they are laid out.
+    let scroll = room.scroll.clone();
+    let more = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            if scroll.max_offset().y > px(0.) {
+                window.paint_quad(fill(bounds, line));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .w_full()
+    .h(px(1.));
+    v_flex()
+        .id(id)
+        .w_full()
+        .when_some(room.most, |el, most| el.max_h(most))
+        .rounded(px(14.))
+        .bg(aurora::noite_2(cx))
+        .border_1()
+        .border_color(line)
+        .child(
+            v_flex()
+                .id("card-words")
+                .min_h_0()
+                .gap(gap)
+                .px(x)
+                .pt(y)
+                .when(actions.is_none(), |el| el.pb(y))
+                .overflow_y_scroll()
+                .track_scroll(&room.scroll)
+                .child(words.flex_none())
+                .children(body.into_iter().map(|el| div().flex_none().child(el)))
+                // Registers the id so tests can find it.
+                .test_support(),
+        )
+        .children(actions.map(|actions| {
+            div()
+                .relative()
+                .flex_none()
+                .px(x)
+                .pt(gap)
+                .pb(y)
+                .child(more)
+                .child(actions)
+        }))
+}
+
+/// The row of a card's buttons: at its left edge, the main one last. Those that do not fit wrap.
+pub(super) fn actions() -> Div {
+    h_flex().flex_wrap().gap(px(8.))
+}
+
+/// An action: a capsule, grey; Allow Once is the one filled default. The label is the agent's.
 fn action(choice: &PermissionChoice, primary: bool, cx: &App) -> Button {
     // The name is a child, not the label: it is the accessible name only when given as one.
     let button = Button::new(button_id(choice.kind)).accessibility_label(choice.name.clone());
@@ -289,21 +354,65 @@ fn action(choice: &PermissionChoice, primary: bool, cx: &App) -> Button {
         true => campo::primary(button, cx),
         false => campo::button(button, cx),
     };
-    button.rounded_full().child(choice.name.clone())
+    // A name longer than the card is cut inside the button.
+    let name = div().min_w_0().truncate().child(choice.name.clone());
+    button.max_w_full().child(name)
 }
 
-/// A waiting request: title, one file's diff preview (the `pager` flips between files) and the
-/// actions. A request with diffs reads "{agent} wants to edit N files" over the agent's own
-/// title; the keys 1 to 4 answer the options in order when `keys` (the top card).
+/// The key the `n`-th of `options` shows and its tooltip, of the `keys` that work. The digits follow
+/// the agent's order, not the row's.
+fn key_of(options: &[PermissionChoice], n: usize, keys: CardKeys) -> Option<(String, String)> {
+    let first = |kind| options.iter().position(|c| c.kind == kind) == Some(n);
+    let named = if keys.digits && first(ChoiceKind::AllowOnce) {
+        Some(("↩", "Return"))
+    } else if keys.esc && first(ChoiceKind::RejectOnce) {
+        Some(("Esc", "Esc"))
+    } else {
+        None
+    };
+    let digit = (keys.digits && n < 9).then(|| (n + 1).to_string());
+    Some(match (named, digit) {
+        (Some((sign, word)), Some(digit)) => (sign.into(), format!("Press {word} or {digit}")),
+        (Some((sign, word)), None) => (sign.into(), format!("Press {word}")),
+        (None, Some(digit)) => (digit.clone(), format!("Press {digit}")),
+        (None, None) => return None,
+    })
+}
+
+/// A button's key, after its name and quieter.
+pub(super) fn key_mark(id: String, key: &str, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .id(id)
+        .flex_none()
+        .text_size(fonts::ui(cx, 11.))
+        .font_weight(FontWeight::NORMAL)
+        .opacity(0.7)
+        .aria_label(key.to_string())
+        .child(key.to_string())
+        // Registers the id so tests can find it.
+        .test_support()
+}
+
+/// What a request is for: `who` asks, the agent or its subagent, and the agent's own `title` for
+/// it; whether that is a command.
+pub struct Ask<'a> {
+    pub who: &'a str,
+    pub title: &'a str,
+    pub command: bool,
+}
+
+/// A waiting request: what `ask` says, one file's diff preview (the `pager` flips between files)
+/// and the actions, each with its key while that is one of `keys`.
 #[allow(clippy::too_many_arguments)]
 pub fn card(
-    agent: &str,
+    ask: Ask,
     request: &PermissionRequest,
     diffs: &[DiffView],
     pager: Pager,
     on_choose: OnChoose,
     on_open: &OnOpen,
-    keys: bool,
+    keys: CardKeys,
+    room: &Room,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let allow = (request.options.iter()).position(|c| c.kind == ChoiceKind::AllowOnce);
@@ -312,80 +421,129 @@ pub fn card(
         let on_choose = on_choose.clone();
         let choice = c.clone();
         action(c, allow == Some(n), cx)
+            .when_some(key_of(&request.options, n, keys), |b, (key, tip)| {
+                b.child(key_mark(format!("perm-key-{}", n + 1), &key, cx))
+                    .tooltip(tip)
+            })
             .on_click(move |_, window, cx| on_choose(&choice, window, cx))
     };
-    // Reject Always on the left; the rest on the right as Reject, Allow Always, Allow Once.
-    let rank = |kind| match kind {
-        ChoiceKind::RejectOnce => 0,
-        ChoiceKind::AllowAlways => 1,
-        ChoiceKind::AllowOnce => 2,
-        ChoiceKind::RejectAlways => 3,
-    };
-    let left = (request.options.iter().enumerate())
-        .filter(|(_, c)| c.kind == ChoiceKind::RejectAlways)
-        .map(|(n, c)| button(n, c));
-    let mut rest: Vec<_> = (request.options.iter().enumerate())
-        .filter(|(_, c)| c.kind != ChoiceKind::RejectAlways)
-        .collect();
-    rest.sort_by_key(|(_, c)| rank(c.kind));
-    let right = rest.into_iter().map(|(n, c)| button(n, c));
-    let hint = div()
-        .flex_1()
-        .min_w_0()
-        .truncate()
-        .px_1()
-        .text_size(fonts::chat(cx, 12.))
-        .text_color(aurora::nevoa(cx))
-        .child(match keys {
-            true => "Return allows once, Esc rejects, 1-4 answer",
-            false => "",
-        });
-    let actions = h_flex()
-        .gap_2()
-        .child(h_flex().gap_2().children(left))
-        .child(hint)
-        .child(h_flex().gap_2().children(right));
+    let mut options: Vec<_> = request.options.iter().enumerate().collect();
+    options.sort_by_key(|(_, c)| match c.kind {
+        ChoiceKind::RejectAlways => 0,
+        ChoiceKind::RejectOnce => 1,
+        ChoiceKind::AllowAlways => 2,
+        ChoiceKind::AllowOnce => 3,
+    });
+    let actions = (!options.is_empty())
+        .then(|| actions().children(options.into_iter().map(|(n, c)| button(n, c))));
     let total = diffs.len();
-    let (title, subtitle) = match total {
-        0 => (request.title.clone(), None),
-        n => {
-            let files = if n == 1 { "file" } else { "files" };
-            (
-                format!(
-                    "{} wants to edit {n} {files}",
-                    wai_settings::agent_label(agent)
-                ),
-                Some(request.title.clone().into()),
-            )
-        }
+    let who = ask.who;
+    let title = match total {
+        0 if ask.command => format!("{who} wants to run a command"),
+        0 => format!("{who} wants your approval"),
+        1 => format!("{who} wants to edit 1 file"),
+        n => format!("{who} wants to edit {n} files"),
     };
-    let icon = match total {
-        0 => Icon::new(IconName::Bell),
-        _ => Icon::new(gpui_kit::assets::IconName::FilePen),
+    // Over a diff the agent's words are a line of their own; alone, they are what is asked.
+    let (subtitle, about) = match total {
+        _ if ask.title.is_empty() => (None, None),
+        0 => (None, Some(code_ranges(ask.title).0)),
+        _ => (Some(ask.title.to_string().into()), None),
     };
-    frame(title, subtitle, icon, cx)
-        .id(("waiting-permission", request.id))
-        .children(diffs.get(page).map(|diff| {
-            let pager = (total > 1).then_some(Pager {
-                page,
-                total,
-                on_page: pager.on_page,
-            });
-            diff.render(("diff", page).into(), on_open, pager, cx)
-        }))
-        .child(actions)
+    let about = about.map(|text| {
+        output_box(cx)
+            .id("card-about")
+            .aria_label(text.clone())
+            .text_color(aurora::tinta(cx))
+            .child(text)
+            // Registers the id so tests can find it.
+            .test_support()
+            .into_any_element()
+    });
+    let diff = diffs.get(page).map(|diff| {
+        let pager = (total > 1).then_some(Pager {
+            page,
+            total,
+            on_page: pager.on_page,
+        });
+        // A hairline: the box's fill is close to the card's.
+        div()
+            .rounded(px(DIFF_RADIUS + 1.))
+            .border_1()
+            .border_color(aurora::borda(cx))
+            .child(diff.render(("diff", page).into(), on_open, pager, cx))
+            .into_any_element()
+    });
+    let body = about.into_iter().chain(diff).collect();
+    let id = ("waiting-permission", request.id);
+    // Registers the id so tests can find it.
+    frame(id, title, subtitle, body, actions, room, cx).test_support()
 }
 
-/// A closed card in the list: its title, then the answer.
-pub fn closed(id: ElementId, title: &str, answer: &str, cx: &App) -> Stateful<Div> {
-    boxed_line(cx)
+/// A card that was answered, as a line of the log: what it asked, then the answer.
+pub fn closed(id: ElementId, icon: Lucide, title: &str, answer: &str, cx: &App) -> Div {
+    let line = log_line(cx)
         .id(id)
-        .cursor_default()
-        .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
+        .child(Icon::new(icon).size(px(15.)).flex_none())
+        .child(div().min_w_0().truncate().child(title.to_string()))
         .child(
             div()
                 .flex_none()
-                .text_color(aurora::tinta(cx))
+                .max_w(relative(0.5))
+                .truncate()
+                .text_color(aurora::tinta_2(cx))
                 .child(answer.to_string()),
         )
+        // Registers the id so tests can find it.
+        .test_support();
+    log_row(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use wai_agent::{ChoiceKind, PermissionChoice};
+
+    use super::{CardKeys, key_of};
+
+    /// Return and Esc go to the first choice of their kind, a digit to each of the others; what
+    /// does not work now shows nothing.
+    #[test]
+    fn a_choice_shows_the_key_that_answers_it() {
+        use ChoiceKind::{AllowAlways, AllowOnce, RejectAlways, RejectOnce};
+        let keys = |kinds: &[ChoiceKind], esc, digits| -> Vec<(String, String)> {
+            let choice = |&kind| PermissionChoice {
+                id: String::new(),
+                name: String::new(),
+                kind,
+            };
+            let options: Vec<_> = kinds.iter().map(choice).collect();
+            (0..options.len())
+                .map(|n| key_of(&options, n, CardKeys { esc, digits }).unwrap_or_default())
+                .collect()
+        };
+        let says = |key: &str, tip: &str| (key.to_string(), tip.to_string());
+        let none = says("", "");
+        let kinds = [AllowOnce, AllowAlways, RejectOnce, RejectAlways, AllowOnce];
+        assert_eq!(
+            keys(&kinds, true, true),
+            [
+                says("↩", "Press Return or 1"),
+                says("2", "Press 2"),
+                says("Esc", "Press Esc or 3"),
+                says("4", "Press 4"),
+                says("5", "Press 5"),
+            ]
+        );
+        // Text in the prompt box.
+        assert_eq!(
+            keys(&kinds[..3], true, false),
+            [none.clone(), none.clone(), says("Esc", "Press Esc")]
+        );
+        assert_eq!(
+            keys(&[AllowOnce, RejectOnce], false, false),
+            [none.clone(), none.clone()]
+        );
+        let ten = keys(&[AllowAlways; 10], true, true);
+        assert_eq!(ten[8..], [says("9", "Press 9"), none]);
+    }
 }

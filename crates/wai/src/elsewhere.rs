@@ -69,11 +69,10 @@ pub(crate) fn processes() -> String {
     if cfg!(windows) {
         return String::new();
     }
-    std::process::Command::new("ps")
-        .args(["-axww", "-o", "command="])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
+    let mut ps = std::process::Command::new("ps");
+    ps.args(["-axww", "-o", "command="])
+        .stdin(std::process::Stdio::null());
+    crate::proc::output(&mut ps)
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         .unwrap_or_default()
 }
@@ -132,15 +131,15 @@ impl Workspace {
             let heading = div()
                 .id("confirm-heading")
                 .debug_selector(|| "confirm-title".into())
-                .aria_label("This conversation is open elsewhere")
+                .aria_label("This session is open elsewhere")
                 .test_support()
-                .child("This conversation is open elsewhere");
+                .child("This session is open elsewhere");
             let (open_this, fork_this) = (this.clone(), this);
             let body = "Claude Code is running it in another window or terminal, or wrote to it in \
-                        the last 2 minutes. Opening it here too can mix the two sessions' turns.";
+                        the last 2 minutes. Opening it here too can mix the turns of the two.";
             let open_anyway =
                 Button::new("open-anyway")
-                    .label("Open Anyway")
+                    .label("Open anyway")
                     .on_click(move |_, window, cx| {
                         window.close_dialog(cx);
                         open_this.update(cx, |w, cx| then(w, window, cx)).ok();
@@ -256,7 +255,7 @@ mod tests {
     }
 
     use crate::workspace::tests::{
-        click, history_settings, load_history, open, reveal, wait_until,
+        click, history_settings, load_history, open, reveal_card, wait_until,
     };
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{TestAppContext, VisualTestContext};
@@ -291,7 +290,7 @@ mod tests {
         let home = tmp.path().join("home");
         workspace.update(cx, |w, _| w.claude_home = home);
         load_history(&workspace, n, cx);
-        click("seg-history", cx);
+        click("place-history", cx);
         (workspace, cx, tmp)
     }
 
@@ -307,7 +306,7 @@ mod tests {
         fresh(&tmp.path().join("home"), "session-0");
         click(("history", 0usize), cx);
         wait_until(cx, "the warning", asking);
-        cx.update(|window, _| window.find_by_label("This conversation is open elsewhere"));
+        cx.update(|window, _| window.find_by_label("This session is open elsewhere"));
         assert!(workspace.read_with(cx, |w, _| w.sessions.is_empty()));
         click("open-anyway", cx);
         wait_until(cx, "the session", |cx| ids(&workspace, cx) == ["session-0"]);
@@ -343,12 +342,11 @@ mod tests {
         let (workspace, cx, tmp) = setup(cx, 2);
         click(("history", 1usize), cx);
         wait_until(cx, "the session", |cx| ids(&workspace, cx) == ["session-1"]);
-        click("tab-sessions", cx);
-        reveal(("open-close", 0usize), cx);
+        reveal_card(0usize, cx);
         click(("open-close", 0usize), cx);
         wait_until(cx, "it closed", |cx| ids(&workspace, cx).is_empty());
         fresh(&tmp.path().join("home"), "session-1");
-        click("seg-history", cx);
+        click("place-history", cx);
         click(("history", 1usize), cx);
         wait_until(cx, "the session", |cx| {
             assert!(!asking(cx), "it asked");
@@ -369,6 +367,7 @@ mod tests {
             workspace.read_with(cx, |w, _| w.elsewhere.contains("session-0"))
         });
         assert!(workspace.read_with(cx, |w, _| !w.elsewhere.contains("session-1")));
+        click("place-history", cx);
         cx.update(|window, cx| {
             window.render_frame(cx);
             assert!(window.try_find(("history-elsewhere", 0usize)).is_some());
