@@ -238,6 +238,7 @@ pub struct Workspace {
     /// The `claude` that `mcp list` runs; none means the one on PATH.
     pub(crate) claude_program: Option<PathBuf>,
     pub registry: Entity<AgentRegistry>,
+    pub(crate) bots: Entity<crate::bots::Bots>,
     /// Every open session, shown in a pane or not, in the order they opened.
     pub sessions: Vec<Entity<ChatSession>>,
     pub panes: Vec<Pane>,
@@ -334,6 +335,8 @@ pub struct Workspace {
     state_path: Option<PathBuf>,
     /// Agent id -> the models its last Test saw; kept in `state.json`.
     pub models_seen: BTreeMap<String, Vec<SeenModel>>,
+    /// Agent id -> the reasoning efforts its last session saw; kept in `state.json`.
+    pub efforts_seen: BTreeMap<String, Vec<SeenModel>>,
     /// Agent id -> the modes its last session reported; kept in `state.json`.
     pub modes_seen: BTreeMap<String, SeenModes>,
     /// Agent id -> the model its last draft sent with; kept in `state.json`.
@@ -515,6 +518,76 @@ impl Workspace {
                 this.open_file(path.clone(), Some(*line), window, cx)
             },
         );
+        let init_lang = settings.language;
+        let bots = cx.new(|cx| {
+            crate::bots::Bots::new(
+                project.clone(),
+                state_path.clone(),
+                registry.clone(),
+                init_lang,
+                window,
+                cx,
+            )
+        });
+        let init_models = remembered
+            .as_ref()
+            .map(|s| s.models_seen.clone())
+            .unwrap_or_default();
+        let init_efforts = remembered
+            .as_ref()
+            .map(|s| s.efforts_seen.clone())
+            .unwrap_or_default();
+        bots.update(cx, |b, cx| {
+            b.set_agent_catalog(
+                crate::bots::AgentCatalog {
+                    default_agent: settings.default_agent.clone(),
+                    default_models: settings.models.clone(),
+                    models: init_models.clone(),
+                    efforts: init_efforts.clone(),
+                },
+                cx,
+            )
+        });
+        let bot_actions = cx.subscribe_in(&bots, window, |this, view, action, window, cx| {
+            use crate::bots::BotEvent;
+            match action {
+                BotEvent::Show => this.show_tab(SidebarTab::Bots, cx),
+                BotEvent::Launch(id, preferred) => {
+                    if !view.read(cx).starting(*id) {
+                        return;
+                    }
+                    if let Some(reason) = view.read(cx).launch_limit(*id, cx) {
+                        return view.update(cx, |v, cx| v.pause_for_budget(*id, reason, cx));
+                    }
+                    let Some(agent) = preferred.clone().or_else(|| this.default_agent()) else {
+                        return view.update(cx, |v, cx| {
+                            v.failed(
+                                *id,
+                                "Escolha um agente em Perfil ou configure o padrão do WAI.",
+                                cx,
+                            )
+                        });
+                    };
+                    this.launch_session(agent, None, false, None, Some(*id), window, cx);
+                }
+                BotEvent::Extensions => {
+                    this.show_extensions(window, cx);
+                }
+                BotEvent::Inspect(session) if this.sessions.contains(session) => {
+                    this.leave_wide(cx);
+                    this.show(session.clone(), false, window, cx);
+                }
+                BotEvent::OpenSession(reference) => {
+                    this.open_bot_session(reference, window, cx);
+                }
+                BotEvent::Notify { title, body }
+                    if !window.is_window_active() || this.sidebar_tab != SidebarTab::Bots =>
+                {
+                    notify::notify(title, body);
+                }
+                _ => {}
+            }
+        });
         let agents = cx.new(|_| AgentsView::new());
         let open_session = cx.subscribe_in(
             &agents,
@@ -540,6 +613,7 @@ impl Workspace {
             rate_wake: None,
             claude_program: None,
             registry,
+            bots,
             agents,
             agents_right: true,
             agents_collapsed: false,
@@ -596,7 +670,8 @@ impl Workspace {
                 .as_ref()
                 .map(|s| s.last_bases.clone())
                 .unwrap_or_default(),
-            models_seen: remembered.map(|s| s.models_seen).unwrap_or_default(),
+            models_seen: init_models,
+            efforts_seen: init_efforts,
             drafts: Vec::new(),
             groups: Vec::new(),
             work_areas: Vec::new(),
@@ -635,6 +710,7 @@ impl Workspace {
                 open_file,
                 open_match,
                 open_session,
+                bot_actions,
                 panels,
                 calls,
                 drawers,
@@ -766,8 +842,15 @@ impl Workspace {
         ));
         window.refresh();
         let processing = new.conversation.processing;
+        let lang = new.language;
+        self.bots
+            .update(cx, |b, cx| b.set_language(lang, window, cx));
         for session in &self.sessions {
-            session.update(cx, |s, cx| s.set_processing(processing, cx));
+            session.update(cx, |s, cx| {
+                s.attach_bot_library(self.bots.downgrade(), cx);
+                s.language = lang;
+                s.set_processing(processing, cx);
+            });
         }
         // What runs now: the old values the questions show.
         let mut old = Settings {
@@ -815,6 +898,7 @@ impl Workspace {
             self.refresh_history(cx);
         }
         self.sync_drafts(cx);
+        self.sync_bot_catalog(cx);
         self.sync_settings_view(cx);
         cx.notify();
     }
@@ -1239,6 +1323,7 @@ impl Workspace {
             main_closed: self.main_closed,
             approved: Some(self.approved.clone()),
             models_seen: self.models_seen.clone(),
+            efforts_seen: self.efforts_seen.clone(),
             groups: self.groups.clone(),
             work_areas: (0..self.work_areas.len())
                 .map(|ix| self.area_now(ix, cx))
@@ -1435,12 +1520,19 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let bots = self.bots.downgrade();
         let processing = self.settings.conversation.processing;
-        session.update(cx, |s, cx| s.set_processing(processing, cx));
+        let lang = self.settings.language;
+        session.update(cx, |s, cx| {
+            s.attach_bot_library(bots, cx);
+            s.language = lang;
+            s.set_processing(processing, cx);
+        });
         cx.subscribe_in(&session, window, |this, session, event, window, cx| {
             match event {
                 // Its pane keeps the notice; the next launch does not try again.
                 ChatEvent::RestoreFailed => {
+                    this.bots.update(cx, |v, cx| v.closed(session, cx));
                     this.sessions.retain(|s| s != session);
                     this.hidden.remove(&session.entity_id());
                     this.opened.remove(&session.entity_id());
@@ -1511,6 +1603,7 @@ impl Workspace {
             }
             let model = &session.read(cx).model;
             if !this.is_hidden(session)
+                && session.read(cx).bot_auxiliary.is_none()
                 && let Some(kind) = should_notify(event, &model.state, window.is_window_active())
             {
                 let (title, body) = notify::message(kind, model);
@@ -1519,6 +1612,7 @@ impl Workspace {
             // Settings covers the rail's badge: a session that needs the user says so in a toast.
             if this.settings_view.is_some()
                 && !this.is_hidden(session)
+                && session.read(cx).bot_auxiliary.is_none()
                 && matches!(event, ChatEvent::StateChanged)
                 && model.state == TurnState::NeedsYou
             {
@@ -1575,7 +1669,13 @@ impl Workspace {
         let seen = seen_models(&session.read(cx).model.config);
         if !seen.is_empty() {
             self.models_seen.insert(agent.clone(), seen);
+            self.sync_bot_catalog(cx);
             self.sync_settings_view(cx);
+        }
+        let seen_effort = seen_efforts(&session.read(cx).model.config);
+        if !seen_effort.is_empty() {
+            self.efforts_seen.insert(agent.clone(), seen_effort);
+            self.sync_bot_catalog(cx);
         }
         if let Some(seen) = seen_modes(session.read(cx)) {
             self.modes_seen.insert(agent.clone(), seen);
@@ -2557,7 +2657,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.leave_wide(cx);
+        self.launch_session(agent, prompt, send, by, None, window, cx);
+    }
+
+    // Bots share the same approved registry, landing path, model and permission UI.
+    #[allow(clippy::too_many_arguments)]
+    fn launch_session(
+        &mut self,
+        agent: String,
+        prompt: Option<String>,
+        send: bool,
+        by: Option<(ExtId, Option<Reply>, bool)>,
+        bot: Option<u64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if bot.is_none() {
+            self.leave_wide(cx);
+        }
         let (ext, reply, background) = by.map_or((None, None, false), |(ext, reply, bg)| {
             (Some(ext), reply, bg)
         });
@@ -2568,6 +2685,7 @@ impl Workspace {
         };
         let by_extension = ext.is_some();
         let ix = match &ext {
+            _ if bot.is_some() => None,
             Some(_) if background => None,
             Some(ext) => self.ext_pane(ext),
             None => Some(self.session_pane()),
@@ -2587,8 +2705,46 @@ impl Workspace {
         {
             self.focus_pane(ix, window, cx);
         }
+        let bot_spec = match bot {
+            Some(id) => match self.bots.read(cx).launch_spec(id) {
+                Ok(spec) => Some(spec),
+                Err(reason) => {
+                    self.bots.update(cx, |v, cx| v.failed(id, &reason, cx));
+                    return cx.notify();
+                }
+            },
+            None => None,
+        };
+        if let (Some(id), Some(spec)) = (bot, &bot_spec)
+            && let Some(resume_id) = &spec.resume_session
+            && let Some(existing) = self.session(&agent, resume_id, cx)
+        {
+            let reusable = {
+                let s = existing.read(cx);
+                s.is_reusable_for_bot() && spec.isolate_worktree == (s.cwd != spec.project)
+            };
+            if reusable {
+                let wt = {
+                    let s = existing.read(cx);
+                    (s.cwd != spec.project).then_some(crate::bots::runtime::BotWorktree::Existing)
+                };
+                self.bots.update(cx, |v, cx| {
+                    v.bind_with_worktree(id, existing, spec.project.clone(), wt, true, window, cx)
+                });
+                return cx.notify();
+            }
+        }
         let Some(handle) = self.registry.update(cx, |r, cx| r.handle(&agent, cx)) else {
             let error = format!("No agent named {agent}");
+            if let Some(id) = bot {
+                self.bots.update(cx, |v, cx| {
+                    v.failed(
+                        id,
+                        "Agente indisponível. Confira as configurações e a aprovação do comando.",
+                        cx,
+                    )
+                });
+            }
             refuse(reply, &error);
             if let Some(ix) = ix {
                 let error = format!("{error} in the settings or extensions.");
@@ -2602,6 +2758,9 @@ impl Workspace {
         }
         let token = crate::browser::token();
         crate::browser::with_browser(&mut mcp, &token, cx);
+        if let Some(job) = bot {
+            mcp.retain(|server| self.bots.read(cx).allows_server(job, &server.name));
+        }
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         if let Some(ix) = ix {
@@ -2613,12 +2772,124 @@ impl Workspace {
         }
         *self.starting.entry(agent.clone()).or_default() += 1;
         cx.notify();
-        let cwd = self.project.clone();
+        let base_cwd = bot_spec
+            .as_ref()
+            .map_or_else(|| self.project.clone(), |s| s.project.clone());
+        let base_project = base_cwd.clone();
+        let isolate = bot_spec.as_ref().map(|s| {
+            (
+                s.isolate_worktree,
+                s.force_worktree,
+                s.worktree_slug.clone(),
+            )
+        });
         let registry = self.registry.downgrade();
         cx.spawn_in(window, async move |this, cx| {
+            let (cwd, worktree) = match isolate {
+                Some((true, force_wt, slug)) => {
+                    let base = base_cwd.clone();
+                    let wt_result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let Some(repo) = git::repo(&base) else {
+                                if force_wt {
+                                    return Err(
+                                        "Fan-out paralelo exige repositório Git para isolar worktrees."
+                                            .to_owned(),
+                                    );
+                                }
+                                return Ok((base, None));
+                            };
+                            if let Some(reason) = git::worktree_blocked(&repo) {
+                                return Err(reason.to_owned());
+                            }
+                            let rel = base
+                                .strip_prefix(&repo.root)
+                                .ok()
+                                .filter(|p| !p.as_os_str().is_empty())
+                                .map(std::path::PathBuf::from);
+                            let base_branch =
+                                repo.current.clone().unwrap_or_else(|| repo.default.clone());
+                            let wt = git::create_worktree(&repo, &slug, &base_branch)?;
+                            let session_cwd = rel
+                                .map(|r| wt.path.join(r))
+                                .filter(|p| p.is_dir())
+                                .unwrap_or_else(|| wt.path.clone());
+                            Ok((
+                                session_cwd,
+                                Some(crate::bots::runtime::BotWorktree::Created {
+                                    path: wt.path,
+                                    repo_root: repo.root,
+                                    branch: wt.branch,
+                                }),
+                            ))
+                        })
+                        .await;
+                    match wt_result {
+                        Ok(pair) => pair,
+                        Err(err) => {
+                            let _ = this.update(cx, |this, cx| {
+                                if let Some(id) = bot {
+                                    this.bots.update(cx, |v, cx| {
+                                        v.failed(
+                                            id,
+                                            &format!(
+                                                "Não foi possível isolar a worktree do bot: {err}"
+                                            ),
+                                            cx,
+                                        )
+                                    });
+                                }
+                                this.finish_starting(&agent);
+                                cx.notify();
+                            });
+                            return;
+                        }
+                    }
+                }
+                _ => (base_cwd, None),
+            };
             let started = handle.new_session(cwd.clone(), mcp).await;
-            this.update_in(cx, |this, window, cx| {
+            let wt_if_dropped = worktree.clone();
+            let exec = cx.background_executor().clone();
+            let remove_created_wt = move |wt: Option<crate::bots::runtime::BotWorktree>| {
+                if let Some(crate::bots::runtime::BotWorktree::Created {
+                    path,
+                    repo_root,
+                    branch,
+                }) = wt
+                {
+                    exec.spawn(async move {
+                        let _ = git::remove_worktree(&repo_root, &path, Some(&branch), true);
+                    })
+                    .detach();
+                }
+            };
+            let updated = this.update_in(cx, |this, window, cx| {
                 let early = this.landed(&agent, started.as_ref().ok().map(|s| s.id.as_str()));
+                let remove_created = |wt: Option<crate::bots::runtime::BotWorktree>, cx: &App| {
+                    if let Some(crate::bots::runtime::BotWorktree::Created {
+                        path,
+                        repo_root,
+                        branch,
+                    }) = wt
+                    {
+                        cx.background_executor()
+                            .spawn(async move {
+                                let _ = git::remove_worktree(&repo_root, &path, Some(&branch), true);
+                            })
+                            .detach();
+                    }
+                };
+                if let Some(id) = bot
+                    && !this.bots.read(cx).starting(id)
+                {
+                    if let Ok(started) = started {
+                        this.close_in_agent(agent, started.id, cx);
+                    }
+                    remove_created(worktree, cx);
+                    return;
+                }
                 // Replaced or closed meanwhile, the placeholder is gone: the session still opens,
                 // in the sidebar.
                 let pane = this
@@ -2644,7 +2915,28 @@ impl Workspace {
                             s
                         });
                         // Routed and followed before a sent prompt changes its state.
-                        this.land(session.clone(), early, None, window, cx);
+                        let (bot_model, bot_effort) = bot_spec
+                            .as_ref()
+                            .map(|s| (s.model.clone(), s.effort.clone()))
+                            .unwrap_or((None, None));
+                        this.land(session.clone(), early, bot_model, window, cx);
+                        if let Some(effort) = bot_effort {
+                            session.update(cx, |s, cx| s.apply_default_effort(&effort, cx));
+                        }
+                        if let Some(id) = bot {
+                            // Keep focus in Bots with live progress; the user can open the full ACP session explicitly.
+                            this.bots.update(cx, |v, cx| {
+                                v.bind_with_worktree(
+                                    id,
+                                    session.clone(),
+                                    base_project,
+                                    worktree,
+                                    false,
+                                    window,
+                                    cx,
+                                )
+                            });
+                        }
                         if let Some(text) = prompt {
                             session.update(cx, |s, cx| {
                                 if !(send && s.send_settled(&text, cx)) {
@@ -2668,13 +2960,28 @@ impl Workspace {
                     }
                     // The empty pane shows the sign-in message.
                     Err(AgentError::AuthRequired) => {
+                        remove_created(worktree, cx);
+                        if let Some(id) = bot {
+                            this.bots
+                                .update(cx, |v, cx| v.failed(id, &signed_out(&agent), cx));
+                        }
                         refuse(reply, &signed_out(&agent));
                         this.registry
                             .update(cx, |r, cx| r.set_status(&agent, AgentStatus::SignedOut, cx));
                         Pane::Empty(None)
                     }
                     Err(e) => {
+                        remove_created(worktree, cx);
                         let error = format!("Could not start a {agent} session: {e}");
+                        if let Some(id) = bot {
+                            this.bots.update(cx, |v, cx| {
+                                v.failed(
+                                    id,
+                                    "Não foi possível iniciar o agente. Confira a conexão e a configuração.",
+                                    cx,
+                                )
+                            });
+                        }
                         refuse(reply, &error);
                         Pane::Empty(Some(error))
                     }
@@ -2689,8 +2996,10 @@ impl Workspace {
                 }
                 this.save_state(cx);
                 cx.notify();
-            })
-            .ok();
+            });
+            if updated.is_err() {
+                remove_created_wt(wt_if_dropped);
+            }
         })
         .detach();
     }
@@ -3146,6 +3455,7 @@ impl Workspace {
         };
         self.ended.insert(id.clone(), std::time::Instant::now());
         self.close_in_agent(agent, id, cx);
+        self.bots.update(cx, |v, cx| v.closed(session, cx));
         self.sessions.retain(|s| s != session);
         self.hidden.remove(&session.entity_id());
         self.opened.remove(&session.entity_id());
@@ -3204,15 +3514,19 @@ impl Workspace {
         }
     }
 
-    /// A `new_session` of `agent` returned (`id`: the session it started): the events that came
-    /// for that session before. None are kept once no session of the agent is starting.
-    pub(crate) fn landed(&mut self, agent: &str, id: Option<&str>) -> Vec<SessionEvent> {
-        let early = id.and_then(|id| self.early.remove(&(agent.into(), id.into())));
+    fn finish_starting(&mut self, agent: &str) {
         let starting = self.starting.entry(agent.into()).or_default();
         *starting = starting.saturating_sub(1);
         if *starting == 0 {
             self.early.retain(|(a, _), _| a != agent);
         }
+    }
+
+    /// A `new_session` of `agent` returned (`id`: the session it started): the events that came
+    /// for that session before. None are kept once no session of the agent is starting.
+    pub(crate) fn landed(&mut self, agent: &str, id: Option<&str>) -> Vec<SessionEvent> {
+        let early = id.and_then(|id| self.early.remove(&(agent.into(), id.into())));
+        self.finish_starting(agent);
         early.unwrap_or_default()
     }
 
@@ -3332,8 +3646,9 @@ impl Workspace {
     }
 
     fn wide_tab(&self, tab: SidebarTab, cx: &App) -> bool {
-        (self.ext_host.read(cx).panels().iter())
-            .any(|p| p.wide && tab == SidebarTab::Panel(p.view.entity_id()))
+        tab == SidebarTab::Bots
+            || (self.ext_host.read(cx).panels().iter())
+                .any(|p| p.wide && tab == SidebarTab::Panel(p.view.entity_id()))
     }
 
     /// Something opens in the main area (a session, a main panel, a file, the terminal): a wide
@@ -4014,7 +4329,13 @@ impl Workspace {
                         if let Some(seen) = started_modes(&started) {
                             this.modes_seen.insert(id.clone(), seen);
                         }
-                        this.models_seen.insert(id, seen_models(&started.config));
+                        this.models_seen
+                            .insert(id.clone(), seen_models(&started.config));
+                        let seen_effort = seen_efforts(&started.config);
+                        if !seen_effort.is_empty() {
+                            this.efforts_seen.insert(id, seen_effort);
+                        }
+                        this.sync_bot_catalog(cx);
                         this.sync_drafts(cx);
                         this.save_state(cx);
                     }
@@ -4258,6 +4579,8 @@ impl Workspace {
         }
         window.set_window_title(&title(&project));
         self.project = canonical(&project);
+        self.bots
+            .update(cx, |v, cx| v.switch_project(&self.project, window, cx));
         // The next shell starts there; a running one stays where it is.
         for tab in &self.terminals {
             tab.view.update(cx, |t, _| t.cwd = self.project.clone());
@@ -5003,7 +5326,11 @@ impl Render for Workspace {
             .extensions_open
             .then(|| self.extensions.clone())
             .flatten();
-        let agents = (self.agents_right && !self.agents_collapsed && stage_extensions.is_none())
+        let bots_shown = !self.sidebar_hidden && self.sidebar_tab == SidebarTab::Bots;
+        let agents = (self.agents_right
+            && !self.agents_collapsed
+            && stage_extensions.is_none()
+            && !bots_shown)
             .then(|| {
                 on_glass(
                     aurora::card(false, cx).bg(aurora::glass(cx)),
@@ -5152,6 +5479,81 @@ impl Render for Workspace {
                     })
                     .children(bottom_bar),
             )
+    }
+}
+
+fn seen_efforts(config: &[wai_agent::ConfigOption]) -> Vec<SeenModel> {
+    (config.iter())
+        .filter(|o| o.category == wai_agent::ConfigCategory::ThoughtLevel)
+        .flat_map(|o| o.values.iter())
+        .map(|v| SeenModel {
+            id: v.id.clone(),
+            name: v.name.clone(),
+        })
+        .collect()
+}
+
+impl Workspace {
+    fn open_bot_session(
+        &mut self,
+        reference: &crate::bots::model::SessionRef,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if reference.id.is_empty() {
+            let msg = self.settings.language.pick(
+                "Não foi possível reabrir a sessão: identificador vazio.",
+                "Could not reopen the session: empty session id.",
+            );
+            window.push_notification(campo::toast::warn(msg, cx), cx);
+            return;
+        }
+        if let Some(session) = self.session(&reference.agent, &reference.id, cx) {
+            let dead = {
+                let s = session.read(cx);
+                matches!(s.model.state, crate::chat::TurnState::Error(_))
+                    && s.model.items.is_empty()
+            };
+            if !dead {
+                self.leave_wide(cx);
+                return self.show(session, false, window, cx);
+            }
+            self.end_session(&session, window, cx);
+        }
+        let cwd = reference
+            .worktree
+            .as_ref()
+            .filter(|p| p.is_dir())
+            .cloned()
+            .unwrap_or_else(|| reference.cwd.clone());
+        if let Some(session) = self.loading_session(
+            reference.agent.clone(),
+            reference.id.clone(),
+            cwd,
+            window,
+            cx,
+        ) {
+            self.leave_wide(cx);
+            self.show(session.clone(), false, window, cx);
+            session.update(cx, |s, cx| s.load(false, window, cx));
+        } else {
+            let msg = self.settings.language.pick(
+                "Não foi possível reabrir a sessão: agente indisponível.",
+                "Could not reopen the session: agent unavailable.",
+            );
+            window.push_notification(campo::toast::warn(msg, cx), cx);
+        }
+    }
+
+    pub(crate) fn sync_bot_catalog(&self, cx: &mut Context<Self>) {
+        let catalog = crate::bots::AgentCatalog {
+            default_agent: self.settings.default_agent.clone(),
+            default_models: self.settings.models.clone(),
+            models: self.models_seen.clone(),
+            efforts: self.efforts_seen.clone(),
+        };
+        self.bots
+            .update(cx, |b, cx| b.set_agent_catalog(catalog, cx));
     }
 }
 

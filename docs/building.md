@@ -83,6 +83,11 @@ cargo install cargo-packager --version 0.11.8 --locked
 
 ### macOS: app and DMG
 
+For a local test installation, use `WAI_LOCAL_BUILD=1 CI=true cargo packager --release`
+in the second step. The status bar identifies this copy as `local`. It skips release checks
+on launch. A manual check can open the public release page but cannot replace the local app.
+The flag is compiled into this build and leaves the user's settings and adapter checks intact.
+
 ```sh
 crates/wai-browser/scripts/cef-dev.sh release
 CI=true cargo packager --release

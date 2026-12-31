@@ -586,6 +586,46 @@ fn segment_track<const N: usize, L: Into<SharedString>>(
         )
 }
 
+/// `ring(p, s, w)`: a progress ring, a track under an arc from the top, clockwise.
+pub(crate) fn progress_ring(
+    fraction: f32,
+    size: f32,
+    width: f32,
+    arc: Hsla,
+    cx: &App,
+) -> AnyElement {
+    let track = crate::aurora::vidro_forte(cx);
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, w, _| {
+            let c = bounds.center();
+            let r = (size - width) / 2.;
+            let at = |t: f32| {
+                let ang = -std::f32::consts::FRAC_PI_2 + t * std::f32::consts::TAU;
+                c + point(px(r * ang.cos()), px(r * ang.sin()))
+            };
+            let mut stroke = |from: f32, to: f32, color: Hsla| {
+                let steps = (((to - from) * 48.).ceil() as usize).max(1);
+                let mut path = PathBuilder::stroke(px(width));
+                path.move_to(at(from));
+                for k in 1..=steps {
+                    path.line_to(at(from + (to - from) * k as f32 / steps as f32));
+                }
+                if let Ok(path) = path.build() {
+                    w.paint_path(path, color);
+                }
+            };
+            stroke(0., 0.9999, track);
+            if fraction > 0. {
+                stroke(0., fraction.clamp(0.01, 1.), arc);
+            }
+        },
+    )
+    .size(px(size))
+    .flex_none()
+    .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::TestAppContext;

@@ -5,6 +5,17 @@ use gpui_kit::component::{ThemeColor, try_parse_color};
 use gpui_kit::{App, Global, Hsla, hsla};
 use serde_json::{Map, Value};
 
+/// Artwork selected by the user. The first row is glass, the second satin.
+pub(crate) const BOT_MATERIALS: [[u32; 7]; 2] = [
+    [
+        0x2662ff, 0x9978ff, 0x4ad9b2, 0xff957c, 0xb3c1d7, 0x1cdaf1, 0xf287de,
+    ],
+    [
+        0xf7e5d6, 0xbbcebb, 0xadcbe3, 0xe8b9bc, 0xc8bad7, 0xcdced9, 0xedc591,
+    ],
+];
+pub(crate) const BOT_TRIMS: [u32; 3] = [0xd8a258, 0xc1c5d5, 0x343135];
+
 /// The keys of a theme's `"wai"` object.
 pub(crate) const KEYS: &[&str] = &[
     "noite",

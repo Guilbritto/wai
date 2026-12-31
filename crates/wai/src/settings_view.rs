@@ -225,7 +225,13 @@ pub(crate) const NAV: &[(&str, &[Section])] = &[
 
 /// Every row with its section, the card it sits in (titled unless empty), its label and what it
 /// does: the search matches all three.
-const ROWS: [(Section, &str, &str, &str); 19] = [
+const ROWS: [(Section, &str, &str, &str); 20] = [
+    (
+        Section::Appearance,
+        "Interface",
+        "Language",
+        "Language of the Bots workspace (English or Português BR).",
+    ),
     (
         Section::Appearance,
         "Theme",
@@ -1613,6 +1619,33 @@ impl SettingsView {
     fn rows(&self, label: &str, cx: &mut Context<Self>) -> Div {
         let off = self.data.error.is_some();
         match label {
+            "Language" => {
+                use wai_settings::UiLanguage::{English, Portuguese};
+                let now = self.data.settings.language;
+                let this = cx.entity().downgrade();
+                let control = campo::segmented(
+                    [
+                        ("language-en", "English", now == English),
+                        ("language-pt", "Português (BR)", now == Portuguese),
+                    ],
+                    move |ix, _, cx| {
+                        let language = [English, Portuguese][ix];
+                        this.update(cx, |this, cx| {
+                            if language != this.data.settings.language {
+                                this.change(Change::Language(language), cx);
+                            }
+                        })
+                        .ok();
+                    },
+                    cx,
+                );
+                self.row(
+                    "Language",
+                    "settings-language",
+                    control.opacity(opacity(off)),
+                    cx,
+                )
+            }
             "Mode" => {
                 let now = self.data.settings.theme.mode;
                 let choices = [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark];

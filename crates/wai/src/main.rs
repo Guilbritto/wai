@@ -9,6 +9,7 @@ mod appearance;
 mod areas;
 mod aurora;
 mod bars;
+mod bots;
 mod browser;
 mod campo;
 mod chat;

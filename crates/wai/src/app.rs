@@ -30,6 +30,7 @@ actions!(
         CopySelection,
         Save,
         OpenPalette,
+        HandToBot,
         OpenSettings,
         ToggleAgents,
         ToggleSidebar,
@@ -106,7 +107,14 @@ fn bind_keys(cx: &mut App) {
         ("secondary-shift-p", Box::new(OpenPalette), workspace),
         ("secondary-,", Box::new(OpenSettings), workspace),
         ("secondary-k", Box::new(FilterSessions), workspace),
+        // Inside the Bots area the toolbar's "⌘K" opens the palette.
+        ("secondary-k", Box::new(OpenPalette), Some("Bots")),
         // The prompt box lets Escape through (it has nothing to clear).
+        (
+            "secondary-shift-h",
+            Box::new(HandToBot),
+            Some("ChatSession"),
+        ),
         ("escape", Box::new(CancelTurn), Some("ChatSession")),
         (paste, Box::new(Paste), Some("Terminal")),
         (copy, Box::new(CopySelection), Some("Terminal")),
@@ -278,6 +286,19 @@ pub fn run(
         cx.activate(true);
 
         #[cfg(feature = "demo")]
+        if let Ok(spec) = std::env::var("WAI_SHOT_BOTS") {
+            // `WAI_SHOT_BOTS=1`, or the steps of `Bots::demo` (`room,tasks`).
+            let (window, workspace) = opened.clone();
+            window
+                .update(cx, |_, window, cx| {
+                    workspace.update(cx, |w, cx| {
+                        w.show_tab(crate::sidebar::SidebarTab::Bots, cx);
+                        w.bots.update(cx, |bots, cx| bots.demo(&spec, window, cx));
+                    })
+                })
+                .ok();
+        }
+        #[cfg(feature = "demo")]
         if let Ok(prompt) = std::env::var("WAI_SHOT_PROMPT") {
             send_prompt(opened.clone(), prompt, cx);
         }
@@ -420,6 +441,7 @@ fn type_text(text: &str, window: &mut Window, cx: &mut App) {
 /// `WAI_SHOT_CONSENT=<absolute extension folder>`: the Extensions view with the consent dialog
 /// for that folder (fase-3-consent.png).
 /// `WAI_SHOT_EXTENSIONS=<id>[:<tab>][@available]`: Settings > Extensions on that extension and tab.
+/// `WAI_SHOT_BOTS=1`: the native Bots workspace.
 /// `WAI_SHOT_PANEL=1`: the first extension panel's tab, an enabled extension having rendered it
 /// (fase-3-panel.png).
 /// `WAI_SHOT_PALETTE=1`: the command palette open (fase-3-palette.png).
@@ -681,6 +703,8 @@ fn screenshot(
                 })
                 .ok();
             executor.timer(Duration::from_millis(500)).await;
+        } else if std::env::var("WAI_SHOT_BOTS").is_ok() {
+            // Opened by the demo entry point. Leave the terminal closed.
         } else if std::env::var("WAI_SHOT_PANEL").is_ok() {
             workspace.update(cx, |w, cx| {
                 let first = w.ext_host.read(cx).panels().first();

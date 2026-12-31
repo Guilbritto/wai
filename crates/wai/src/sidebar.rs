@@ -59,13 +59,14 @@ pub enum SidebarTab {
     History,
     Files,
     Search,
+    Bots,
     Agents,
     /// An extension's panel, by its view. When the panel goes, the sessions show again.
     Panel(EntityId),
 }
 
 /// Each tab with its key (see `bars`), element id and label.
-pub(crate) const TABS: [(SidebarTab, &str, &str, &str, Lucide); 5] = [
+pub(crate) const TABS: [(SidebarTab, &str, &str, &str, Lucide); 6] = [
     (
         SidebarTab::Sessions,
         "wai.sessions",
@@ -95,11 +96,18 @@ pub(crate) const TABS: [(SidebarTab, &str, &str, &str, Lucide); 5] = [
         Lucide::Search,
     ),
     (
+        SidebarTab::Bots,
+        "wai.bots",
+        "tab-bots",
+        "Bots",
+        Lucide::Bot,
+    ),
+    (
         SidebarTab::Agents,
         "wai.agents",
         "tab-agents",
         "Agents",
-        Lucide::Bot,
+        Lucide::Sparkles,
     ),
 ];
 
@@ -319,6 +327,7 @@ impl Workspace {
             SidebarTab::History => self.render_history(cx).into_any_element(),
             SidebarTab::Files => self.files.clone().into_any_element(),
             SidebarTab::Search => self.search.clone().into_any_element(),
+            SidebarTab::Bots => self.bots.clone().into_any_element(),
             SidebarTab::Agents => self.render_agents(cx).into_any_element(),
         };
         let foot = self.ext_host.read(cx).panel_at(PanelLocation::SidebarFoot);
@@ -330,7 +339,9 @@ impl Workspace {
         v_flex()
             .size_full()
             .relative()
-            .when(!shared, |el| el.pb_2())
+            .when(!shared && self.sidebar_tab != SidebarTab::Bots, |el| {
+                el.pb_2()
+            })
             .text_color(cx.theme().sidebar_foreground)
             .child(
                 v_flex()
@@ -3422,7 +3433,13 @@ pub(crate) mod tests {
     ) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
-        let order = ["wai.search", "wai.sessions", "wai.files", "wai.agents"];
+        let order = [
+            "wai.search",
+            "wai.sessions",
+            "wai.files",
+            "wai.bots",
+            "wai.agents",
+        ];
         cx.executor().allow_parking();
         let (workspace, cx) = open_at(cx, fake_settings(""), Some(path.clone()));
         drag("tab-search", "tab-sessions", cx);
@@ -3446,7 +3463,13 @@ pub(crate) mod tests {
         drag("tab-sessions", "tab-files", cx);
         assert_eq!(
             workspace.read_with(cx, |w, _| w.rail_order.clone()),
-            ["wai.files", "wai.sessions", "wai.search", "wai.agents"]
+            [
+                "wai.files",
+                "wai.sessions",
+                "wai.search",
+                "wai.bots",
+                "wai.agents"
+            ]
         );
     }
 

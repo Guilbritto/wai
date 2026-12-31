@@ -38,7 +38,7 @@ pub(crate) fn mention_token(m: &ExtMention) -> InlineToken {
 }
 
 pub(crate) fn is_mention_token(token: &InlineToken) -> bool {
-    token.id().starts_with(MENTION_TOKEN)
+    token.id().starts_with(MENTION_TOKEN) || token.id().starts_with("wai-bot:")
 }
 
 /// The live mention `message` (trimmed) starts with, and the rest of it, trimmed: a mention token
@@ -66,6 +66,7 @@ pub(crate) fn addressed<'a>(
 
 /// A row of the menu: an extension's name, or a file.
 enum Row {
+    Bot(crate::bots::session::Contact),
     Mention(ExtMention),
     File(Entry),
 }
@@ -128,6 +129,7 @@ fn relative(entry: &Entry, folder: &Path) -> String {
 }
 
 pub(crate) struct Mentions {
+    pub(super) library: Option<WeakEntity<crate::bots::Bots>>,
     input: Entity<TextareaState>,
     /// The folder the prompt box is about: the session's or the draft's.
     folder: PathBuf,
@@ -147,6 +149,7 @@ impl Mentions {
     pub(crate) fn new(input: Entity<TextareaState>) -> Self {
         Self {
             input,
+            library: None,
             folder: PathBuf::new(),
             files: None,
             range: None,
@@ -188,6 +191,20 @@ impl Mentions {
                     .into_iter()
                     .map(Row::Mention),
             );
+            if self.range.as_ref().is_some_and(|r| r.start == 0)
+                && let Some(lib) = self.library.as_ref().and_then(WeakEntity::upgrade)
+            {
+                let needle = query.to_lowercase();
+                self.rows.extend(
+                    lib.read(cx)
+                        .contacts(&self.folder)
+                        .into_iter()
+                        .filter(|c| {
+                            c.handle.starts_with(&needle) || c.name.to_lowercase().contains(&needle)
+                        })
+                        .map(Row::Bot),
+                );
+            }
             if let Some((_, files)) = &self.files {
                 let files = matching(files, &self.folder, query);
                 self.rows.extend(files.into_iter().map(Row::File));
@@ -243,6 +260,25 @@ impl Mentions {
             return;
         };
         let (mention, path) = match row {
+            Row::Bot(bot) => {
+                let token = InlineToken::new(
+                    format!("wai-bot:{}", bot.handle),
+                    format!("@{}", bot.handle),
+                )
+                .with_label(bot.name.clone());
+                self.input.update(cx, |input, cx| {
+                    if input
+                        .replace_range_with_token(range, token, window, cx)
+                        .is_ok()
+                    {
+                        input.insert(" ", window, cx);
+                    }
+                    input.focus(window, cx);
+                });
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             Row::Mention(m) => (Some(m.clone()), PathBuf::new()),
             Row::File(entry) => (None, entry.path.clone()),
         };
@@ -313,6 +349,11 @@ impl Render for Mentions {
         let selected = self.ix.min(self.rows.len() - 1);
         let rows = self.rows.iter().enumerate().map(|(ix, row)| {
             let (icon, name, detail) = match row {
+                Row::Bot(bot) => (
+                    Icon::new(Lucide::Bot).with_size(px(14.)).into_any_element(),
+                    bot.name.clone(),
+                    format!("@{} · {}", bot.handle, bot.role),
+                ),
                 Row::Mention(m) => {
                     let icon = match &m.icon {
                         Some(PanelIcon::Svg(path)) => svg()

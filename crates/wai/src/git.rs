@@ -309,6 +309,51 @@ pub(crate) fn create_worktree(repo: &Repo, slug: &str, base: &str) -> Result<Wor
     })
 }
 
+/// Resolves `(worktree_root, main_repo_root, branch)` for a bot-owned linked worktree
+/// strictly under `<main_repo>/.worktrees/` on a `wai/bot-*` branch.
+pub(crate) fn worktree_info(dir: &Path) -> Option<(PathBuf, PathBuf, Option<String>)> {
+    let meta = std::fs::symlink_metadata(dir).ok()?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return None;
+    }
+    let wt_root = PathBuf::from(run(dir, &["rev-parse", "--show-toplevel"]).ok()?)
+        .canonicalize()
+        .ok()?;
+    let h = head(&wt_root)?;
+    if !h.worktree {
+        return None;
+    }
+    let main_root = h.folder.canonicalize().ok()?;
+    if wt_root == main_root || wt_root.parent() != Some(main_root.join(".worktrees").as_path()) {
+        return None;
+    }
+    let branch = h.branch.filter(|b| b.starts_with("wai/bot-"))?;
+    Some((wt_root, main_root, Some(branch)))
+}
+
+/// Removes a bot worktree (and optionally its temporary branch). Never forces unless requested.
+pub(crate) fn remove_worktree(
+    repo_root: &Path,
+    wt_path: &Path,
+    branch: Option<&str>,
+    force: bool,
+) -> Result<(), String> {
+    let wt_arg = wt_path.to_string_lossy().into_owned();
+    let args = if force {
+        vec!["worktree", "remove", "--force", &wt_arg]
+    } else {
+        vec!["worktree", "remove", &wt_arg]
+    };
+    run(repo_root, &args)?;
+    if let Some(branch) = branch
+        && branch.starts_with("wai/bot-")
+    {
+        let flag = if force { "-D" } else { "-d" };
+        let _ = run(repo_root, &["branch", flag, branch]);
+    }
+    Ok(())
+}
+
 fn add_exclude(file: &Path) -> std::io::Result<()> {
     use std::io::Write;
     if let Some(dir) = file.parent() {

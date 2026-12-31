@@ -224,6 +224,21 @@ The Search tab searches file contents across the project:
 - **What it skips:** it skips what `.gitignore` excludes inside a git repository.
 - **Limit:** it stops at 10,000 matches (`Showing first 10,000`).
 
+## Bots
+
+Open **Bots** from the robot on the rail or from the command palette. The bot controls currently use Brazilian Portuguese. Select the default agent in Settings → AI first, or choose an available agent in **Editar perfil**. Each task starts a new chat in the open project using that agent and its model settings. The bot sends its role, instructions, project memory and task. A conversation also includes up to ten recent messages, clipped to 3,000 bytes apiece. Open **Ver execução** while its chat is open to inspect tools, diffs and the original response. **Tarefas** in the conversation header lists its running and finished steps.
+
+- **Aparência**, under the portrait or the sliders in the conversation header, customizes glass or satin, shape, colour, eyes and finish. **Editar perfil**, in the **⋯** menu, sets the name, a unique handle, the role, instructions, memory, agent and approval. Review the instructions before saving. A new bot starts with the selected role as a template and approval enabled. A revision can be restored from the profile. Pausing cancels the active task and any remaining handoffs.
+- **Grupos** offers **Sala** for a shared thread and **Coleção** for organizing private conversations. In a room, use the participant buttons or type handles separated by spaces. For example, `@atlas revise a mudança. @quill escreva a nota de versão.` Each distinct mention runs once in order. Without mentions the focused participant answers. New participants can receive the room's recent context.
+- **Caixa de entrada** lists tasks and handoffs awaiting review. The pill at the top counts them and opens it. Approving a handoff sends recent room context to the next agent. Tool permissions and questions open in the native chat via **Revisar no chat**. Permissions depend on the agent's own policies. Instructions such as “read only” in a bot profile do not restrict the agent's tools.
+- **Rotinas**, in the **⋯** menu, schedules completed direct requests hourly, daily or weekly. A routine starts disabled. With the project open, a due routine requests approval. Missed intervals produce one request when the project reopens. No scheduled turn runs without a decision.
+- **Evals**, in the **⋯** menu, runs real prompts in fresh sessions without the conversation. They can consume credits and use tools in the current project. The local evaluator checks a nonempty final response, required and forbidden substrings ignoring case, and an optional maximum tool count after execution. A changed case gets a new identity. Interrupted, cancelled and steered runs receive no score. Check **Atividade** for the recorded agent, model, cost when reported, tool count and result.
+- **Exportar .waibot**, in the **⋯** menu, saves the name, role, instructions and appearance to a new file. Import from the same menu or **Visão geral**, and check the instructions before saving. Private memory, history, commands and permissions stay out of that file.
+
+The project library is a local, unencrypted `bots-<project-key>.json` next to the state file. It retains 300 posts per conversation, up to 100 receipts and 20 previous revisions per bot. Keep secrets out of prompts, instructions and memory. An unapproved request survives reopening the project. Running turns are never replayed automatically. Chat history remains subject to the agent's own storage policy.
+
+If the Codex adapter reports that the model requires a newer CLI, launch wai with `CODEX_PATH` pointing to a compatible Codex executable. This affects the Codex adapter for that process. On macOS an example from the checkout is `CODEX_PATH="$(command -v codex)" target/debug/wai.app/Contents/MacOS/wai .`.
+
 ## The Agents tab
 
 The Agents tab has one live card per open session. Each card shows:

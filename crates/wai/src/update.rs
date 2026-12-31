@@ -28,6 +28,11 @@ const MAX_BODY: usize = 1024 * 1024;
 /// Characters of a version the notice shows.
 const MAX_SHOWN: usize = 32;
 
+/// Opt in at compile time so testing a local bundle never changes the user's update preferences.
+pub(crate) fn local_build() -> bool {
+    option_env!("WAI_LOCAL_BUILD") == Some("1")
+}
+
 /// A fetch's HTTP status and body (at most `MAX_BODY` bytes).
 type Fetched = anyhow::Result<(u16, Vec<u8>)>;
 
@@ -201,6 +206,9 @@ pub fn install(staged: &Staged) -> anyhow::Result<()> {
 /// Why this copy cannot install an update, when it cannot. Computed only when a check runs or
 /// Settings opens: the macOS probe writes a file in the app's folder.
 pub fn blocker() -> Option<String> {
+    if local_build() {
+        return Some("Local build. Public releases cannot replace this copy of wai.".into());
+    }
     #[cfg(target_os = "macos")]
     return macos::blocker();
     #[cfg(windows)]

@@ -406,16 +406,25 @@ impl ChatSession {
         let muted = aurora::nevoa(cx);
         match &self.model.items[ix] {
             // `.me`
-            ChatItem::User { text } | ChatItem::Steered { text } => h_flex()
-                .w_full()
-                .justify_end()
-                .child(
-                    user_bubble(cx)
-                        .id(("user-message", ix))
-                        .child(base::SelectableText::new(("user-text", ix), text.clone()))
-                        .test_support(),
-                )
-                .into_any_element(),
+            ChatItem::User { text } | ChatItem::Steered { text } => {
+                if let Some(aux) = self
+                    .bot_aux_rows
+                    .get(&ix)
+                    .or_else(|| (ix == 0).then_some(self.bot_auxiliary.as_ref()).flatten())
+                {
+                    return aux.request(ix, text, cx);
+                }
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .child(
+                        user_bubble(cx)
+                            .id(("user-message", ix))
+                            .child(base::SelectableText::new(("user-text", ix), text.clone()))
+                            .test_support(),
+                    )
+                    .into_any_element()
+            }
             // `.say`, inside its turn's card.
             ChatItem::Agent { .. } => {
                 // Read at click time, so a frame copies no text.
@@ -941,18 +950,40 @@ impl Render for ChatSession {
             }),
         };
         let drawer = self.render_drawer(cx);
-        v_flex()
+        let shortcuts = self.bot_shortcuts(window, cx);
+        let bot_inspector = self.bot_inspector(window, cx).map(|body| {
+            div()
+                .id("bot-inspector")
+                .flex_none()
+                .w(px(264.))
+                .h_full()
+                .overflow_y_scroll()
+                .border_l_1()
+                .border_color(aurora::borda(cx))
+                .bg(aurora::noite(cx))
+                .p(px(16.))
+                .child(body)
+        });
+        let main = v_flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .children(self.in_split.then(|| self.render_header(cx)))
+            .children(shortcuts)
+            .child(messages.children(drawer).children(waiting))
+            .child(self.render_prompt(window, cx))
+            .children(self.render_agents(cx));
+        h_flex()
             .key_context("ChatSession")
             .relative()
             .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(Self::hand_to_bot))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.attach(paths.paths(), window, cx)
             }))
             .size_full()
-            .children(self.in_split.then(|| self.render_header(cx)))
-            .child(messages.children(drawer).children(waiting))
-            .child(self.render_prompt(window, cx))
-            .children(self.render_agents(cx))
+            .child(main)
+            .children(bot_inspector)
     }
 }
 

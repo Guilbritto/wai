@@ -50,6 +50,8 @@ pub enum ChatEvent {
     Bound,
     /// The agent reported the account's usage limit.
     RateLimit(crate::bars::RateLimit),
+    /// The agent reported token/cost usage for this session.
+    UsageChanged,
     /// A prompt's turn ended, with why. Loading a session replays it without one.
     TurnEnded(StopReason),
     /// The agent no longer has the session restored at launch.
@@ -168,6 +170,11 @@ impl SelectItem for Choice {
 
 /// One conversation with an agent: the message list, the header and the prompt box.
 pub struct ChatSession {
+    pub(crate) bot_auxiliary: Option<crate::bots::auxiliary::Auxiliary>,
+    pub(crate) bot_aux_rows: HashMap<usize, crate::bots::auxiliary::Auxiliary>,
+    pub(crate) bot_library: Option<WeakEntity<crate::bots::Bots>>,
+    pub(crate) bot_bar: crate::bots::session::Shortcuts,
+    pub(crate) language: wai_settings::UiLanguage,
     /// The workspace shows more than one pane: the session draws its in-flow header.
     pub(crate) in_split: bool,
     /// Its agent's key to the browser proxy (`crate::browser::token`).
@@ -270,6 +277,16 @@ pub struct ChatSession {
 impl EventEmitter<ChatEvent> for ChatSession {}
 
 impl ChatSession {
+    pub(crate) fn attach_bot_library(
+        &mut self,
+        library: WeakEntity<crate::bots::Bots>,
+        cx: &mut Context<Self>,
+    ) {
+        self.mentions
+            .update(cx, |menu, _| menu.library = Some(library.clone()));
+        self.bot_library = Some(library);
+    }
+
     pub(crate) fn prompt_typed(&self, cx: &App) -> bool {
         !self.input.read(cx).value().is_empty()
     }
@@ -315,6 +332,11 @@ impl ChatSession {
             ];
         let mentions = cx.new(|_| Mentions::new(input.clone()));
         let mut this = Self {
+            bot_library: None,
+            bot_auxiliary: None,
+            bot_aux_rows: HashMap::new(),
+            bot_bar: Default::default(),
+            language: Default::default(),
             in_split: false,
             browser_token: crate::browser::token(),
             model: ChatModel::default(),
@@ -478,7 +500,13 @@ impl ChatSession {
     /// `sessions/open` with `send`). `false` when the session is not idle or `text` is empty.
     pub fn send_settled(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let text = text.trim();
-        if self.model.state != TurnState::Idle || text.is_empty() {
+        if self.model.state != TurnState::Idle
+            || self.loading
+            || self.unloaded
+            || self.first.is_some()
+            || !self.queued.is_empty()
+            || text.is_empty()
+        {
             return false;
         }
         let ix = self.update_model(cx, |m| m.push_user(text));
@@ -486,6 +514,32 @@ impl ChatSession {
         self.sync_rows(Some(ix), cx);
         self.send_first(cx);
         cx.notify();
+        true
+    }
+
+    pub(crate) fn is_reusable_for_bot(&self) -> bool {
+        !self.loading
+            && !self.unloaded
+            && self.settling == 0
+            && self.first.is_none()
+            && self.queued.is_empty()
+            && self.model.waiting.is_empty()
+            && self.model.state == TurnState::Idle
+            && self.cwd.is_dir()
+    }
+
+    pub(crate) fn send_bot_prompt(
+        &mut self,
+        text: &str,
+        aux: crate::bots::auxiliary::Auxiliary,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let next_ix = self.model.items.len();
+        if !self.send_settled(text, cx) {
+            return false;
+        }
+        self.bot_aux_rows.insert(next_ix, aux.clone());
+        self.bot_auxiliary = Some(aux);
         true
     }
 
@@ -595,22 +649,55 @@ impl ChatSession {
 
     /// The default model of a brand-new session: the agent's own when it no longer offers it.
     pub fn apply_default_model(&mut self, model: &str, cx: &mut Context<Self>) {
+        self.apply_default_config(ConfigCategory::Model, "model", model, cx);
+    }
+
+    /// The default reasoning effort of a brand-new session.
+    pub fn apply_default_effort(&mut self, effort: &str, cx: &mut Context<Self>) {
+        self.apply_default_config(ConfigCategory::ThoughtLevel, "effort", effort, cx);
+    }
+
+    fn apply_default_config(
+        &mut self,
+        category: ConfigCategory,
+        kind: &str,
+        target: &str,
+        cx: &mut Context<Self>,
+    ) {
         let Some(option) = (self.model.config.iter())
-            .find(|o| o.category == ConfigCategory::Model)
+            .find(|o| o.category == category)
             .cloned()
         else {
             return;
         };
-        if option.values.iter().any(|v| v.id == model) {
-            return self.set_option(&option.id, model.to_string(), cx);
+        if let Some(found) = option
+            .values
+            .iter()
+            .find(|v| v.id == target || v.name.eq_ignore_ascii_case(target))
+        {
+            return self.set_option(&option.id, found.id.clone(), cx);
         }
         let current = (option.values.iter())
             .find(|v| v.id == option.current)
             .map_or(&option.current, |v| &v.name);
         let label = wai_settings::agent_label(&self.agent);
-        let text = format!("{label} no longer offers the model {model}; using {current}.");
+        let text = format!("{label} no longer offers the {kind} {target}; using {current}.");
         self.update_model(cx, |m| m.notice(text, NoticeKind::Info));
         self.sync_rows(None, cx);
+    }
+
+    pub(crate) fn remeasure_auxiliary(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.remeasure(row..row + 1, cx);
+        cx.notify();
+    }
+
+    /// A bot may be cancelled while the first prompt still awaits a model change.
+    pub(crate) fn cancel_bot(&mut self, cx: &mut Context<Self>) {
+        if self.first.take().is_some() {
+            self.handle_turn_ended(&StopReason::Cancelled, cx);
+        } else {
+            self.stop();
+        }
     }
 
     /// The agent's modes and the header's mode picker, when it has modes.
@@ -724,6 +811,9 @@ impl ChatSession {
             cx.emit(ChatEvent::RateLimit(r));
         }
         let Some(ix) = self.update_model(cx, |m| m.apply(ev)) else {
+            if matches!(ev, SessionEvent::Usage { .. }) {
+                cx.emit(ChatEvent::UsageChanged);
+            }
             return cx.notify(); // header: title, usage, mode
         };
         cx.emit(ChatEvent::ItemsChanged(ix));
@@ -1178,6 +1268,13 @@ impl ChatSession {
             .registry
             .update(cx, |r, cx| Some((r.handle(&agent, cx)?, r.mcp_servers())));
         let Ok(Some((handle, mut mcp))) = started else {
+            let label = wai_settings::agent_label(&agent);
+            let msg = format!("{label} is unavailable to reopen this session.");
+            self.update_model(cx, |m| {
+                m.state = TurnState::Error(msg.clone());
+                m.notice(msg, NoticeKind::Error);
+            });
+            self.sync_rows(None, cx);
             return;
         };
         crate::browser::with_browser(&mut mcp, &self.browser_token, cx);
@@ -1198,6 +1295,7 @@ impl ChatSession {
         self.open_steps.clear();
         self.open_groups.clear();
         self.questions.clear();
+        self.bot_aux_rows.clear();
         self.drawer = None;
         self.agent_cursor = None;
         self.scroller.update(cx, |list, cx| list.reset(0, cx));

@@ -71,7 +71,11 @@ pub(crate) fn version_status(update: &UpdateStatus) -> Status {
             tooltip: release.text(),
         },
         _ => Status {
-            text: format!("wai {}", env!("CARGO_PKG_VERSION")),
+            text: if crate::update::local_build() {
+                format!("wai {} · local", env!("CARGO_PKG_VERSION"))
+            } else {
+                format!("wai {}", env!("CARGO_PKG_VERSION"))
+            },
             tone: Tone::Neutral,
             tooltip: version(),
         },
@@ -494,6 +498,31 @@ impl Workspace {
                 }))
                 .test_support()
             });
+        let lang = self.settings.language;
+        let bots = self.bots.read(cx);
+        let working = bots.working().filter(|_| self.shown("wai.bots")).map(|n| {
+            let status = Status {
+                text: format!("{n} {}", lang.pick("trabalhando", "working")),
+                tone: Tone::Neutral,
+                tooltip: lang.pick("Execuções ativas", "Active runs").into(),
+            };
+            bottom_item("bottombar-bots", &status, Some(Lucide::Bot), false, cx).test_support()
+        });
+        let spent = bots.spent_today();
+        let cost = (self.shown("wai.cost") && spent > 0.).then(|| {
+            let status = Status {
+                text: format!(
+                    "{} {}",
+                    crate::bots::view::dollars(spent, lang),
+                    lang.pick("hoje", "today")
+                ),
+                tone: Tone::Neutral,
+                tooltip: lang
+                    .pick("Custo informado hoje", "Reported cost today")
+                    .into(),
+            };
+            bottom_item("bottombar-cost", &status, Some(Lucide::Wallet), false, cx).test_support()
+        });
         let items = self.bar_items(Bar::Bottom, cx);
         let ext_items: Vec<_> = (items.iter().filter(|i| drawn(i, &self.hidden_items)))
             .enumerate()
@@ -532,6 +561,8 @@ impl Workspace {
             &[
                 ("wai.mcp", "MCP servers"),
                 ("wai.extensions", "Stopped extensions"),
+                ("wai.bots", "Bots working"),
+                ("wai.cost", "Bots cost today"),
                 ("wai.usage", "Usage limit"),
                 ("wai.browser", "Browser pages"),
                 ("wai.version", "Version"),
@@ -554,6 +585,8 @@ impl Workspace {
             .children(stopped)
             .children(ext_items)
             .child(div().flex_1())
+            .children(working)
+            .children(cost)
             .children(usage)
             .children(browser)
             .children(version)

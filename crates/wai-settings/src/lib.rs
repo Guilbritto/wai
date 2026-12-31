@@ -62,9 +62,32 @@ pub fn agent_label(id: &str) -> String {
     builtin(id).map_or(id, |a| a.name).to_string()
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum UiLanguage {
+    #[default]
+    #[serde(rename = "en")]
+    English,
+    #[serde(rename = "pt-BR")]
+    Portuguese,
+}
+
+impl UiLanguage {
+    pub fn pick<'a>(self, pt: &'a str, en: &'a str) -> &'a str {
+        match self {
+            Self::English => en,
+            Self::Portuguese => pt,
+        }
+    }
+
+    pub fn tag(self) -> &'static str {
+        self.pick("pt-BR", "en")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
+    pub language: UiLanguage,
     /// `None` until the user chooses one: wai never picks an AI for them.
     pub default_agent: Option<String>,
     pub agents: BTreeMap<String, AgentConfig>,
@@ -212,6 +235,7 @@ pub enum SettingsError {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: UiLanguage::default(),
             default_agent: None,
             agents: BUILTIN_AGENTS
                 .iter()
@@ -602,6 +626,9 @@ pub struct AppState {
     pub approved: Option<BTreeSet<String>>,
     /// Agent id -> the models its last session offered.
     pub models_seen: BTreeMap<String, Vec<SeenModel>>,
+    /// Agent id -> the reasoning efforts its last session offered.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub efforts_seen: BTreeMap<String, Vec<SeenModel>>,
     /// The Open list's groups, in their order.
     pub groups: Vec<SessionGroup>,
     /// Agent id -> the model its last draft sent with.
@@ -695,6 +722,7 @@ impl Default for AppState {
             main_closed: false,
             approved: None,
             models_seen: BTreeMap::new(),
+            efforts_seen: BTreeMap::new(),
             groups: Vec::new(),
             last_models: BTreeMap::new(),
             last_bases: BTreeMap::new(),
@@ -1226,6 +1254,14 @@ mod tests {
                 vec![SeenModel {
                     id: "gpt-5".into(),
                     name: "GPT-5".into(),
+                }],
+            )]
+            .into(),
+            efforts_seen: [(
+                "codex".to_string(),
+                vec![SeenModel {
+                    id: "high".into(),
+                    name: "High".into(),
                 }],
             )]
             .into(),

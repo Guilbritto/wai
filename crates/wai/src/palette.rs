@@ -77,6 +77,7 @@ pub(crate) enum Entry {
     Template(usize),
     Command(ExtId, CommandSpec),
     NewSessionWith(String),
+    Bot(String),
 }
 
 impl Entry {
@@ -97,7 +98,7 @@ impl Entry {
             Entry::CopyDiagnostics => Lucide::Copy,
             Entry::Template(_) => Lucide::LayoutTemplate,
             Entry::Command(..) => Lucide::Zap,
-            Entry::NewSessionWith(_) => Lucide::Bot,
+            Entry::NewSessionWith(_) | Entry::Bot(_) => Lucide::Bot,
         }
     }
 
@@ -134,6 +135,7 @@ impl Workspace {
             ("Search".into(), Entry::Tab(SidebarTab::Search)),
             ("History".into(), Entry::Tab(SidebarTab::History)),
             ("Files".into(), Entry::Tab(SidebarTab::Files)),
+            ("Bots".into(), Entry::Tab(SidebarTab::Bots)),
             ("Agents".into(), Entry::Tab(SidebarTab::Agents)),
             (move_agents.into(), Entry::MoveAgents),
             ("Extensions".into(), Entry::Extensions),
@@ -154,11 +156,22 @@ impl Workspace {
             .into();
             (label, Entry::NewSessionWith(a))
         });
+        let bots = self
+            .bots
+            .read(cx)
+            .contacts(&self.project)
+            .into_iter()
+            .map(|bot| {
+                let title = clamp(&format!("@{} · {}", bot.handle, bot.name), TITLE_CHARS);
+                (title.into(), Entry::Bot(bot.handle))
+            })
+            .collect();
         let groups = [
             ("wai", wai),
             ("Templates", templates.collect()),
             ("Commands", commands.collect()),
             ("Agents", agents.collect()),
+            ("Bots", bots),
         ];
         groups.into_iter().filter(|(_, g)| !g.is_empty()).collect()
     }
@@ -316,6 +329,11 @@ impl Workspace {
             Entry::Template(ix) => self.start_template(ix, window, cx),
             Entry::Command(ext, command) => self.run_ext_command(&ext, command, window, cx),
             Entry::NewSessionWith(agent) => self.open_draft(agent, None, window, cx),
+            Entry::Bot(handle) => {
+                self.bots
+                    .update(cx, |bots, cx| bots.show_contact(&handle, window, cx));
+                self.show_tab(SidebarTab::Bots, cx);
+            }
         }
     }
 }
@@ -400,6 +418,7 @@ mod tests {
                         "Search",
                         "History",
                         "Files",
+                        "Bots",
                         "Agents",
                         "Move Agents to the Right",
                         "Extensions",

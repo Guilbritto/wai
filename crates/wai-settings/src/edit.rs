@@ -7,6 +7,7 @@ use crate::{Processing, SettingsError, ThemeChoice, read_config};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     DefaultAgent(String),
+    Language(crate::UiLanguage),
     ThemeMode(ThemeChoice),
     /// The theme picked for the dark or light mode; `None` removes the key.
     ThemeName {
@@ -135,6 +136,9 @@ pub fn write_change(user_dir: &Path, change: &Change) -> Result<(), SettingsErro
         .map_err(|e: toml_edit::TomlError| parse(e.to_string()))?;
     let root = doc.as_table_mut();
     match change {
+        Change::Language(language) => {
+            set(root, "language", Some(value(language.tag())));
+        }
         Change::DefaultAgent(id) => {
             set(root, "default_agent", Some(value(id.as_str())));
         }

@@ -832,6 +832,14 @@ impl ChatSession {
                 .into_any_element()
         });
         let tab = composer::strip("composer-strip", cx)
+            .children(self.bot_auxiliary.as_ref().map(|aux| {
+                composer::strip_label(
+                    "pill-bot",
+                    Some(img(aux.face()).size(px(16.)).into_any_element()),
+                    format!("@{}", aux.handle),
+                    cx,
+                )
+            }))
             .child(composer::strip_label(
                 "pill-folder",
                 icon(gpui_kit::assets::IconName::Folder),
@@ -857,7 +865,7 @@ impl ChatSession {
         stop: Option<Button>,
         send: Button,
         window: &Window,
-        cx: &App,
+        cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let max_h = window.viewport_size().height * 0.5;
         fn select<D: SelectDelegate + 'static>(
@@ -916,6 +924,18 @@ impl ChatSession {
             .map(|(id, state)| {
                 bar_chip(format!("bar-{id}"), select(state, max_h).into_any_element())
             });
+        let bots = (self.bot_auxiliary.is_none() && self.library(cx).is_some()).then(|| {
+            Button::new("session-bots")
+                .ghost()
+                .small()
+                .icon(gpui_kit::assets::IconName::Bot)
+                .tooltip("Bots")
+                .accessibility_label("Bots")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.bot_bar.expanded = !this.bot_bar.expanded;
+                    cx.notify();
+                }))
+        });
         h_flex()
             .gap_2()
             .items_center()
@@ -925,6 +945,7 @@ impl ChatSession {
             .child(div().flex_1())
             .children(context)
             .children(rest)
+            .children(bots)
             .children(stop)
             .child(send)
     }
