@@ -2477,11 +2477,16 @@ impl Render for SettingsView {
                     .text_color(muted),
             )
             .child(Input::new(&self.search).appearance(false).flex_1());
+        let traffic_lights = cfg!(target_os = "macos") && !window.is_fullscreen();
         let toolbar = h_flex()
             .flex_none()
             .h(px(56.))
             .pr_3()
-            .pl(px(if self.nav_hidden { 88. } else { 12. }))
+            .pl(px(if self.nav_hidden && traffic_lights {
+                88.
+            } else {
+                12.
+            }))
             .gap_3()
             .items_center()
             .children(
@@ -2509,10 +2514,10 @@ impl Render for SettingsView {
                     .child(title)
                     .test_support(),
             );
-        // The traffic lights sit over the nav's top row, as over the rail.
-        let nav_top = match window.is_fullscreen() {
-            true => h_flex().h(px(sidebar::TOP_ROW)).px(px(8.)).items_center(),
-            false => h_flex()
+        // On macOS (windowed), the traffic lights sit over the nav's top row, as over the rail.
+        let nav_top = match traffic_lights {
+            false => h_flex().h(px(sidebar::TOP_ROW)).px(px(8.)).items_center(),
+            true => h_flex()
                 .h(px(sidebar::TOP_ROW))
                 .pl(px(80.))
                 .pr(px(8.))

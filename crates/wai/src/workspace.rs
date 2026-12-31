@@ -7866,6 +7866,20 @@ pub(crate) mod tests {
         assert!(top(cx) < windowed);
     }
 
+    /// Off macOS the native title bar owns the window controls: the rail must not render a
+    /// `TitleBar` (whose `WindowControls` would draw a duplicate min/max/close strip overflowing
+    /// into the sidebar).
+    #[cfg(not(target_os = "macos"))]
+    #[gpui_kit::test]
+    fn rail_has_no_title_bar_off_macos(cx: &mut TestAppContext) {
+        let (_, cx) = open(cx, Settings::default());
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("title-bar").is_none());
+            assert!(window.try_find("window-controls").is_none());
+        });
+    }
+
     #[gpui_kit::test]
     fn registry_reports_auth_required(cx: &mut TestAppContext) {
         cx.executor().allow_parking(); // the fake agent is a real process

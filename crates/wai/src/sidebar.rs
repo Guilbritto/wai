@@ -3577,17 +3577,18 @@ pub(crate) const RAIL_WIDTH: f32 = 72.;
 /// header and the toolbar share it.
 pub(crate) const TOP_ROW: f32 = 44.;
 
-/// The rail's first row: the traffic lights sit over it, and it moves the window.
+/// The rail's first row: on macOS the traffic lights sit over it, and it moves the window.
+/// Off macOS (and in full screen) there are no traffic lights, and the native title bar owns the
+/// window controls, so only the top inset stays.
 fn rail_top(window: &Window) -> impl IntoElement + use<> {
-    let row = TitleBar::new()
+    if !cfg!(target_os = "macos") || window.is_fullscreen() {
+        return div().h(px(8.)).into_any_element();
+    }
+    TitleBar::new()
         .pl_0()
         .h(px(TOP_ROW))
-        .bg(gpui_kit::transparent_black());
-    // In full screen the traffic lights leave and the row shrinks.
-    match window.is_fullscreen() {
-        true => div().h(px(8.)).into_any_element(),
-        false => row.into_any_element(),
-    }
+        .bg(gpui_kit::transparent_black())
+        .into_any_element()
 }
 
 /// The line a filter that matches nothing shows.
